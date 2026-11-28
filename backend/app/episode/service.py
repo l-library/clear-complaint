@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.account.models import Profile
-from app.agent import crisis, doc_titles, redflag
+from app.agent import crisis, doc_titles, frozen, narrative, redflag
 from app.agent.citation import Condition as CitationCondition
 from app.agent.citation import verify as verify_citations
 from app.agent.vocab import resolve as vocab_resolve
@@ -614,6 +614,12 @@ async def _dispatch_v2(
     status = str(result.get("status", ""))
     echo_revision = result.get("base_revision")
 
+    if status != "draft_ready":
+        raw_narrative = result.get("narrative")
+        if isinstance(raw_narrative, str) and raw_narrative.strip():
+            # 契约只往草稿出口带叙述；非草稿出口出现即丢弃，不影响主流程
+            logger.warning("非草稿出口带回叙述，丢弃 episode_id=%s status=%s", episode.id, status)
+
     if isinstance(echo_revision, int) and echo_revision != int(episode.revision or 0):
         # 迟到结果：基于旧修订的响应不得覆盖新版本（契约第 1 节）。
         # 丢弃本次响应，播当前已落库的结论。
@@ -806,6 +812,16 @@ async def _apply_draft(
     平台闸门已删过一轮，这里是不信任它的第二道：核不上的一律删，
     删空不装结论。全部核完才发 citation 与结果段。
     """
+    # 冻结表核对（N3）：controlled_hashes 带上就对；对不上说明平台跑的词表/
+    # 科室/红旗表与我们不再是同一张，按平台异常兜底，不出本版结论
+    drifted = frozen.mismatch(result.get("controlled_hashes"))
+    if drifted is not None:
+        logger.warning("冻结表哈希不符，按平台异常兜底 episode_id=%s table=%s", episode.id, drifted)
+        yield _stage(episode, "compose", 95, compose.STAGE_TEXTS["degraded"])
+        async for event in _finalize_fallback(session, episode):
+            yield event
+        return
+
     # output_list 原样落库，不过滤：引用下标必须对准平台的原始位置
     raw_pool = result.get("output_list")
     pool_rows = raw_pool if isinstance(raw_pool, list) else []
@@ -909,6 +925,24 @@ async def _apply_draft(
         async for event in _finalize_fallback(session, episode):
             yield event
         return
+
+    # N3：叙述层断言后校验（docs/narrative-layer.md 第 5 节）。叙述存进 result
+    # 随修订与回看历史走，不参与闸门计数；校验不过整段丢弃，结论表单照常。
+    validated = narrative.validate(
+        result.get("narrative"),
+        kept_names={str(row["name"]) for row in kept},
+        department_names={
+            name
+            for name in (
+                composed.get("department_primary"),
+                composed.get("department_secondary"),
+            )
+            if isinstance(name, str)
+        },
+        triage=str(composed.get("triage", "")),
+    )
+    if validated is not None:
+        composed["narrative"] = validated
 
     yield _stage(episode, "gate", 80)
     gate = dict(episode.gate or {})
@@ -1038,6 +1072,14 @@ async def _broadcast_tail(
         yield _stage(episode, "compose", 95, compose.STAGE_TEXTS["degraded"])
     else:
         yield _stage(episode, "compose", 95)
+    narrative_text = result.get("narrative")
+    if isinstance(narrative_text, str) and narrative_text:
+        # N3：叙述随既有 result_section 通道下发（不新增事件类型）；叙述缺席
+        # 时此段不发，表单照常。
+        yield (
+            "result_section",
+            {"episode_id": episode.id, "section": "narrative", "payload": narrative_text},
+        )
     yield (
         "result_section",
         {

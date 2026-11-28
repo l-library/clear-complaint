@@ -9,6 +9,7 @@
 
 ## 交接变更记录
 
+- **Triage 叙述层已联调（issue #49，2026-11-28 平台交接《Triage narrative 平台交接（仅变动）》）：工作流 `2026-11-28.mainflow-io.6.narrative.5` 在响应顶层新增 `narrative: string | null`，无新增请求字段，见 16.3-v2 响应段的叙述字段说明**。后端 N3 已接入透传、断言后校验四规则与降级语义，并补上 `controlled_hashes` 的后端核对（此前无人读取）。
 - **Triage 已切换到 `Triage-Workflow-IO6-Issue31Fix`（`2026-11-26.mainflow-io.6.issue31.1`，request.v2 / workflow.v2）：原文进、理解出，见 16.3-v2**。后端预提取与追问模板随之退役；Profile 与 Followup 维持 `.2`，Daily 协议保留尚未接入。前身 RouteSafe 运行时（`agent-arts-5f50106a25aa496abf99dfd7c362e5c6`）已于 2026-11-26 通过 HTTP 鉴权并执行 22 景回归（4 败为平台侧 Merge 过拒，见 issue #31），现运行时 `agent-arts-c0c1711a193e454cb169a2091be6d0e9` 复测 14/14 零 4004。
 - Triage 运行时 URL 已于 2026-11-26 随 Issue31Fix 交接更换；2026-11-24 那次交接时仍用原 RouteSafe 运行时 URL，其截图未显示最终 `workflow_version`，该条已由 16.3-v2 验收状态取代。
 - 补齐数字／区间时长、第二轮补问用药以及 `missing_fields / unknown_fields / insufficient_evidence` 的判定约定，详见 16.3.4.1。
@@ -462,6 +463,8 @@ async def invoke_workflow(
 **请求差异（对 v1）**：`normalized` 七字段、`self_attribution`、`vitals_snapshot`、`env` 从输入删除，理解归工作流并由响应回填；新增 `answers`（累计原文台账，≤100 项、每项 text ≤4000 字符，`answer_id/question_id/action/text` 四项，主动补充 `question_id=null`）、`understanding`（上次响应原样回传，≤65536 序列化字符，自带 `episode_id` 时后端校验归属）、`history_context`（consultations ≤60 条每条 summary ≤800 字符 + medications ≤40 条 id/name/status，后端组装）、`base_revision`（可信修订基准，迟到结果拒收）；`clarification` 改为 `asked_count/limit/skipped`（初始周期 10 问、每修订周期 5 问，唯一问题计，unknown/skip 计入，重试不计数）。`profile_snapshot.sex` 接受 `male/female/other/unknown`，公开档案的 `undisclosed` 由后端适配为 `unknown`。`complaint_text` 平台侧放宽到 4000 字符（公开 API 保持 500）。未知顶层字段拒绝。
 
 **响应**：单问 `question`（`question_id=null` 由后端赋号，`purpose` ∈ onset/duration/location/character/associated_symptoms/medication/other）；状态 `needs_clarification / not_understood / out_of_coverage / draft_ready / insufficient_evidence / failed`；`normalized` 与 `self_attribution` 变为理解输出；`controlled_versions` + `controlled_hashes` 供后端核对冻结表——哈希口径为 `sha256(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))`，与后端 `data/` 三表逐张匹配（2026-11-26 已验证零漂移）；`retrieval` 诊断新增 `not_called` 取值。
+
+**叙述字段（narrative.5，仅响应变动）**：顶层新增 `narrative: string | null`，仅 `draft_ready` 出口携带；≤600 字符，空白、非字符串、超长整段视为缺失，旧响应缺省该字段后端兼容。叙述由已发布子工作流 `Triage-Narrative-Text-Helper`（锁定发布版本）生成，子流超时或失败返回 `narrative=null`，主流程与结论完全不受影响——叙述是增益不是依赖。后端断言后校验（N3，docs/narrative-layer.md 第 5 节）：词表折叠只认最终保留候选（长词面归因）、科室受控表、档位措辞带否定窗、绝对化与用药指令语命中即整段丢弃降级为纯表单，不裁剪拼接。`controlled_hashes` 回显自 N3 起在草稿出口由后端按同一口径（紧凑 JSON `sha256`，非文件字节）逐张核对，不符按平台异常兜底不出本版结论。
 
 **后端职责不变的部分**：红旗与危机规则在原文上确定性执行、永不咨询模型；引用逐字核验；档位枚举与科室受控表；`out_of_coverage` 的单向阀（无依据 `self_observe` 抬 `clinic`、`emergency` 保留、后端独立复核）；修订保留旧版本、`saved_at` 不重置、提醒去重、幂等含原话。
 

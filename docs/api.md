@@ -200,11 +200,12 @@
     "describe": ["症状从什么时候开始", "鼻塞与流涕的先后顺序"],
     "go_now": ["出现呼吸困难或高热不退时立即前往急诊"]
   },
+  "narrative": "从你描述的情况看，这次更适合先走门诊方向……",
   "disclaimer": "清诉不构成诊断，最终判断以医生为准。"
 }
 ```
 
-`department_secondary` 可为 `null`。`conditions` 在全部核验失败时为空数组，此时 `degraded` 不一定为真（见 5.6）。
+`department_secondary` 可为 `null`。`conditions` 在全部核验失败时为空数组，此时 `degraded` 不一定为真（见 5.6）。`narrative` 为平台生成的沟通叙述，值可能缺失（未生成、校验不过或旧响应缺失时整个键不出现），缺失时不渲染，见《[narrative-layer.md](narrative-layer.md)》。
 
 ### 2.9 Gate（确定性动作摘要）
 
@@ -608,7 +609,7 @@ SSE `question` 事件（详情 `clarify.pending` 同构）：
 | `stage` | `{ episode_id, stage, text, progress }` | `stage` ∈ `normalize`/`clarify`/`retrieve`/`draft`/`gate`/`compose`；`text` 为模板文案，`progress` 为 0–100 |
 | `question` | `{ episode_id, round, round_limit, missing_fields, questions }` | 需要追问时下发，之后流结束 |
 | `citation` | `{ episode_id, items }` | 引用池，元素为 `{doc_title, section, quote}` |
-| `result_section` | `{ episode_id, section, payload }` | `section` ∈ `triage`/`department`/`conditions`/`prep`/`disclaimer` |
+| `result_section` | `{ episode_id, section, payload }` | `section` ∈ `triage`/`department`/`conditions`/`prep`/`disclaimer`，叙述存在时另有 `narrative` 段（置于表单段之前，`payload` 为叙述原文，缺失时不发） |
 | `done` | `{ episode_id, triage, conditions_count, gate, degraded, reminder_created }` | 正常结束；`reminder_created` 见 5.7 |
 | `error` | `{ episode_id, code, message, retryable }` | 失败结束，`code` 见第 12 节 |
 | `heartbeat` | `{ ts }` | 空闲每 15 秒发送一次 |
