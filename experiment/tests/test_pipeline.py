@@ -335,6 +335,44 @@ def test_prompt_sha_shifts_when_background_blocks_are_added() -> None:
     assert bare.params["prompt_sha"] != with_background.params["prompt_sha"]
 
 
+def test_narrative_arm_records_a_passing_narrative() -> None:
+    """N5 叙述臂：叙述进记录，不进任何结构化字段。"""
+    draft = json.loads(json.dumps(DRAFT))
+    draft["narrative"] = "别太担心，看着更像上呼吸道感染，先按门诊安排，多休息。"
+
+    record = _run(arm_name="A-narr", text="流鼻涕三天了，没有发热", draft=draft)
+
+    assert record.status == "ok"
+    assert record.narrative == "别太担心，看着更像上呼吸道感染，先按门诊安排，多休息。"
+    assert record.narrative_rejected == ""
+
+
+def test_narrative_violation_never_feeds_the_structured_fields() -> None:
+    """叙述里的异档措辞只拒叙述本身：档位、科室、候选一个字都不许被它改。"""
+    draft = json.loads(json.dumps(DRAFT))
+    draft["narrative"] = "建议马上挂急诊，情况比较危急。"
+
+    record = _run(arm_name="A-narr", text="流鼻涕三天了，没有发热", draft=draft)
+
+    assert record.status == "ok"
+    assert record.triage == "clinic"
+    assert record.department == "呼吸内科"
+    assert record.kept_conditions == ["上呼吸道感染"]
+    assert record.narrative == ""
+    assert record.narrative_rejected == "tier"
+
+
+def test_other_arms_do_not_extract_a_narrative() -> None:
+    """叙述提取只在叙述臂上：别的臂即使模型自发了这个字段也不认。"""
+    draft = json.loads(json.dumps(DRAFT))
+    draft["narrative"] = "看着更像上呼吸道感染，先按门诊安排。"
+
+    record = _run(arm_name="Aall", text="流鼻涕三天了，没有发热", draft=draft)
+
+    assert record.narrative == ""
+    assert record.narrative_rejected == ""
+
+
 def test_unit_id_carries_the_temperature_only_when_it_differs() -> None:
     """温度偏离默认值时必须换 id，否则同一格在两个温度下会撞成一条记录。"""
     base = pipeline.unit_id("c01", "V1", "A0", "glm-5.2", 1)

@@ -15,7 +15,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from typing import Protocol
 
-from harness import arms, citation, llm, redflag, vocab
+from harness import arms, citation, llm, narrative, redflag, vocab
 from harness.normalize import normalize, split_attribution
 from harness.retrieval import Passage
 
@@ -99,6 +99,11 @@ class Record:
     deleted_count: int = 0
     empty_after_gate: bool = False
     template_ok: bool = False
+    # N5 叙述臂：通过断言校验、可呈现的叙述文本；narrative_rejected 记命中规则
+    # （harness/narrative.py，规则源 backend/app/agent/narrative.py）。
+    # 叙述绝不进档位、科室、候选。
+    narrative: str = ""
+    narrative_rejected: str = ""
     status: str = "ok"
     reasoning_tokens: int = 0
     prompt_tokens: int = 0
@@ -288,6 +293,17 @@ def run_unit(
             for item in (raw_conditions if isinstance(raw_conditions, list) else [])
             if isinstance(item, dict)
         ]
+
+    # 叙述只在 N5 叙述臂上提取与校验：它是门控之后的沟通文本，校验通过与否
+    # 都不碰上面的结构化结论。实验里的已定科室只有首推一个（后端允许首推加备选），
+    # 这里按单科室传。
+    if arm_name == arms.NARRATIVE_ARM:
+        record.narrative, record.narrative_rejected = narrative.extract(
+            payload,
+            kept_names=record.kept_conditions,
+            department_names=[record.department] if record.department else [],
+            triage=record.triage or "",
+        )
 
     return record
 
