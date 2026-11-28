@@ -30,6 +30,7 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   const pendingQuestion = ref<PendingQuestion | null>(null)
   const answerText = ref('')
   const safety = ref<SafetyPayload | null>(null)
+  const narrative = ref<string | null>(null)
   const notice = ref<{ kind: string; text: string } | null>(null)
   const history = ref<EpisodeSummary[]>([])
   const historyPage = ref(0)
@@ -59,7 +60,7 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   function openWorkspace(tab: WorkspaceTab = 'chat') { screen.value = 'workspace'; activeTab.value = tab }
   function newConversation() {
     generation += 1; pending.value = false; messages.value = []; detail.value = null; episodeId.value = null
-    pendingQuestion.value = null; answerText.value = ''; safety.value = null; notice.value = null
+    pendingQuestion.value = null; answerText.value = ''; safety.value = null; notice.value = null; narrative.value = null
     error.value = ''; stage.value = ''; lastRequest = null
     followUpReminder.value = null; followUpResponse.value = null; followUpNote.value = ''
     followUpAnswers.value = { relieved: '', visited: '', new_symptom: '' }
@@ -105,6 +106,10 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   function message(cause: unknown) { return cause instanceof Error ? cause.message : '请求失败，请重试。' }
   function applyDetail(value: EpisodeDetail) {
     detail.value = value; episodeId.value = value.episode.id
+    // N4：叙述随当前修订走（docs/narrative-layer.md 第 5 节）——详情是单一事实源，
+    // 当前版没有叙述就清空，旧版叙述只在 result_history 里
+    const detailNarrative = value.result?.narrative
+    narrative.value = typeof detailNarrative === 'string' && detailNarrative ? detailNarrative : null
     const pending = value.clarify?.pending || null
     // 恢复待答问题；同一编号不重复展示（后端台账幂等）
     if (pending && pendingQuestion.value?.question_id !== pending.question_id) {
@@ -168,6 +173,10 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
             version: Number(data.version) || 0,
             copy: Array.isArray(data.copy) ? data.copy.map(String) : [],
           }
+        }
+        if (event.event === 'result_section' && data.section === 'narrative' && typeof data.payload === 'string' && data.payload) {
+          // N4：叙述段先于表单段下发（docs/api.md 5.11）；存下即显示，done 后 applyDetail 再对齐一次
+          narrative.value = data.payload
         }
         if (event.event === 'notice' && typeof data.text === 'string') {
           notice.value = { kind: String(data.kind || ''), text: data.text }
@@ -256,7 +265,7 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   }
   watch(() => auth.user?.id, () => { reset(); if (auth.isLoggedIn) void initialize() })
   return { auth, screen, activeTab, draft, messages, pending, error, stage, patientProfile, detail, result, episodeId,
-    pendingQuestion, answerText, safety, notice, noConclusionText, saved, reminderCreated, profile, activeConversation, recentConversations, history, historyTotal, historyPage,
+    pendingQuestion, answerText, safety, narrative, notice, noConclusionText, saved, reminderCreated, profile, activeConversation, recentConversations, history, historyTotal, historyPage,
     accountOpen, initialized, readyToSend, selectedPlanTab,
     followUpReminder, followUpAnswers, followUpNote, followUpResponse, startFollowUp, submitFollowUp,
     initialize, loadHistory, openWorkspace, newConversation, openConversation, sendMessage, submitAnswer, retry, reset }

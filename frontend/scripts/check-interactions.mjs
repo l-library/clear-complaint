@@ -129,10 +129,15 @@ const noConclusionNotice = '这次没能核验出有依据的结论，不提供�
 const noConclusionDetail = { ...clone(detail), result: null, clarify: null, no_conclusion_notice: noConclusionNotice, reminder_created: true, gate: { citations_verified: 0, citations_dropped: 1, degraded: false, no_conclusion: true }, episode: { ...clone(detail).episode, status: 'saved', saved_at: '2026-11-22 10:00:00' } }
 function setup(route = 'pages/index/index', options = {}) {
   const noConclusion = Boolean(options.noConclusion)
+  const narrativeText = typeof options.narrative === 'string' ? options.narrative : null
   const auth = vue.reactive({ user: { id: 1 }, isLoggedIn: true, ensureFreshSession: async () => true })
   let failCreate = false, detailResolver, delayedDetail = false
   const creations = [], routes = [], flights = [], answers = []
   let page = { route, options: {} }
+  // N4 夹具形状来自 docs/api.md 5.11 / 5.6：叙述段先于表单段下发，详情的 result.narrative 键存在才有叙述
+  let currentDetail = noConclusion ? noConclusionDetail : narrativeText
+    ? { ...clone(detail), clarify: null, episode: { ...clone(detail).episode, status: 'saved', saved_at: '2026-11-22 10:00:00', revision: 1 }, result: { ...clone(detail).result, narrative: narrativeText } }
+    : detail
   const episodes = {
     listEpisodes: async () => ({ records: [], total: 0, page: 1, size: 20 }),
     createEpisodeStream: async (complaint, event, city, key) => {
@@ -144,11 +149,27 @@ function setup(route = 'pages/index/index', options = {}) {
         event({ event: 'done', data: { episode_id: 71, triage: null, conditions_count: 0, gate: { citations_dropped: 1, no_conclusion: true, degraded: false } } })
         return
       }
+      if (narrativeText) {
+        event({ event: 'stage', data: { episode_id: 71, text: 'SYNTHETIC stage' } })
+        event({ event: 'result_section', data: { episode_id: 71, section: 'narrative', payload: narrativeText } })
+        event({ event: 'result_section', data: { episode_id: 71, section: 'triage', payload: { triage: 'clinic', triage_label: '门诊', urgency_note: 'SYNTHETIC ONLY' } } })
+        event({ event: 'done', data: { episode_id: 71, triage: 'clinic', conditions_count: 0, gate: { citations_dropped: 0, degraded: false } } })
+        return
+      }
       event({ event: 'stage', data: { episode_id: 71, text: 'SYNTHETIC stage' } })
       event({ event: 'question', data: { episode_id: 71, question_id: 'q1', purpose: 'duration', text: 'SYNTHETIC QUESTION', can_skip: true } })
     },
-    getEpisode: () => delayedDetail ? new Promise((resolve) => { detailResolver = resolve }) : Promise.resolve(clone(noConclusion ? noConclusionDetail : detail)),
-    clarifyEpisodeStream: async (id, answer, event) => { answers.push({ id, answer }); event({ event: 'question', data: { episode_id: id, question_id: 'q2', purpose: 'duration', text: 'SYNTHETIC NEXT', can_skip: true } }) }, retryEpisodeStream: async () => {},
+    getEpisode: () => delayedDetail ? new Promise((resolve) => { detailResolver = resolve }) : Promise.resolve(clone(currentDetail)),
+    clarifyEpisodeStream: async (id, answer, event) => {
+      answers.push({ id, answer })
+      if (narrativeText) {
+        // 修订流：平台这一轮没有给出叙述，事件里没有 narrative 段
+        event({ event: 'result_section', data: { episode_id: id, section: 'triage', payload: { triage: 'clinic', triage_label: '门诊', urgency_note: 'SYNTHETIC ONLY' } } })
+        event({ event: 'done', data: { episode_id: id, triage: 'clinic', conditions_count: 0, gate: { degraded: false } } })
+        return
+      }
+      event({ event: 'question', data: { episode_id: id, question_id: 'q2', purpose: 'duration', text: 'SYNTHETIC NEXT', can_skip: true } })
+    }, retryEpisodeStream: async () => {},
   }
   const uni = {
     ...baseUni,
@@ -167,7 +188,7 @@ function setup(route = 'pages/index/index', options = {}) {
   if (route !== 'pages/index/index') store.openWorkspace('chat')
   const component = scope.run(() => modules('@/components/QWorkspace.vue').default.setup({}, { expose() {} }))
   component.messageTransition.value = { play: (...args) => flights.push(args) }
-  return { auth, store, component, creations, answers, routes, flights, stop: () => scope.stop(), setFail: (value) => { failCreate = value }, delay: () => { delayedDetail = true }, resolve: () => detailResolver?.(clone(detail)) }
+  return { auth, store, component, creations, answers, routes, flights, stop: () => scope.stop(), setFail: (value) => { failCreate = value }, delay: () => { delayedDetail = true }, resolve: () => detailResolver?.(clone(detail)), dropNarrative: () => { const revised = clone(currentDetail); delete revised.result.narrative; currentDetail = revised } }
 }
 for (const route of ['pages/index/index', 'pages/chat/index']) {
   const app = setup(route)
@@ -313,6 +334,33 @@ await settle()
 assert.equal(closed.store.notice.kind, 'no_conclusion', 'Reopening a saved no-conclusion episode must restore the notice from the detail-provided copy')
 assert.match(closed.store.noConclusionText, /不提供分诊档位与就诊科室/, 'The reopen path renders the copy the detail endpoint provides')
 closed.stop()
+// N4 叙述主声部：流内叙述段先于表单段渲染、缺席时表单照常、历史重开恢复、修订降级清除
+const narrativeText = 'SYNTHETIC NARRATIVE 从你描述的腹痛和腹泻半天看，这次更像常见的急性胃肠问题……'
+const narrativeApp = setup('pages/chat/index', { narrative: narrativeText })
+await narrativeApp.store.initialize()
+narrativeApp.store.draft = '腹痛、腹泻半天'
+narrativeApp.store.sendMessage()
+await settle()
+assert.equal(narrativeApp.store.result.triage, 'clinic')
+assert.equal(narrativeApp.store.narrative, narrativeText, 'The stream narrative section must populate the displayed narrative')
+const narrativeHtml = await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => narrativeApp.store } })
+assert.match(narrativeHtml, /SYNTHETIC NARRATIVE/)
+assert.ok(narrativeHtml.indexOf(narrativeText) < narrativeHtml.indexOf('就医建议'), 'The narrative must render as the lead voice above the form sections')
+const quietNarrativeHtml = await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => ({ detail: clone(detail), result: clone(detail).result, narrative: null, pending: false, followUpReminder: null }) } })
+assert.doesNotMatch(quietNarrativeHtml, /class="narrative"|SYNTHETIC NARRATIVE|AI 生成|正在整理/, 'No narrative element, label, or placeholder may render when the section is absent')
+narrativeApp.store.newConversation()
+assert.equal(narrativeApp.store.narrative, null)
+assert.equal(await narrativeApp.store.openConversation('71'), true)
+await settle()
+assert.equal(narrativeApp.store.narrative, narrativeText, 'Reopening an episode must restore the narrative from the detail payload')
+narrativeApp.dropNarrative()
+narrativeApp.store.draft = '补充：夜里又腹泻了两次'
+await narrativeApp.store.sendMessage()
+await settle()
+assert.equal(narrativeApp.answers.at(-1).answer.text, '补充：夜里又腹泻了两次', 'The post-result supplement reuses the same episode')
+assert.equal(narrativeApp.store.narrative, null, 'A revision without narrative must clear the displayed one: the current revision is the truth')
+assert.match(await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => narrativeApp.store } }), /就医建议/, 'The form renders as today once the narrative drops')
+narrativeApp.stop()
 const storeSource = readFileSync(new URL('stores/liveWorkspace.ts', src), 'utf8')
 assert.doesNotMatch(storeSource, /这次没能核验出/, 'The frontend must not mirror backend copy: the detail endpoint is the single source of the notice text')
 const workspaceSource = h5(readFileSync(new URL('components/QWorkspace.vue', src), 'utf8'))
@@ -575,4 +623,4 @@ for (const key of ['Enter', ' ', 'Tab']) keyboard.activateButton({ key, currentT
 control.disabled = true
 keyboard.activateButton({ key: 'Enter', currentTarget: control, preventDefault() {} })
 assert.equal(control.clicks, 2)
-console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion card and honest composer copy, archive filters and pagination, reminder requests, medication status, review data, daily report states and logout isolation.')
+console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion card and honest composer copy, archive filters and pagination, reminder requests, medication status, review data, daily report states and logout isolation, narrative lead voice and honest degrade.')

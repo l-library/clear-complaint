@@ -626,7 +626,7 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 服务端约束：
 
 - 响应头包含 `Content-Type: text/event-stream`、`Cache-Control: no-cache`、`Connection: keep-alive`、`X-Accel-Buffering: no`；关闭压缩与网关缓冲。
-- 正文只在 `gate` 阶段完成后通过 `result_section` 下发，任何模型原文不得进入事件流。
+- 正文只在 `gate` 阶段完成后通过 `result_section` 下发，任何模型原文不得进入事件流；唯一例外是 `narrative` 段——平台在门控之后生成的沟通叙述，仅在后端断言后校验通过时下发，校验不过整段不发（见《[narrative-layer.md](narrative-layer.md)》）。
 - 一次流必须以 `done` 或 `error` 结束，不能静默关闭。
 - 生成超过 60 秒以 `error`（4002）结束；`retryable` 为 `true`。
 - 事件不缓存、不重放。断线后前端调 `GET /api/episodes/{id}` 取整包，`status=generating` 时轮询，间隔 3 秒，上限 60 秒。
