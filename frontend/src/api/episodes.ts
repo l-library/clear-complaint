@@ -27,6 +27,8 @@ export interface EpisodeResult {
   }
   disclaimer?: string
   degraded?: boolean
+  /** N4（docs/narrative-layer.md）：平台生成的沟通叙述，已过后端断言后校验；未生成或校验不过时整个键不出现，缺席即不渲染 */
+  narrative?: string | null
   /** 覆盖范围版（issue #23 三出口之二）：conditions 整节空，科室档位仅作参考 */
   out_of_coverage?: boolean
 }

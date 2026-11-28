@@ -30,6 +30,9 @@
     </view>
     <view v-if="workspace.result" class="live-card result-card">
       <text v-if="workspace.result.degraded || workspace.detail?.gate?.fallback" class="live-notice" role="status">智能生成未完成，当前提供保守的就医建议。</text>
+      <!-- N4 叙述层（docs/narrative-layer.md）：平台生成、后端断言后已校验的沟通原文，作为主声部置于表单段上方；
+           不加标签、不再加工，缺席时整个元素不渲染，表单照常 -->
+      <text v-if="workspace.narrative" class="narrative">{{ workspace.narrative }}</text>
       <view class="live-row"><text class="live-subtitle">就医建议</text><text class="triage-badge" :class="{ emergency: workspace.result.triage === 'emergency' }">{{ workspace.result.triage_label }}</text></view>
       <text class="urgency">{{ workspace.result.urgency_note }}</text>
       <view class="result-section"><text class="live-label">建议科室</text><text>{{ workspace.result.department_primary }}<text v-if="workspace.result.department_secondary"> / {{ workspace.result.department_secondary }}</text></text></view>
@@ -78,6 +81,7 @@ const prepSections = [{ key: 'bring', title: '就医携带' }, { key: 'describe'
 .triage-badge { padding: 4px 12px; border-radius: 18px; background: #f0f5ff; color: #2463eb; font-size: 12px; }
 .triage-badge.emergency { background: #fff0ed; color: #aa3d31; }
 .urgency { display: block; margin: 10px 0 20px; font-size: 14px; }
+.narrative { display: block; margin: 0 0 22px; font-size: 16px; line-height: 2; white-space: pre-wrap; overflow-wrap: anywhere; }
 .result-section { margin: 24px 0; }
 .condition { margin-top: 13px; }
 .evidence { margin: 10px 0; padding: 12px 14px; border-left: 2px solid #d9e5ff; background: #fafbff; font-size: 13px; line-height: 1.9; }
