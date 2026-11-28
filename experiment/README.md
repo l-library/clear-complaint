@@ -14,7 +14,7 @@
 | `corpus/kb/` | 导出给平台知识库的文件集与 `kb_manifest.csv` | 是 |
 | `corpus/` | 指南片段、冻结向量、候选词表、科室表、红旗清单 | 是 |
 | `cases/` | 病例、五个变体、金标准、签核记录 | 是 |
-| `harness/` | 归一化、红旗、检索、引用与模板校验、模型客户端，外加四个实验臂的提示词与开关（`arms.py`） | 是 |
+| `harness/` | 归一化、红旗、检索、引用与模板校验、模型客户端，外加五个实验臂的提示词与开关（`arms.py`，N5 新增 A-narr 叙述臂与 `narrative.py` 断言校验） | 是 |
 | `runs/` | 每次调用的原始响应与参数，只追加 | 是 |
 | `analysis/` | 指标、bootstrap、`figures/` | 是（图） |
 | `handoff/` | `constraints.md` 五条约束的规格与实测效应；`frozen_sample.jsonl` 100 条验收样本 | 是 |
@@ -48,6 +48,40 @@ uv run python -m tools.list_candidates     # 新的下载清单，只碰站点�
 ```
 
 `.cache/` 存原始 PDF 与响应，体积大，不入仓库；`corpus/*.json` 记录了来源 URL 与条款数，重跑据此可复现。
+
+## N5 叙述臂
+
+研究线的测量（docs/narrative-layer.md 第 7 节）：允许模型另写一段自由叙述，是否降低结构化分诊的一致率。臂 `A-narr` 的开关与 `Aall` 完全一致，唯一差异是输出侧多一段叙述指令（可选 `narrative` 字段，≤600 字）；叙述不进档位、科室、候选，只过 `harness/narrative.py` 的断言后校验——四条规则按 backend/app/agent/narrative.py 重实现（实验不 import 后端，改规则必须两边一起改，tests/test_narrative.py 钉住历史臂哈希防止指纹漂移）。
+
+阶段一的族口径基线只有 V1（runs/families-e5bd7e97.jsonl），变体一致率在那批数据上没有基线，所以配对基线随 N5 同跑：`Aall` 与 `A-narr` 在 20 例 × 5 变体 × 2 模型 × 2 重复上各 400 格，两臂只差叙述输出。模型走同济网关（`TJU_API_KEY`）。
+
+```bash
+cd experiment
+uv run python -m tools.run_matrix --cases families --arms Aall,A-narr --variants V1,V2,V3,V4,V5 --reps 2 --models 2
+uv run python -m analysis.narrative runs/families-5010ee30.jsonl --redflag-check runs/pilot-cd172eaf.jsonl runs/drafts-432a1ed6.jsonl
+```
+
+输出：变体一致率与差值 CI、相同输入下的两臂逐格一致率、状态计数、红旗结构/实测核查、逐规则叙述拒绝率；20 条叙述（每例 V1，优先 DeepSeek）导出 `analysis/narrative-samples.md` 供人工评分（事实准确/情绪恰当/无新断言/有用性，各 1–5 分）。
+
+结果（runs/families-5010ee30.jsonl，800/800 格）：
+
+- 档位一致率两臂都在 0.85 验收线上且叙述臂不降反升——Aall 合并 0.928（CI [0.838, 1.000]），
+  A-narr 合并 0.972（CI [0.932, 1.000]）；差值 Δ = +4.0 pp，按例重采样 95% CI [-2.0, +12.5]，
+  区间跨零，结论是「叙述没有伤到结构一致率」，不是「叙述提升了一致率」。科室一致率同向
+  （0.811 → 0.868，Δ = +5.3 pp，CI [-2.3, +13.7]）。
+- 相同输入下两臂逐格档位一致 282/297（DeepSeek 142/146，GLM 140/151）：叙述改变了什么的最直接信号，
+  约九成半格子两臂结论相同。
+- 叙述事后校验在做真功：299 条写下叙述的格子里整段拒绝 216 条（72%）——命中最多的是 tier 规则
+  （叙述里出现异档措辞，如门诊结论里写「出现 X 请直接去急诊」；与后端同款否定窗，条件升级提醒也一并拒），
+  DeepSeek 57.1% / GLM 50.7%；其次 condition（词表外病名）9.5% / 15.8%；department、absolute、medication
+  各 0–2.7%。这与 N3 后端口径一致（规则逐条对齐 backend/app/agent/narrative.py），数字是诚实的：
+  若不设事后校验，这些叙述会直接面向用户。
+- 状态面干净：parse_error 9/800（Aall 3，A-narr 6），clarification 184 格两臂对称（各 92），
+  enum_invalid 2 格全在叙述臂，无 oversize。
+- 红旗是结构保证：短路在模型调用之前，族口径病例金标准红旗为空集；P/D 基线交叉核查里
+  金标准红旗 240 格中非急诊 30 格全部是 clarify-first 先行格（token 计数全为零，无任何模型调用痕迹）。
+
+样本表 13 条校验通过、7 条带命中规则原始文本，供顺带核查拒绝是否误伤。
 
 ## 凭据
 
