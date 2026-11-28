@@ -5,6 +5,7 @@
 """
 
 import json
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
@@ -43,10 +44,11 @@ def _draft_ready(
     triage: str = "clinic",
     department: str = "呼吸内科",
     conditions: list[dict[str, Any]] | None = None,
+    narrative: str | None = None,
 ) -> dict[str, Any]:
     if conditions is None:
         conditions = [_valid_condition()]
-    return {
+    payload: dict[str, Any] = {
         "status": "draft_ready",
         "understanding": {},
         "normalized": {"symptom": "发热", "onset": None, "duration": None},
@@ -66,6 +68,10 @@ def _draft_ready(
             }
         ],
     }
+    # N3：narrative 顶层字段缺省即「旧响应」，带上时随草稿出口透传
+    if narrative is not None:
+        payload["narrative"] = narrative
+    return payload
 
 
 def _valid_condition() -> dict[str, Any]:
@@ -1316,3 +1322,182 @@ def test_answer_idempotent_replay_calls_platform_once(
             headers=_sse_headers(user, "ddddddd1-eeee-4fff-8aaa-bbbbbbbccccc"),
         )
     assert len(fake.calls) == 2  # 首问 + 一次回答；重放未再调用
+
+
+# ---- N3：叙述层透传、断言后校验与降级（docs/narrative-layer.md 第 5 节） ----
+
+# 过四规则的合成叙述：档位、科室、候选都在已定集合内，断言词只以否定窗内的免责口吻出现
+_VALID_NARRATIVE = (
+    "从你描述的情况看，更适合先走门诊方向，可以挂呼吸内科；"
+    "上呼吸道感染是需要排查的方向之一，并不代表已经确诊，最终由医生面诊判断。"
+)
+_REVISED_NARRATIVE = (
+    "补充的信息不改变门诊方向，仍建议数日内就诊；上呼吸道感染仍只是排查方向，"
+    "不代表已经确诊，具体以医生面诊为准。"
+)
+
+
+def test_draft_ready_stores_and_streams_narrative(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = Platform([_draft_ready(narrative=_VALID_NARRATIVE)])
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    with db_client.stream(
+        "POST", "/api/episodes", json={"complaint": "流鼻涕三天了"}, headers=_sse_headers(user)
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+
+    sections = {
+        event[1]["section"]: event[1]["payload"] for event in events if event[0] == "result_section"
+    }
+    # 叙述随既有 result_section 通道下发，位于表单段之前；done 载荷保持原样
+    assert sections["narrative"] == _VALID_NARRATIVE
+    section_events = [event for event in events if event[0] == "result_section"]
+    assert section_events[0][1]["section"] == "narrative"  # 叙述段在表单段之前
+    assert "narrative" not in dict(events[-1][1])
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["result"]["narrative"] == _VALID_NARRATIVE
+    # 叙述不参与闸门计数
+    assert detail["gate"]["citations_verified"] == 1
+    assert detail["gate"]["citations_dropped"] == 0
+
+
+def test_old_response_without_narrative_stores_nothing(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = Platform([_draft_ready()])
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    with db_client.stream(
+        "POST", "/api/episodes", json={"complaint": "流鼻涕三天了"}, headers=_sse_headers(user)
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+
+    assert "narrative" not in [
+        event[1]["section"] for event in events if event[0] == "result_section"
+    ]
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert "narrative" not in detail["result"]
+
+
+def test_rejected_narrative_keeps_form_and_gate_counts(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """叙述缺席≠问诊失败：校验命中整段丢弃，结论表单与闸门计数照常。"""
+    fake = Platform([_draft_ready(narrative="建议每天服用某药100毫克。")])
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    with db_client.stream(
+        "POST", "/api/episodes", json={"complaint": "流鼻涕三天了"}, headers=_sse_headers(user)
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+    done = dict(events[-1][1])
+
+    assert done["triage"] == "clinic"
+    assert done["conditions_count"] == 1
+    assert done["gate"]["citations_verified"] == 1
+    assert done["gate"]["citations_dropped"] == 0
+    assert "narrative" not in [
+        event[1]["section"] for event in events if event[0] == "result_section"
+    ]
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert "narrative" not in detail["result"]
+    assert detail["result"]["triage"] == "clinic"
+
+
+def test_narrative_regenerates_with_revision(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = Platform(
+        [
+            _draft_ready(narrative=_VALID_NARRATIVE),
+            _draft_ready(narrative=_REVISED_NARRATIVE),
+        ]
+    )
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user, complaint="合成测试：发热", key=_KEY)
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={"question_id": None, "action": "answer", "text": "补充：今天开始咳嗽了"},
+        headers=_sse_headers(user, "bbbbbbb1-cccc-4ddd-8eee-ffffffffffff"),
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+
+    sections = {
+        event[1]["section"]: event[1]["payload"] for event in events if event[0] == "result_section"
+    }
+    assert sections["narrative"] == _REVISED_NARRATIVE
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    # 叙述随修订重生成：旧版本连同旧叙述进回看历史
+    assert detail["episode"]["revision"] == 2
+    assert detail["result"]["narrative"] == _REVISED_NARRATIVE
+    assert detail["result_history"][0]["result"]["narrative"] == _VALID_NARRATIVE
+
+
+def test_frozen_hash_mismatch_falls_back(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """controlled_hashes 对不上：平台跑的不是我们的冻结表，按平台异常兜底。"""
+    drifted = _draft_ready(narrative=_VALID_NARRATIVE)
+    drifted["controlled_hashes"] = {"vocab": "0" * 64}
+    fake = Platform([drifted])
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    with db_client.stream(
+        "POST", "/api/episodes", json={"complaint": "流鼻涕三天了"}, headers=_sse_headers(user)
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+    done = dict(events[-1][1])
+
+    assert done["degraded"] is True
+    assert done["triage"] == "clinic"
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["gate"]["fallback"] is True
+    # 兜底模板，不装作有依据；叙述一并丢弃
+    assert detail["result"]["department_primary"] == "全科医学科"
+    assert "narrative" not in detail["result"]
+
+
+def test_narrative_on_non_draft_exit_is_dropped(
+    db_client: TestClient,
+    user: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """契约只在草稿出口带叙述：补问出口出现即丢弃并记日志，问诊流程不受影响。"""
+    stray = _question_response("duration", "这次不舒服持续多久了？")
+    stray["narrative"] = "这句不该出现在补问出口。"
+    fake = Platform([stray, _draft_ready(narrative=_VALID_NARRATIVE)])
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    with (
+        caplog.at_level(logging.WARNING, logger="app.episode.service"),
+        db_client.stream(
+            "POST", "/api/episodes", json={"complaint": "我流鼻涕"}, headers=_sse_headers(user)
+        ) as stream,
+    ):
+        body = stream.read().decode()
+    events = _parse_events(body)
+    assert [event[0] for event in events][-1] == "question"
+    assert any("非草稿出口" in record.message for record in caplog.records)
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={"question_id": "q1", "action": "answer", "text": "三天了"},
+        headers=_sse_headers(user, "33333333-4444-4555-8666-777777777777"),
+    ) as stream:
+        body = stream.read().decode()
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    # 只有草稿出口的叙述落库
+    assert detail["result"]["narrative"] == _VALID_NARRATIVE
