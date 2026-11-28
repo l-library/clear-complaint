@@ -6,10 +6,12 @@
 
 1. condition    最长词面折叠：叙述里的病名必须折到最终保留的候选集合；
 2. tier / department  异档措辞与表外科室，前窗 8 字内有否定字（不非未没别无难）放行；
+                档位另开条件升级窗（N5 修订，仅档位）：前窗 12 字内出现
+                如果/若/一旦/万一/出现/加重等条件措辞即逐次豁免；
 3. absolute     锚定的绝对化断言：一定[会能是]/保证/绝对/100%/已经(患上|患有|得了)，
                 确诊/排除保留否定窗豁免；
-4. medication   剂量语与用药行为指令，不吃否定窗（「不用自行用药」的「不用」
-                是指令本身，不是否定游移）。
+4. medication   剂量语与正向用药指令，否定式安全提醒（「不用自行用药」「别再
+                吃X药」）放行（N5 修订：产品线实测 20% 已发布叙述栽在否定式上）。
 
 叙述绝不进档位、科室、候选：它只过这里的校验，通过与否都不碰结构化结论。
 超长（> 600 字）按缺失处理（后端 validate 的形状分支同款），这里单独记
@@ -36,6 +38,22 @@ RULES = ("condition", "tier", "department", "absolute", "medication")
 _NEGATION_CHARS = "不非未没别无难"
 _NEGATION_WINDOW = 8
 
+# 条件升级窗（仅档位规则，N5 修订，与后端同参数）：异档词面前窗内出现条件
+# 措辞即逐次豁免；平铺改档指令仍拒。科室规则不开此窗。12 字盖住
+# 如果/万一/一旦…出现/加重 的常见间距。
+_CONDITIONAL_MARKERS: tuple[str, ...] = (
+    "如果",
+    "若",
+    "一旦",
+    "万一",
+    "假如",
+    "倘若",
+    "出现",
+    "加重",
+    "恶化",
+)
+_CONDITIONAL_WINDOW = 12
+
 _TIER_SURFACES: dict[str, tuple[str, ...]] = {
     "emergency": ("急诊",),
     "clinic": ("门诊",),
@@ -57,6 +75,8 @@ _DOSE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(每天|每日|一日|每次)(口服|服用)"),
 )
 
+# 用药指令只拒正向指令（N5 修订，与后端同规则）：停/换/加减量/开始继续服用
+# 与剂量语照拒；否定式安全提醒不再拒（「别再吃X药」按裁决放行）。
 _MEDICATION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"停[用服药]"),
     re.compile(r"停止(用药|服药|吃药|服用|使用)"),
@@ -64,9 +84,6 @@ _MEDICATION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(换|改)(用|服|吃)[^，。；]{0,8}药"),
     re.compile(r"(加量|减量|加大剂量|减少剂量)"),
     re.compile(r"(开始|继续)(服用|用药|吃药|服药)"),
-    re.compile(r"先保持[^。]{0,12}药"),
-    re.compile(r"(自行|擅自)(用药|服药|吃药|停药|换药|加量|减量|买药)"),
-    re.compile(r"(别再|不要再)(吃|服|用)"),
 )
 
 
@@ -106,6 +123,12 @@ def _asserted(text: str, at: int) -> bool:
     return not any(char in _NEGATION_CHARS for char in text[max(0, at - _NEGATION_WINDOW) : at])
 
 
+def _conditional(text: str, at: int) -> bool:
+    """at 处的异档词面前窗内是否有条件措辞（档位规则专用，N5 修订）。"""
+    window = text[max(0, at - _CONDITIONAL_WINDOW) : at]
+    return any(marker in window for marker in _CONDITIONAL_MARKERS)
+
+
 def check(
     text: str,
     *,
@@ -125,7 +148,8 @@ def check(
         for label in labels:
             start = text.find(label)
             while start != -1:
-                if _asserted(text, start):
+                # 否定窗与条件升级窗都按命中逐次判定：条件升级语放行，平铺改档仍拒
+                if _asserted(text, start) and not _conditional(text, start):
                     return "tier"
                 start = text.find(label, start + 1)
 

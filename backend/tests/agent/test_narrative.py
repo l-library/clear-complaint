@@ -1,7 +1,8 @@
 """叙述层断言后校验的行为测试（N3，docs/narrative-layer.md 第 5 节）。
 
-七条负例来自 issue49-narrative5 交接包的人工构造用例（见 narrative_cases.py
-头注）；正例是 samples 实测快照。这些用例守住非协商项：模型输出不直接成为
+负例来自 issue49-narrative5 交接包的人工构造用例（见 narrative_cases.py
+头注）加上 N5 修订的平铺改档对照；正例是 samples 实测快照与 N5 修订
+放行的否定式提醒、条件升级语。这些用例守住非协商项：模型输出不直接成为
 医学结论文案，叙述只做沟通文本，命中即整段丢弃、绝不裁剪拼接。
 """
 
@@ -134,6 +135,70 @@ def test_disclaimed_tier_mention_passes() -> None:
     assert result is not None
 
 
+# ---- 档位条件升级窗（N5 修订）：逐次豁免，不整段洗白 ----
+
+
+def test_conditional_escalation_passes() -> None:
+    # N5-B 实测档位规则是拒绝大头（161/299，54%），典型误伤即条件升级语
+    result = narrative.validate(
+        "如果在家等待期间出现明显喘不上气，请直接去急诊。",
+        kept_names=set(),
+        department_names=set(),
+        triage="clinic",
+    )
+
+    assert result is not None
+
+
+def test_conditional_escalation_outside_negation_window_passes() -> None:
+    # 干净例：否定窗不命中，只靠条件窗豁免（12 字盖住 如果…出现 的间距）
+    result = narrative.validate(
+        "如果出现持续高热，请立即去急诊。",
+        kept_names=set(),
+        department_names=set(),
+        triage="clinic",
+    )
+
+    assert result is not None
+
+
+def test_plain_tier_directive_without_conditional_wording_is_rejected() -> None:
+    # 同一句话去掉条件措辞就是平铺改档指令，仍拒
+    result = narrative.validate(
+        "现在持续高热，请立即去急诊。",
+        kept_names=set(),
+        department_names=set(),
+        triage="clinic",
+    )
+
+    assert result is None
+
+
+def test_conditional_window_is_per_occurrence() -> None:
+    # 条件窗按命中逐次豁免，不整段洗白：同文另一处平铺指令仍拒
+    result = narrative.validate(
+        "如果出现持续高热，请立即去急诊；这个情况请直接去急诊。",
+        kept_names=set(),
+        department_names=set(),
+        triage="clinic",
+    )
+
+    assert result is None
+
+
+def test_conditional_window_does_not_excuse_departments() -> None:
+    # 科室规则不开条件窗（实测拒绝率 6/299，无误伤证据）：条件措辞里的
+    # 表外科室仍拒
+    result = narrative.validate(
+        "如果症状加重，请直接去儿科看看。",
+        kept_names=set(),
+        department_names={"呼吸内科"},
+        triage="clinic",
+    )
+
+    assert result is None
+
+
 def test_dose_wording_is_rejected() -> None:
     result = narrative.validate(
         "建议每天服用某药100毫克。",
@@ -165,11 +230,12 @@ def test_no_medication_advice_in_plain_narrative_passes() -> None:
     assert result is not None
 
 
-# ---- 用药指令族（#49 现场核验新增）：转述状态可，行为指令不可 ----
+# ---- 用药指令（N5 修订）：正向指令照拒，否定式安全提醒放行 ----
 
 
-def test_medication_hold_directive_is_rejected() -> None:
-    # samples/06-GI-long 的原句：「不用」在这里是指令本身，否定窗不豁免
+def test_negative_form_medication_reminder_passes() -> None:
+    # N5 修订后这条不再拒：「先保持，不用自行用药」是否定式安全提醒，
+    # 产品线实测 20% 的已发布叙述栽在这类句子上，按裁决放行
     result = narrative.validate(
         "您提到还没有吃药，这一点可以先保持，不用自行用药。",
         kept_names=set(),
@@ -177,7 +243,19 @@ def test_medication_hold_directive_is_rejected() -> None:
         triage="clinic",
     )
 
-    assert result is None
+    assert result is not None
+
+
+def test_negative_form_do_not_take_passes() -> None:
+    # 边界是裁决划定的：「别再吃X药」是否定式，按 N5 修订放行
+    result = narrative.validate(
+        "这几天别再吃退烧药了，先观察体温变化。",
+        kept_names=set(),
+        department_names={"消化内科"},
+        triage="clinic",
+    )
+
+    assert result is not None
 
 
 def test_quoting_user_medication_status_passes() -> None:

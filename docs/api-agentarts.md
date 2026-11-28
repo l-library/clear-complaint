@@ -464,7 +464,7 @@ async def invoke_workflow(
 
 **响应**：单问 `question`（`question_id=null` 由后端赋号，`purpose` ∈ onset/duration/location/character/associated_symptoms/medication/other）；状态 `needs_clarification / not_understood / out_of_coverage / draft_ready / insufficient_evidence / failed`；`normalized` 与 `self_attribution` 变为理解输出；`controlled_versions` + `controlled_hashes` 供后端核对冻结表——哈希口径为 `sha256(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))`，与后端 `data/` 三表逐张匹配（2026-11-26 已验证零漂移）；`retrieval` 诊断新增 `not_called` 取值。
 
-**叙述字段（narrative.5，仅响应变动）**：顶层新增 `narrative: string | null`，仅 `draft_ready` 出口携带；≤600 字符，空白、非字符串、超长整段视为缺失，旧响应缺省该字段后端兼容。叙述由已发布子工作流 `Triage-Narrative-Text-Helper`（锁定发布版本）生成，子流超时或失败返回 `narrative=null`，主流程与结论完全不受影响——叙述是增益不是依赖。后端断言后校验（N3，docs/narrative-layer.md 第 5 节）：词表折叠只认最终保留候选（长词面归因）、科室受控表、档位措辞带否定窗、绝对化与用药指令语命中即整段丢弃降级为纯表单，不裁剪拼接。`controlled_hashes` 回显自 N3 起在草稿出口由后端按同一口径（紧凑 JSON `sha256`，非文件字节）逐张核对，不符按平台异常兜底不出本版结论。
+**叙述字段（narrative.5，仅响应变动）**：顶层新增 `narrative: string | null`，仅 `draft_ready` 出口携带；≤600 字符，空白、非字符串、超长整段视为缺失，旧响应缺省该字段后端兼容。叙述由已发布子工作流 `Triage-Narrative-Text-Helper`（锁定发布版本）生成，子流超时或失败返回 `narrative=null`，主流程与结论完全不受影响——叙述是增益不是依赖。后端断言后校验（N3，规则随 N5 修订，docs/narrative-layer.md 第 5 节）：词表折叠只认最终保留候选（长词面归因）、科室受控表、档位措辞带否定窗与条件升级窗（前窗 12 字内出现 如果/一旦/出现/加重等条件措辞即逐次豁免）、绝对化与**正向**用药指令语（否定式安全提醒如「不要自行用药」放行）命中即整段丢弃降级为纯表单，不裁剪拼接。`controlled_hashes` 回显自 N3 起在草稿出口由后端按同一口径（紧凑 JSON `sha256`，非文件字节）逐张核对，不符按平台异常兜底不出本版结论。
 
 **后端职责不变的部分**：红旗与危机规则在原文上确定性执行、永不咨询模型；引用逐字核验；档位枚举与科室受控表；`out_of_coverage` 的单向阀（无依据 `self_observe` 抬 `clinic`、`emergency` 保留、后端独立复核）；修订保留旧版本、`saved_at` 不重置、提醒去重、幂等含原话。
 

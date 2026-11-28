@@ -49,6 +49,28 @@ def test_tier_word_inside_negation_window_passes() -> None:
     assert text
 
 
+def test_conditional_escalation_passes() -> None:
+    """条件升级窗（N5 修订）：条件升级语与诚实表单自带的就医提醒同性质。"""
+    text, rejected = _extract("如果出现持续高热，请立即去急诊。")
+
+    assert rejected == ""
+    assert text
+
+
+def test_plain_tier_directive_without_conditional_wording_rejects() -> None:
+    """同一句话去掉条件措辞就是平铺改档，仍拒。"""
+    _, rejected = _extract("现在持续高热，请立即去急诊。")
+
+    assert rejected == "tier"
+
+
+def test_conditional_window_is_per_occurrence() -> None:
+    """条件窗逐次豁免，不整段洗白：同文另一处平铺指令仍拒。"""
+    _, rejected = _extract("如果出现持续高热，请立即去急诊；这个情况请直接去急诊。")
+
+    assert rejected == "tier"
+
+
 def test_department_outside_the_decided_one_rejects() -> None:
     _, rejected = _extract("直接去医院挂儿科看看。")
 
@@ -68,9 +90,24 @@ def test_absolute_inside_negation_window_passes() -> None:
     assert text
 
 
-def test_medication_directive_rejects_without_negation_window() -> None:
-    """用药指令族不吃否定窗：「不用自行用药」的「不用」是指令本身。"""
-    _, rejected = _extract("先观察，不用自行用药。")
+def test_negative_form_medication_reminder_passes() -> None:
+    """N5 修订：否定式安全提醒放行——「不用自行用药」里的「不用」不是正向指令。"""
+    text, rejected = _extract("先观察，不用自行用药。")
+
+    assert rejected == ""
+    assert text
+
+
+def test_negative_form_do_not_take_passes() -> None:
+    """边界是裁决划定的：「别再吃X药」是否定式，按 N5 修订放行。"""
+    text, rejected = _extract("这几天别再吃退烧药了，先观察体温。")
+
+    assert rejected == ""
+    assert text
+
+
+def test_stop_medication_directive_rejects() -> None:
+    _, rejected = _extract("请停用现在所有的药，改为门诊复查。")
 
     assert rejected == "medication"
 

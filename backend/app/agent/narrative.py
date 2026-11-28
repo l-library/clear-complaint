@@ -5,14 +5,16 @@
 降级为纯表单——绝不裁剪拼接、绝不换预制话顶替，降级路径是「没有叙述」。
 
 四条规则全部确定性：词表折叠（受控词面只许折到最终保留的候选）、科室表、
-档位措辞、绝对化与剂量/停换药语。病名、科室、档位词面分别来自冻结的
+档位措辞、绝对化与剂量/正向用药指令语。病名、科室、档位词面分别来自冻结的
 vocab / departments 表与 compose.TRIAGE_LABELS，这里不自造医学词典。
 
-断言词与档位、科室词面带否定窗（与 redflag 同思路）：子串匹配不认语境，
+断言词与科室词面带否定窗（与 redflag 同思路）：子串匹配不认语境，
 「并不代表已经确诊」「并不是需要立刻去急诊」是否定不是断言，直接按词面
 拒会把真实叙述几乎全部删掉（#49 现场核验：9 条合法叙述裸词扫出 6 条误伤）；
-窗内出现否定字（不/非/未/没/别/无/难）按免责措辞放行。用药指令族不吃否定
-窗——「不用自行用药」里的「不用」是指令本身，不是否定游移。
+窗内出现否定字（不/非/未/没/别/无/难）按免责措辞放行。档位词面带否定窗，
+另有条件升级窗（N5 修订）：条件升级语与诚实表单自带的「需要及时就医的
+情况」同性质，不算改档建议。用药指令只拒正向指令：否定式安全提醒
+（「不要自行用药」）里的「不用」不是正向指令，按 N5 修订放行。
 """
 
 from __future__ import annotations
@@ -34,6 +36,25 @@ MAX_CHARS = 600
 # 8 字是实测下限：「并不是需要立刻去急诊」的「不」在「急诊」前第 7 字。
 _NEGATION_CHARS = "不非未没别无难"
 _NEGATION_WINDOW = 8
+
+# 条件升级窗（仅档位规则，N5 修订）：N5-B 实测档位规则是拒绝大头
+# （161/299 格，54%），典型误伤是「一旦出现明显喘不上气…请直接去急诊」式
+# 条件升级语——它与诚实表单自带的「需要及时就医的情况」是同一种话。异档词
+# 面前窗内出现条件措辞即逐次豁免，不是整段洗白；平铺改档指令仍拒（「请改去
+# 急诊科立即处理」）。12 字盖住 如果/万一/一旦…出现/加重 的常见间距。科室
+# 规则不开此窗：实测拒绝率 6/299（2%），无误伤证据。
+_CONDITIONAL_MARKERS: tuple[str, ...] = (
+    "如果",
+    "若",
+    "一旦",
+    "万一",
+    "假如",
+    "倘若",
+    "出现",
+    "加重",
+    "恶化",
+)
+_CONDITIONAL_WINDOW = 12
 
 # 档位措辞：compose.TRIAGE_LABELS 的值，异档命中即拒（带否定窗）
 _TIER_SURFACES: dict[str, tuple[str, ...]] = {
@@ -63,9 +84,12 @@ _DOSE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(每天|每日|一日|每次)(口服|服用)"),
 )
 
-# 用药指令：不止是停换药——#49 现场核验发现「先保持，不用自行用药」这类行为
-# 指令绕得过停/换/剂量词表，而「不用」在这里是指令本身不是否定游移，
-# 所以这一族不吃否定窗。转述用户用药状态（「您提到还没有吃药」）不算指令。
+# 用药指令只拒正向指令（N5 修订）：停/换/加减量/开始继续服用与两条剂量语照
+# 拒；否定式安全提醒不再拒——产品线实测 20% 的已发布叙述栽在这类句子上
+# （D09-V1「也不要自行用药」、平台样例 06-GI-long「先保持，不用自行用药」）。
+# 边界是裁决划定的：「别再吃X药」是否定式、按此放行；同理「可以自行用药」
+# 这类未列入正向清单的说法不再由词表兜住，由 N5 修订接受。转述用户用药状态
+# （「您提到还没有吃药」）照旧不算指令。
 _MEDICATION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"停[用服药]"),
     re.compile(r"停止(用药|服药|吃药|服用|使用)"),
@@ -73,9 +97,6 @@ _MEDICATION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(换|改)(用|服|吃)[^，。；]{0,8}药"),
     re.compile(r"(加量|减量|加大剂量|减少剂量)"),
     re.compile(r"(开始|继续)(服用|用药|吃药|服药)"),
-    re.compile(r"先保持[^。]{0,12}药"),
-    re.compile(r"(自行|擅自)(用药|服药|吃药|停药|换药|加量|减量|买药)"),
-    re.compile(r"(别再|不要再)(吃|服|用)"),
 )
 
 
@@ -115,6 +136,12 @@ def _asserted(text: str, at: int) -> bool:
     return not any(char in _NEGATION_CHARS for char in text[max(0, at - _NEGATION_WINDOW) : at])
 
 
+def _conditional(text: str, at: int) -> bool:
+    """at 处的异档词面前窗内是否有条件措辞（档位规则专用，N5 修订）。"""
+    window = text[max(0, at - _CONDITIONAL_WINDOW) : at]
+    return any(marker in window for marker in _CONDITIONAL_MARKERS)
+
+
 def _reject(rule: str, text: str) -> None:
     # 只记规则号与截断摘录，全文不进 INFO 级日志
     excerpt = text[:29] + "…" if len(text) > 30 else text
@@ -151,7 +178,8 @@ def validate(
         for label in labels:
             start = text.find(label)
             while start != -1:
-                if _asserted(text, start):
+                # 否定窗与条件升级窗都按命中逐次判定：条件升级语放行，平铺改档仍拒
+                if _asserted(text, start) and not _conditional(text, start):
                     _reject("tier", text)
                     return None
                 start = text.find(label, start + 1)
