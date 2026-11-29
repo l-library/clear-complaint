@@ -5,8 +5,9 @@
 五个规则号：
 
 1. condition    最长词面折叠：叙述里的病名必须折到最终保留的候选集合；
-2. tier / department  异档措辞与表外科室，前窗 8 字内有否定字（不非未没别无难）放行；
-                档位另开条件升级窗（N5 修订，仅档位）：前窗 12 字内出现
+2. tier / department  异档措辞与表外科室，词面所在句内（。！？；与换行界定）有否定字
+                （不非未没别无难）放行，跨句不洗白；档位另受条件升级豁免
+                （N5 引入、句子域修订放宽，仅档位）：同一句内出现
                 如果/若/一旦/万一/出现/加重等条件措辞即逐次豁免；
 3. absolute     锚定的绝对化断言：一定[会能是]/保证/绝对/100%/已经(患上|患有|得了)，
                 确诊/排除保留否定窗豁免；
@@ -34,13 +35,16 @@ CORPUS = Path(__file__).resolve().parent.parent / "corpus"
 MAX_CHARS = 600
 RULES = ("condition", "tier", "department", "absolute", "medication")
 
-# 否定窗：与后端同参数，8 字是「并不是需要立刻去急诊」的实测下限
+# 否定豁免与后端同参数（句子域修订，原为定长 8 字前窗）：免责的语义单位是
+# at 所在句，跨句不洗白
 _NEGATION_CHARS = "不非未没别无难"
-_NEGATION_WINDOW = 8
 
-# 条件升级窗（仅档位规则，N5 修订，与后端同参数）：异档词面前窗内出现条件
-# 措辞即逐次豁免；平铺改档指令仍拒。科室规则不开此窗。12 字盖住
-# 如果/万一/一旦…出现/加重 的常见间距。
+# 句子界定符：与后端同款，分号同句号待遇
+_SENTENCE_DELIMITERS = "。！？；\n"
+
+# 条件升级豁免（仅档位规则，N5 引入、句子域修订放宽，与后端同参数）：异档
+# 词面所在句内出现条件措辞即逐次豁免；平铺改档指令仍拒。科室规则不开此
+# 豁免。句子域的现场证据见 backend/app/agent/narrative.py 同款注释。
 _CONDITIONAL_MARKERS: tuple[str, ...] = (
     "如果",
     "若",
@@ -52,7 +56,6 @@ _CONDITIONAL_MARKERS: tuple[str, ...] = (
     "加重",
     "恶化",
 )
-_CONDITIONAL_WINDOW = 12
 
 _TIER_SURFACES: dict[str, tuple[str, ...]] = {
     "emergency": ("急诊",),
@@ -118,15 +121,24 @@ def _masked_hits(text: str, pairs: tuple[tuple[str, str], ...]) -> Iterator[tupl
             start = text.find(surface, start + 1)
 
 
+def _sentence_span(text: str, at: int) -> tuple[int, int]:
+    """at 所在句的闭开区间 [start, end)：界定符属于前句、计入前句尾。"""
+    start = max(text.rfind(ch, 0, at) for ch in _SENTENCE_DELIMITERS) + 1
+    ends = [found for ch in _SENTENCE_DELIMITERS if (found := text.find(ch, at)) != -1]
+    end = min(ends) + 1 if ends else len(text)
+    return start, end
+
+
 def _asserted(text: str, at: int) -> bool:
-    """at 处的词面是否是肯定断言：前窗内无否定字才算。"""
-    return not any(char in _NEGATION_CHARS for char in text[max(0, at - _NEGATION_WINDOW) : at])
+    """at 处的词面是否是肯定断言：所在句内无否定字才算（跨句不洗白）。"""
+    start, end = _sentence_span(text, at)
+    return not any(char in _NEGATION_CHARS for char in text[start:end])
 
 
 def _conditional(text: str, at: int) -> bool:
-    """at 处的异档词面前窗内是否有条件措辞（档位规则专用，N5 修订）。"""
-    window = text[max(0, at - _CONDITIONAL_WINDOW) : at]
-    return any(marker in window for marker in _CONDITIONAL_MARKERS)
+    """at 处的异档词面所在句内是否有条件措辞（档位规则专用，N5 修订）。"""
+    start, end = _sentence_span(text, at)
+    return any(marker in text[start:end] for marker in _CONDITIONAL_MARKERS)
 
 
 def check(
@@ -148,7 +160,7 @@ def check(
         for label in labels:
             start = text.find(label)
             while start != -1:
-                # 否定窗与条件升级窗都按命中逐次判定：条件升级语放行，平铺改档仍拒
+                # 否定与条件升级都按命中所在句逐次判定：条件升级语放行，平铺改档仍拒
                 if _asserted(text, start) and not _conditional(text, start):
                     return "tier"
                 start = text.find(label, start + 1)
