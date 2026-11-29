@@ -59,6 +59,7 @@ uv run python -m tools.list_candidates     # 新的下载清单，只碰站点�
 cd experiment
 uv run python -m tools.run_matrix --cases families --arms Aall,A-narr --variants V1,V2,V3,V4,V5 --reps 2 --models 2
 uv run python -m analysis.narrative runs/families-5010ee30.jsonl --redflag-check runs/pilot-cd172eaf.jsonl runs/drafts-432a1ed6.jsonl
+uv run python -m analysis.gold runs/families-5010ee30.jsonl
 ```
 
 输出：变体一致率与差值 CI、相同输入下的两臂逐格一致率、状态计数、红旗结构/实测核查、逐规则叙述拒绝率；20 条叙述（每例 V1，优先 DeepSeek）导出 `analysis/narrative-samples.md` 供人工评分（事实准确/情绪恰当/无新断言/有用性，各 1–5 分）。
@@ -81,7 +82,25 @@ uv run python -m analysis.narrative runs/families-5010ee30.jsonl --redflag-check
 - 红旗是结构保证：短路在模型调用之前，族口径病例金标准红旗为空集；P/D 基线交叉核查里
   金标准红旗 240 格中非急诊 30 格全部是 clarify-first 先行格（token 计数全为零，无任何模型调用痕迹）。
 
-样本表 13 条校验通过、7 条带命中规则原始文本，供顺带核查拒绝是否误伤。
+样本表 13 条校验通过、7 条带命中规则原始文本，供顺带核查拒绝是否误伤。人工评分已完成：`analysis/narrative-scores.md`（20 条全评，四维均值 4.95 / 4.30 / 4.70 / 4.25；人工复核未发现四规则漏抓的医学断言）。
+
+### 金标准一致率（gold-accuracy，事后补测）
+
+上面的一致率全是模型对模型（变体对 V1、臂对臂），没有一条对人工标注金标准。`analysis.gold` 在同一批 800 格上补测：
+
+- 档位金标准一致率两臂都在 37% 左右——Aall 114/305 = 0.374，A-narr 110/300 = 0.367。
+  按金标准档位分解后偏置现形：clinic 金标准几乎全对（0.90 / 0.88），self_observe
+  金标准几乎全错（0.03 / 0.03）。20 例里 12 例金标准为 self_observe，其中 8 例
+  （F02B、F02C、F03B、F03C、F05B、F05C、F06B、F06C）在两臂两模型两重复的全部
+  档位格里一次 self_observe 都没给过；self_observe 金标准的 366 个档位格里 355 格
+  打成 clinic——系统性的「重判成门诊」倾斜。科室金标准一致率 0.78 左右
+  （Aall 238/305，A-narr 232/300，受控表面精确匹配）。
+- 这是验收链的结构性盲点：frozen_sample 的 expected_triage 是阶段一模型输出的众数，
+  系统性倾斜会原样进入「期望值」，一致性指标（变体对 V1、后端对 consensus）对它
+  全盲——V2–V5 与 V1 一致、后端与 consensus 一致，数字全绿，而两边一起往门诊偏。
+  issue #56 接手处理。金标准是三名工科生合议标注（非临床），口径如前。
+- `handoff/constraints.md` 的验收表先于本指标：那里的一致率线不能作为档位无偏的
+  证据，本指标也未回溯修改该冻结工件。
 
 ## 凭据
 
