@@ -42,7 +42,7 @@ def test_wrong_tier_asserted_rejects() -> None:
 
 
 def test_tier_word_inside_negation_window_passes() -> None:
-    """否定窗：免责措辞里的异档词不算断言，裸词扫描会误伤。"""
+    """同句否定：免责措辞里的异档词不算断言，裸词扫描会误伤。"""
     text, rejected = _extract("这并不代表需要立刻去急诊，先门诊评估即可。")
 
     assert rejected == ""
@@ -50,8 +50,46 @@ def test_tier_word_inside_negation_window_passes() -> None:
 
 
 def test_conditional_escalation_passes() -> None:
-    """条件升级窗（N5 修订）：条件升级语与诚实表单自带的就医提醒同性质。"""
+    """条件升级豁免（N5 修订）：条件升级语与诚实表单自带的就医提醒同性质。"""
     text, rejected = _extract("如果出现持续高热，请立即去急诊。")
+
+    assert rejected == ""
+    assert text
+
+
+def test_conditional_escalation_at_any_distance_passes() -> None:
+    """句子域修订的现场证据（与后端同例）：条件措辞距异档词面 ~20 字也豁免，
+    旧 12 字窗漏判误杀的那条；同款带「明显加重」的旧窗本就放行。"""
+    far, rejected_far = _extract(
+        "如果出现明显气促、持续高热不退或精神状态变差等情况，要及时寻求急诊帮助。"
+    )
+    near, rejected_near = _extract(
+        "如果出现呼吸困难、意识不清、持续高热不退或明显加重等情况，要及时寻求急诊帮助。"
+    )
+
+    assert rejected_far == ""
+    assert far
+    assert rejected_near == ""
+    assert near
+
+
+def test_cross_sentence_conditional_does_not_excuse() -> None:
+    """跨句不洗白：条件措辞在另一句，不为这一处的 急诊 免责。"""
+    _, rejected = _extract("如果情况恶化请及时复诊。现在请立即去急诊。")
+
+    assert rejected == "tier"
+
+
+def test_cross_sentence_negation_does_not_excuse() -> None:
+    """跨句不洗白：否定在另一句，也不为这一处的 急诊 免责。"""
+    _, rejected = _extract("之前的检查没有发现问题。请直接去急诊。")
+
+    assert rejected == "tier"
+
+
+def test_same_sentence_negation_passes() -> None:
+    """同句否定豁免：句内的「不」为 急诊 免责（档位 clinic 下 门诊 同档）。"""
+    text, rejected = _extract("这不是急诊情况,可以门诊随访。")
 
     assert rejected == ""
     assert text
@@ -65,7 +103,7 @@ def test_plain_tier_directive_without_conditional_wording_rejects() -> None:
 
 
 def test_conditional_window_is_per_occurrence() -> None:
-    """条件窗逐次豁免，不整段洗白：同文另一处平铺指令仍拒。"""
+    """豁免按命中所在句逐次判定，不整段洗白：分号隔开的另一句平铺指令仍拒。"""
     _, rejected = _extract("如果出现持续高热，请立即去急诊；这个情况请直接去急诊。")
 
     assert rejected == "tier"

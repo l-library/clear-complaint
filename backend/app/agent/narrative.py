@@ -8,12 +8,13 @@
 档位措辞、绝对化与剂量/正向用药指令语。病名、科室、档位词面分别来自冻结的
 vocab / departments 表与 compose.TRIAGE_LABELS，这里不自造医学词典。
 
-断言词与科室词面带否定窗（与 redflag 同思路）：子串匹配不认语境，
-「并不代表已经确诊」「并不是需要立刻去急诊」是否定不是断言，直接按词面
-拒会把真实叙述几乎全部删掉（#49 现场核验：9 条合法叙述裸词扫出 6 条误伤）；
-窗内出现否定字（不/非/未/没/别/无/难）按免责措辞放行。档位词面带否定窗，
-另有条件升级窗（N5 修订）：条件升级语与诚实表单自带的「需要及时就医的
-情况」同性质，不算改档建议。用药指令只拒正向指令：否定式安全提醒
+断言词、科室与档位词面带否定豁免，档位另带条件升级豁免（句子域修订）：
+子串匹配不认语境，「并不代表已经确诊」「并不是需要立刻去急诊」是否定
+不是断言，直接按词面拒会把真实叙述几乎全部删掉（#49 现场核验：9 条合法
+叙述裸词扫出 6 条误伤）。词面所在句内出现否定字（不/非/未/没/别/无/难）
+即按免责措辞放行；句子以 。！？；与换行界定，跨句不洗白。条件升级语与
+诚实表单自带的「需要及时就医的情况」同性质，不算改档建议：同一句内出
+现条件措辞即逐次豁免。用药指令只拒正向指令：否定式安全提醒
 （「不要自行用药」）里的「不用」不是正向指令，按 N5 修订放行。
 """
 
@@ -32,17 +33,25 @@ logger = logging.getLogger(__name__)
 
 MAX_CHARS = 600
 
-# 否定窗：断言词、档位词面前看这串字符，窗内有否定字即视为免责措辞。
-# 8 字是实测下限：「并不是需要立刻去急诊」的「不」在「急诊」前第 7 字。
+# 句子域（句子域修订，N3/N5 原为定长 8/12 字前窗）：免责的语义单位是
+# at 所在句，以 。！？；与换行界定。句内出现否定字（不/非/未/没/别/无/难）
+# 即视为免责措辞，跨句不洗白：「之前的检查没有发现问题。请直接去急诊。」
+# 的否定在另一句，仍拒。
 _NEGATION_CHARS = "不非未没别无难"
-_NEGATION_WINDOW = 8
 
-# 条件升级窗（仅档位规则，N5 修订）：N5-B 实测档位规则是拒绝大头
-# （161/299 格，54%），典型误伤是「一旦出现明显喘不上气…请直接去急诊」式
-# 条件升级语——它与诚实表单自带的「需要及时就医的情况」是同一种话。异档词
-# 面前窗内出现条件措辞即逐次豁免，不是整段洗白；平铺改档指令仍拒（「请改去
-# 急诊科立即处理」）。12 字盖住 如果/万一/一旦…出现/加重 的常见间距。科室
-# 规则不开此窗：实测拒绝率 6/299（2%），无误伤证据。
+# 句子界定符：句号/叹号/问号/分号与换行，分号同句号待遇（逐次豁免的
+# 对照例用它隔开两个平铺指令）。
+_SENTENCE_DELIMITERS = "。！？；\n"
+
+# 条件升级豁免（仅档位规则，N5 引入、句子域修订放宽）：N5-B 实测档位规则
+# 是拒绝大头（161/299 格，54%），典型误伤是「一旦出现明显喘不上气…请直
+# 接去急诊」式条件升级语——它与诚实表单自带的「需要及时就医的情况」是
+# 同一种话。异档词面所在句内出现条件措辞即逐次豁免，不是整段洗白；平铺
+# 改档指令仍拒（「请改去急诊科立即处理」）。改句子域的现场证据：平台升级
+# 样板「如果出现明显气促…或精神状态变差等情况，要及时寻求急诊帮助。」
+# 里 如果/出现 距 急诊 ~20 字，12 字窗漏判误杀（同段落的历史引用随之整
+# 段丢弃），而同款带「明显加重」的句子因两字恰好落窗内被放行——同为条件
+# 升级，结果相反。科室规则不开此豁免：实测拒绝率 6/299（2%），无误伤证据。
 _CONDITIONAL_MARKERS: tuple[str, ...] = (
     "如果",
     "若",
@@ -54,9 +63,8 @@ _CONDITIONAL_MARKERS: tuple[str, ...] = (
     "加重",
     "恶化",
 )
-_CONDITIONAL_WINDOW = 12
 
-# 档位措辞：compose.TRIAGE_LABELS 的值，异档命中即拒（带否定窗）
+# 档位措辞：compose.TRIAGE_LABELS 的值，异档命中即拒（带否定与条件升级豁免）
 _TIER_SURFACES: dict[str, tuple[str, ...]] = {
     "emergency": ("急诊",),
     "clinic": ("门诊",),
@@ -65,7 +73,7 @@ _TIER_SURFACES: dict[str, tuple[str, ...]] = {
 
 # 绝对化/诊断断言：叙述不得替医生下结论。实测（#49 现场核验，9 条真实叙述）
 # 证明裸词「一定」会误伤「也不意味着症状一定由它引起」这类游移语，只锚定
-# 一定会/一定能/一定是/保证/绝对/100%；确诊/排除保留否定窗豁免。词表外的
+# 一定会/一定能/一定是/保证/绝对/100%；确诊/排除保留否定豁免。词表外的
 # 自造病名（如 N3 拒绝用例的「你已经患上海王星热」）词表折叠看不见，靠
 # 「已经/已 + 患上/患有/得了」断言式截住。
 _ASSERTION_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -131,15 +139,24 @@ def _masked_hits(text: str, pairs: tuple[tuple[str, str], ...]) -> Iterator[tupl
             start = text.find(surface, start + 1)
 
 
+def _sentence_span(text: str, at: int) -> tuple[int, int]:
+    """at 所在句的闭开区间 [start, end)：界定符属于前句、计入前句尾。"""
+    start = max(text.rfind(ch, 0, at) for ch in _SENTENCE_DELIMITERS) + 1
+    ends = [found for ch in _SENTENCE_DELIMITERS if (found := text.find(ch, at)) != -1]
+    end = min(ends) + 1 if ends else len(text)
+    return start, end
+
+
 def _asserted(text: str, at: int) -> bool:
-    """at 处的词面是否是肯定断言：前窗内无否定字才算。"""
-    return not any(char in _NEGATION_CHARS for char in text[max(0, at - _NEGATION_WINDOW) : at])
+    """at 处的词面是否是肯定断言：所在句内无否定字才算（跨句不洗白）。"""
+    start, end = _sentence_span(text, at)
+    return not any(char in _NEGATION_CHARS for char in text[start:end])
 
 
 def _conditional(text: str, at: int) -> bool:
-    """at 处的异档词面前窗内是否有条件措辞（档位规则专用，N5 修订）。"""
-    window = text[max(0, at - _CONDITIONAL_WINDOW) : at]
-    return any(marker in window for marker in _CONDITIONAL_MARKERS)
+    """at 处的异档词面所在句内是否有条件措辞（档位规则专用，N5 修订）。"""
+    start, end = _sentence_span(text, at)
+    return any(marker in text[start:end] for marker in _CONDITIONAL_MARKERS)
 
 
 def _reject(rule: str, text: str) -> None:
@@ -178,7 +195,7 @@ def validate(
         for label in labels:
             start = text.find(label)
             while start != -1:
-                # 否定窗与条件升级窗都按命中逐次判定：条件升级语放行，平铺改档仍拒
+                # 否定与条件升级都按命中所在句逐次判定：条件升级语放行，平铺改档仍拒
                 if _asserted(text, start) and not _conditional(text, start):
                     _reject("tier", text)
                     return None

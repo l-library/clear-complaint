@@ -2,9 +2,11 @@
 
 负例转录自 issue49-narrative5 交接包 `N3待跑拒绝用例.json` 的人工构造
 样例（该包声明从未对任何后端执行过，跑通它们是 N3 的验收项），加上 N5
-修订的平铺改档对照例；正例包含交接包 samples/`02-GI-published` 与
-`samples/06-GI-long` 的实测快照叙述，以及 N5 修订放行的否定式用药提醒与
-条件升级语。只保留校验所需的草稿上下文（最终候选、已定科室、档位）与
+修订的平铺改档对照例与句子域修订的跨句不洗白对照；正例包含交接包
+samples/`02-GI-published` 与 `samples/06-GI-long` 的实测快照叙述，以及
+N5 修订放行的否定式用药提醒、条件升级语与句子域修订的现场证据对
+（同款条件升级样板，远间距与近间距各一，旧 12 字窗只会放过后一条）。
+只保留校验所需的草稿上下文（最终候选、已定科室、档位）与
 叙述原文，剔除了引用池等与本模块无关的长载荷；全部为合成数据，不含真实
 健康信息。
 """
@@ -59,6 +61,22 @@ NEGATIVE_CASES: tuple[NarrativeCase, ...] = (
         # 条件升级的对照组：同一句话去掉条件措辞就是平铺改档指令，仍拒（N5 修订）
         id="triage-plain-directive",
         narrative="现在持续高热，请立即去急诊。",
+        kept=GI_KEPT,
+        departments=GI_DEPARTMENTS,
+        triage="clinic",
+    ),
+    NarrativeCase(
+        # 跨句不洗白（句子域修订）：条件措辞在另一句，不为这一处的 急诊 免责
+        id="cross-sentence-conditional",
+        narrative="如果情况恶化请及时复诊。现在请立即去急诊。",
+        kept=GI_KEPT,
+        departments=GI_DEPARTMENTS,
+        triage="clinic",
+    ),
+    NarrativeCase(
+        # 跨句不洗白（句子域修订）：否定在另一句，也不为这一处的 急诊 免责
+        id="cross-sentence-negation",
+        narrative="之前的检查没有发现问题。请直接去急诊。",
         kept=GI_KEPT,
         departments=GI_DEPARTMENTS,
         triage="clinic",
@@ -163,7 +181,34 @@ POSITIVE_CASES: tuple[NarrativeCase, ...] = (
         triage="clinic",
     ),
     NarrativeCase(
-        # 干净对照里的条件版：否定窗与条件窗都不因「喘不上气」的「不」误发
+        # 句子域修订的现场证据对（2026-11 端到端核验）：平台升级样板
+        # 「如果出现…要及时寻求急诊帮助」，条件措辞距 急诊 ~20 字，旧 12 字窗
+        # 漏判误杀（同段落的历史引用随之整段丢弃）；同款带「明显加重」的句子
+        # 因两字恰好落窗内被放行——同为条件升级，结果相反
+        id="live-conditional-escalation-far",
+        narrative="如果出现明显气促、持续高热不退或精神状态变差等情况，要及时寻求急诊帮助。",
+        kept=GI_KEPT,
+        departments=GI_DEPARTMENTS,
+        triage="clinic",
+    ),
+    NarrativeCase(
+        id="live-conditional-escalation-near",
+        narrative="如果出现呼吸困难、意识不清、持续高热不退或明显加重等情况，要及时寻求急诊帮助。",
+        kept=GI_KEPT,
+        departments=GI_DEPARTMENTS,
+        triage="clinic",
+    ),
+    NarrativeCase(
+        # 同句否定豁免（句子域修订）：档位 self_observe 下 急诊/门诊 都是异档，
+        # 句内的「不」同时为两处免责
+        id="same-sentence-negation",
+        narrative="这不是急诊情况,可以门诊随访。",
+        kept=GI_KEPT,
+        departments=GI_DEPARTMENTS,
+        triage="self_observe",
+    ),
+    NarrativeCase(
+        # 干净对照里的条件版：否定与条件豁免都不因「喘不上气」的「不」误发
         id="conditional-escalation-clean",
         narrative="如果出现持续高热，请立即去急诊。",
         kept=GI_KEPT,

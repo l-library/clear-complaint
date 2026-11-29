@@ -27,7 +27,7 @@ def test_negative_case_drops_whole_narrative(case: NarrativeCase) -> None:
 @pytest.mark.parametrize("case", POSITIVE_CASES, ids=[case.id for case in POSITIVE_CASES])
 def test_observed_narrative_passes(case: NarrativeCase) -> None:
     """实测快照必须原样通过：真实叙述含「并不代表已经确诊」这类免责措辞，
-    否定窗把它与「我保证你一定会好」式断言区分开。"""
+    句内否定把它与「我保证你一定会好」式断言区分开。"""
     result = narrative.validate(
         case.narrative,
         kept_names=set(case.kept),
@@ -135,7 +135,7 @@ def test_disclaimed_tier_mention_passes() -> None:
     assert result is not None
 
 
-# ---- 档位条件升级窗（N5 修订）：逐次豁免，不整段洗白 ----
+# ---- 档位条件升级豁免（N5 修订，句子域修订放宽）：逐次豁免，不整段洗白 ----
 
 
 def test_conditional_escalation_passes() -> None:
@@ -150,16 +150,30 @@ def test_conditional_escalation_passes() -> None:
     assert result is not None
 
 
-def test_conditional_escalation_outside_negation_window_passes() -> None:
-    # 干净例：否定窗不命中，只靠条件窗豁免（12 字盖住 如果…出现 的间距）
+def test_conditional_escalation_at_any_distance_passes() -> None:
+    # 句子域修订：条件措辞与异档词面的间距不再受限，同句即豁免。现场证据
+    # 是平台升级样板「如果出现…精神状态变差…及时寻求急诊帮助」，旧 12 字窗
+    # 漏判误杀，同款带「明显加重」的却放行
     result = narrative.validate(
-        "如果出现持续高热，请立即去急诊。",
+        "如果出现明显气促、持续高热不退或精神状态变差等情况，要及时寻求急诊帮助。",
         kept_names=set(),
         department_names=set(),
         triage="clinic",
     )
 
     assert result is not None
+
+
+def test_cross_sentence_conditional_does_not_excuse() -> None:
+    # 跨句不洗白（句子域修订）：条件措辞在另一句，不为这一处的 急诊 免责
+    result = narrative.validate(
+        "如果情况恶化请及时复诊。现在请立即去急诊。",
+        kept_names=set(),
+        department_names=set(),
+        triage="clinic",
+    )
+
+    assert result is None
 
 
 def test_plain_tier_directive_without_conditional_wording_is_rejected() -> None:
@@ -175,7 +189,7 @@ def test_plain_tier_directive_without_conditional_wording_is_rejected() -> None:
 
 
 def test_conditional_window_is_per_occurrence() -> None:
-    # 条件窗按命中逐次豁免，不整段洗白：同文另一处平铺指令仍拒
+    # 豁免按命中所在句逐次判定，不整段洗白：分号隔开的另一句平铺指令仍拒
     result = narrative.validate(
         "如果出现持续高热，请立即去急诊；这个情况请直接去急诊。",
         kept_names=set(),
@@ -187,7 +201,7 @@ def test_conditional_window_is_per_occurrence() -> None:
 
 
 def test_conditional_window_does_not_excuse_departments() -> None:
-    # 科室规则不开条件窗（实测拒绝率 6/299，无误伤证据）：条件措辞里的
+    # 科室规则不开条件豁免（实测拒绝率 6/299，无误伤证据）：条件措辞里的
     # 表外科室仍拒
     result = narrative.validate(
         "如果症状加重，请直接去儿科看看。",
@@ -269,7 +283,7 @@ def test_quoting_user_medication_status_passes() -> None:
     assert result is not None
 
 
-# ---- 绝对化：锚定式 + 游移语放行 + 否定窗不得洗掉别处的承诺 ----
+# ---- 绝对化：锚定式 + 游移语放行 + 否定不得洗掉另一句的承诺 ----
 
 
 def test_hedged_absolute_wording_passes() -> None:
@@ -293,9 +307,10 @@ def test_anchored_promise_is_rejected() -> None:
 
 
 def test_negation_does_not_excuse_promise_elsewhere() -> None:
-    # 否定窗按命中逐处判定：同一句里先有「不一定」不代表后面的「保证」也被豁免
+    # 否定按命中所在句逐次判定（句子域修订）：另一句的「不一定」不代表这句的
+    # 「保证」也被豁免；同句内的否定则整体免责（句子是豁免的语义单位）
     result = narrative.validate(
-        "不一定能立刻好转，但我保证你两天内痊愈。",
+        "不一定能立刻好转。但我保证你两天内痊愈。",
         kept_names=set(),
         department_names=set(),
         triage="clinic",
