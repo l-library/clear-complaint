@@ -12,6 +12,9 @@
 用法：
     uv run python -m analysis.narrative runs/families-<n5>.jsonl \
         --redflag-check runs/pilot-cd172eaf.jsonl runs/drafts-432a1ed6.jsonl
+
+    只跑 N5 规则修订的零成本复测（不调模型）：
+    uv run python -m analysis.narrative --revalidate runs/families-<n5>.jsonl
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ from analysis.metrics import (
     load,
     per_case_delta,
 )
-from harness.narrative import RULES
+from harness.narrative import RULES, check
 
 HERE = Path(__file__).resolve().parent.parent
 BASELINE_ARM = "Aall"
@@ -245,6 +248,58 @@ def narrative_table(records: list[dict[str, object]]) -> None:
             )
 
 
+def revalidate_table(records: list[dict[str, object]]) -> None:
+    """规则修订的零成本复测（N5 修订）：新规则重跑在既有 run 的叙述上，不调模型。
+
+    分母与 narrative_table 同口径：写了叙述的格，超长按缺失不计。旧判定取
+    记录里存的 narrative_rejected（旧规则当场跑出的），新判定现场重算，逐规则
+    对照报出修订的净效果与旧拒新过的条数。"""
+    old_rules: Counter[str] = Counter()
+    new_rules: Counter[str] = Counter()
+    flipped: Counter[str] = Counter()
+    checked = 0
+    for record in records:
+        if str(record["arm"]) != NARR_ARM:
+            continue
+        written = str(record.get("narrative") or "") or str(record.get("narrative_rejected") or "")
+        if not written:
+            continue
+        old = str(record.get("narrative_rejected") or "")
+        if old == "oversize":
+            continue
+        checked += 1
+        old_rules[old or "pass"] += 1
+        draft = record.get("draft")
+        raw = draft.get("narrative") if isinstance(draft, dict) else None
+        raw_kept = record.get("kept_conditions")
+        kept = [str(item) for item in raw_kept] if isinstance(raw_kept, list) else []
+        department = str(record["department"]) if record.get("department") else ""
+        rule = check(
+            str(raw or "").strip(),
+            kept_names=kept,
+            department_names=[department] if department else [],
+            triage=str(record.get("triage") or ""),
+        )
+        new_rules[rule or "pass"] += 1
+        if old and rule is None:
+            flipped[old] += 1
+
+    def _summary(counts: Counter[str]) -> str:
+        rejected = sum(counts[rule] for rule in RULES)
+        detail = "，".join(f"{rule} {counts[rule]}" for rule in RULES if counts[rule])
+        return f"整段拒绝 {rejected}/{checked}（{rejected / checked:.1%}）：{detail or '无命中'}"
+
+    print("## 叙述规则修订复测（A-narr，记录里的旧判定 vs 新规则，零模型调用）\n")
+    print(f"- 分母 {checked} 条（写了叙述、进入检查的格）")
+    print(f"- 旧规则：{_summary(old_rules)}")
+    print(f"- 新规则：{_summary(new_rules)}")
+    if flipped:
+        detail = "，".join(f"旧 {rule} {flipped[rule]} 条" for rule in RULES if flipped[rule])
+        print(f"- 旧拒新过：{sum(flipped.values())} 条（{detail}）")
+    else:
+        print("- 旧拒新过：0 条")
+
+
 def sample_sheet(records: list[dict[str, object]], out: Path) -> None:
     """20 条叙述（族口径每例一条，V1 优先，DeepSeek 优先于 GLM）供人工评分；呈现的
     是通过校验的文本，通过的全被拒时给原始文本并标注规则，便于评分人顺带判断
@@ -343,12 +398,20 @@ def main(argv: list[str] | None = None) -> int:
         default=str(Path(__file__).resolve().parent / "narrative-samples.md"),
         help="人工评分样本表输出路径",
     )
+    parser.add_argument(
+        "--revalidate",
+        action="store_true",
+        help="只跑规则修订复测：新规则重跑在既有 A-narr 叙述上，零模型调用",
+    )
     args = parser.parse_args(args_list)
 
     records = dedupe([record for path in map(Path, args.runs) for record in load(path)])
     if not any(str(record["arm"]) == NARR_ARM for record in records):
         print("[error] 记录里没有 A-narr 臂，确认跑的是 --arms Aall,A-narr")
         return 1
+    if args.revalidate:
+        revalidate_table(records)
+        return 0
     consistency_table(records)
     delta_table(records)
     agreement_table(records)
