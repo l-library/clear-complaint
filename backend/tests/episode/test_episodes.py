@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent import crisis
 from app.agent.client import invoke_workflow  # noqa: F401  确保客户端可导入
+from app.agent.narrative_client import canonical_query
 from app.agent.normalize import normalize
 from app.common.clock import now_shanghai
 from app.common.codes import ErrorCode
@@ -1501,3 +1502,216 @@ def test_narrative_on_non_draft_exit_is_dropped(
     detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
     # 只有草稿出口的叙述落库
     assert detail["result"]["narrative"] == _VALID_NARRATIVE
+
+
+# ---- 独立叙述受控重试（issue56 独立叙述 IAM 交接，docs/narrative-layer.md 第 5 节） ----
+
+NARRATIVE_STANDALONE_URL = (
+    "https://narrative.test.cn-southwest-2.huaweicloud-agentarts.com"
+    "/runtimes/agent-arts-synthetic/invocations"
+)
+
+
+class Standalone:
+    """独立叙述子流打桩：记录五字段输入，按序返回预设叙述或抛传输错误。"""
+
+    def __init__(self, results: list[str | Exception]) -> None:
+        self.results = list(results)
+        self.calls: list[dict[str, Any]] = []
+
+    async def __call__(self, narrative_input: dict[str, Any]) -> str:
+        self.calls.append(narrative_input)
+        if not self.results:
+            raise AssertionError("独立叙述重试不该被调用")
+        outcome = self.results.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+@pytest.fixture
+def standalone_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """独立叙述子流已配置（合成 IAM 占位凭证）：重试路径可达。"""
+    settings = get_settings()
+    monkeypatch.setattr(settings, "agentarts_narrative_url", NARRATIVE_STANDALONE_URL)
+    monkeypatch.setattr(settings, "agentarts_narrative_ak", "SYNTHETIC-AK")
+    monkeypatch.setattr(settings, "agentarts_narrative_sk", "SYNTHETIC-SK")
+
+
+def _retry_invariance(detail: dict[str, Any]) -> None:
+    """重试对修订与闸门语义不可见：三条重试路径共用同一组断言。"""
+    assert detail["episode"]["revision"] == 1
+    assert detail["result_history"] == []
+    assert detail["gate"]["citations_verified"] == 1
+    assert detail["gate"]["citations_dropped"] == 0
+    assert detail["gate"]["degraded"] is False
+    assert detail["gate"]["fallback"] is False
+
+
+def test_retry_passing_narrative_is_stored_with_identical_query(
+    db_client: TestClient,
+    user: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    standalone_settings: None,
+) -> None:
+    """首抽被拒 → 独立子流原样重发同一 query 一次 → 重抽通过即落库。"""
+    fake = Platform([_draft_ready(narrative="建议每天服用某药100毫克。")])
+    standalone = Standalone([_VALID_NARRATIVE])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    monkeypatch.setattr(platform, "call_narrative", standalone)
+
+    with db_client.stream(
+        "POST", "/api/episodes", json={"complaint": "流鼻涕三天了"}, headers=_sse_headers(user)
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+
+    sections = {
+        event[1]["section"]: event[1]["payload"] for event in events if event[0] == "result_section"
+    }
+    assert sections["narrative"] == _VALID_NARRATIVE
+    # 一次主调用 + 一次重试，绝不重跑主工作流
+    assert len(fake.calls) == 1
+    assert len(standalone.calls) == 1
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["result"]["narrative"] == _VALID_NARRATIVE
+
+    # 重发的 query 与独立重建的五字段规范序列化字节相同：draft 是后端已验证
+    # （引用逐字核验后保留）的那份，与落库结论一致
+    expected = {
+        "complaint_text": "流鼻涕三天了",
+        "answers": [],
+        "draft": {
+            "triage": detail["result"]["triage"],
+            "department_primary": detail["result"]["department_primary"],
+            "department_secondary": detail["result"]["department_secondary"],
+            "conditions": detail["result"]["conditions"],
+        },
+        "history_context": {"consultations": [], "medications": []},
+        "profile_snapshot": detail["profile_snapshot"],
+    }
+    assert canonical_query(standalone.calls[0]) == canonical_query(expected)
+    _retry_invariance(detail)
+
+
+def test_retry_rejected_again_leaves_narrative_absent(
+    db_client: TestClient,
+    user: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    standalone_settings: None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """两抽都拒：叙述缺席，结论表单与闸门照常；调用上限就是主响应一次加重试一次。"""
+    fake = Platform([_draft_ready(narrative="建议每天服用某药100毫克。")])
+    standalone = Standalone(["请停止服用现在的药物。"])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    monkeypatch.setattr(platform, "call_narrative", standalone)
+
+    with (
+        caplog.at_level(logging.INFO, logger="app.agent.narrative"),
+        db_client.stream(
+            "POST", "/api/episodes", json={"complaint": "流鼻涕三天了"}, headers=_sse_headers(user)
+        ) as stream,
+    ):
+        body = stream.read().decode()
+    events = _parse_events(body)
+
+    assert len(fake.calls) == 1
+    assert len(standalone.calls) == 1
+    assert "narrative" not in [
+        event[1]["section"] for event in events if event[0] == "result_section"
+    ]
+    # 两抽都留痕：规则号 + 截断摘录 各记一条
+    rejects = [record for record in caplog.records if "rule=medication" in record.message]
+    assert len(rejects) == 2
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert "narrative" not in detail["result"]
+    assert detail["result"]["triage"] == "clinic"
+    _retry_invariance(detail)
+
+
+def test_retry_transport_failure_leaves_narrative_absent(
+    db_client: TestClient,
+    user: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    standalone_settings: None,
+) -> None:
+    """重试传输失败按叙述缺席处理：绝不折进平台兜底，结论照常。"""
+    fake = Platform([_draft_ready(narrative="建议每天服用某药100毫克。")])
+    standalone = Standalone([BizException(ErrorCode.AGENTARTS_TIMEOUT)])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    monkeypatch.setattr(platform, "call_narrative", standalone)
+
+    with db_client.stream(
+        "POST", "/api/episodes", json={"complaint": "流鼻涕三天了"}, headers=_sse_headers(user)
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+    done = dict(events[-1][1])
+
+    assert done["triage"] == "clinic"
+    assert done["degraded"] is False
+    assert "narrative" not in [
+        event[1]["section"] for event in events if event[0] == "result_section"
+    ]
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert "narrative" not in detail["result"]
+    assert detail["result"]["triage"] == "clinic"
+    _retry_invariance(detail)
+
+
+def test_unconfigured_standalone_makes_zero_calls(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """URL/AK/SK 留空即禁用：零独立调用，行为与未接入前完全一致。"""
+    fake = Platform([_draft_ready(narrative="建议每天服用某药100毫克。")])
+    standalone = Standalone([])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    monkeypatch.setattr(platform, "call_narrative", standalone)
+    # 不领 standalone_settings：三项目配置全空
+
+    with db_client.stream(
+        "POST", "/api/episodes", json={"complaint": "流鼻涕三天了"}, headers=_sse_headers(user)
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+
+    assert standalone.calls == []
+    assert "narrative" not in [
+        event[1]["section"] for event in events if event[0] == "result_section"
+    ]
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert "narrative" not in detail["result"]
+    _retry_invariance(detail)
+
+
+def test_missing_main_narrative_skips_retry(
+    db_client: TestClient,
+    user: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    standalone_settings: None,
+) -> None:
+    """平台没生成叙述不在重试范围：受控重试只管「带了但被校验丢弃」。"""
+    fake = Platform([_draft_ready()])
+    standalone = Standalone([_VALID_NARRATIVE])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    monkeypatch.setattr(platform, "call_narrative", standalone)
+
+    with db_client.stream(
+        "POST", "/api/episodes", json={"complaint": "流鼻涕三天了"}, headers=_sse_headers(user)
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+
+    assert standalone.calls == []
+    assert "narrative" not in [
+        event[1]["section"] for event in events if event[0] == "result_section"
+    ]
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert "narrative" not in detail["result"]
+    _retry_invariance(detail)

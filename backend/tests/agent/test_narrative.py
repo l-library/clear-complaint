@@ -412,3 +412,61 @@ def test_negation_does_not_excuse_promise_elsewhere() -> None:
     )
 
     assert result is None
+
+
+# ---- 平台叙述子流实测样张（issue56 独立叙述交接包 evidence/probe-*.json） ----
+# 2026-11-30 两次 IAM 真实联调返回的叙述原文，输入是合成 query（self_observe、
+# 全科医学科/呼吸内科、候选新型冠状病毒感染/流行性感冒）。按当前规则记录
+# 裁决：样张一带「不必急着去急诊」式否定档位措辞，句内否定放行，通过；样张二
+# 档位否定同样放行，但末句「不要自行加量或混用药物」中的「加量」命中用药规则
+# 的加减量词面——用药规则不设否定豁免（N5 修订只放行不含量化词面的否定式提
+# 醒），按当前规则整段丢弃。交接包 README 另标记样张二「你目前没有提供既往病
+# 史和用药情况」与实际已传背景不符：叙述对输入的事实准确性不在本校验器范围
+# （校验器管断言与结论的一致性，不管复述是否属实），按交接要求记为范围外。
+
+_PROBE_EC25 = (
+    "你提到从昨天下午开始发烧，体温三十八度五，还伴有咳嗽、嗓子疼和浑身酸痛。"
+    "结合这些情况，目前建议先自我观察，不必急着去急诊；如果之后需要就医，"
+    "可以优先考虑全科医学科，也可以看呼吸内科。\n\n"
+    "你描述的表现，和新型冠状病毒感染、流行性感冒都可能出现的发热、咳嗽、咽痛、"
+    "肌肉酸痛有相似之处，但这些只是需要留意的可能方向，并不代表已经确诊。"
+    "接下来可以注意休息、补充水分，并留意体温和症状变化。如果发热持续不退、"
+    "症状明显加重，或出现呼吸不适等情况，及时就医评估会更稳妥。"
+)
+
+_PROBE_F8EA = (
+    "你提到从昨天下午开始发烧，体温三十八度五，还伴有咳嗽、嗓子疼和浑身酸痛，"
+    "这些不适确实会让人比较难受。根据目前的情况，可以先以自我观察为主，"
+    "暂时不需要前往急诊。\n\n"
+    "如果接下来需要就医，可以优先考虑全科医学科，呼吸内科也可以作为备选。"
+    "你描述的表现与新型冠状病毒感染、流行性感冒的一些常见情况有相似之处，"
+    "但这只是供参考的候选方向，并不代表已经确诊，最终仍需医生结合检查来判断。\n\n"
+    "居家观察期间，请留意体温和症状的变化。如果出现呼吸明显费力、精神状态变差，"
+    "或症状持续加重，应及时就医。你目前没有提供既往病史和用药情况，若之后需要用药，"
+    "建议先咨询医生或药师，不要自行加量或混用药物。"
+)
+
+_PROBE_KEPT = {"新型冠状病毒感染", "流行性感冒"}
+_PROBE_DEPARTMENTS = {"全科医学科", "呼吸内科"}
+_PROBE_TRIAGE = "self_observe"
+
+
+def test_probe_ec25_passes_current_rules() -> None:
+    result = narrative.validate(
+        _PROBE_EC25,
+        kept_names=_PROBE_KEPT,
+        department_names=_PROBE_DEPARTMENTS,
+        triage=_PROBE_TRIAGE,
+    )
+    assert result is not None
+
+
+def test_probe_f8ea_rejected_by_medication_rule() -> None:
+    """当前规则下样张二被拒：量化词「加量」无否定豁免（见上方节注）。"""
+    result = narrative.validate(
+        _PROBE_F8EA,
+        kept_names=_PROBE_KEPT,
+        department_names=_PROBE_DEPARTMENTS,
+        triage=_PROBE_TRIAGE,
+    )
+    assert result is None

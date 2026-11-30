@@ -21,7 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.account.models import Profile
-from app.agent import crisis, doc_titles, frozen, narrative, redflag
+from app.agent import crisis, doc_titles, frozen, narrative, narrative_client, redflag
 from app.agent.citation import Condition as CitationCondition
 from app.agent.citation import verify as verify_citations
 from app.agent.vocab import resolve as vocab_resolve
@@ -603,12 +603,16 @@ async def _pipeline(
         if not task.done():
             task.cancel()
 
-    async for event in _dispatch_v2(session, episode, result):
+    async for event in _dispatch_v2(session, episode, result, history_context=history):
         yield event
 
 
 async def _dispatch_v2(
-    session: AsyncSession, episode: Episode, result: dict[str, object]
+    session: AsyncSession,
+    episode: Episode,
+    result: dict[str, object],
+    *,
+    history_context: dict[str, object],
 ) -> AsyncIterator[tuple[str, dict[str, object]]]:
     """按 workflow.v2 的状态分发。五状态映射见 docs/api.md 2.12。"""
     status = str(result.get("status", ""))
@@ -709,7 +713,7 @@ async def _dispatch_v2(
 
     if status == "draft_ready":
         yield _stage(episode, "draft", 60)
-        async for event in _apply_draft(session, episode, result):
+        async for event in _apply_draft(session, episode, result, history_context=history_context):
             yield event
         return
 
@@ -804,8 +808,69 @@ def _platform_removed(result: dict[str, object], draft: dict[str, object]) -> in
     return max(removed, failed)
 
 
+async def _retry_standalone_narrative(
+    episode: Episode,
+    kept: list[dict[str, object]],
+    composed: dict[str, object],
+    history_context: dict[str, object],
+    *,
+    kept_names: set[str],
+    department_names: set[str],
+    triage: str,
+) -> str | None:
+    """N3 拒绝主响应叙述后的受控重试（issue56 独立叙述 IAM 交接，仅一次）。
+
+    用同一份五字段输入原样重发：已验证 draft（后端终验保留的候选）、主诉、
+    累计回答、历史上下文、档案快照，一个字节不改；重发后照过同一套 N3。
+    通过则存，未通过或传输失败则叙述缺席，结论表单照常。绝不重跑主工作流，
+    不碰草稿/修订/闸门计数——重试对修订语义不可见（叙述本就不计闸门，
+    supersede 之前完成，闸门字段照旧只写一次）。调用方已确认配置启用；
+    未配置时这条路径不会被触达，零调用。
+    """
+    narrative_input: dict[str, object] = {
+        "complaint_text": episode.complaint_text,
+        "answers": list(episode.raw_answers or []),
+        "draft": {
+            "triage": triage,
+            "department_primary": str(composed.get("department_primary", "") or ""),
+            "department_secondary": _optional_str(composed.get("department_secondary")),
+            "conditions": kept[:5],
+        },
+        "history_context": history_context,
+        "profile_snapshot": dict(episode.profile_snapshot or {}),
+    }
+    fingerprint = hashlib.sha256(
+        narrative_client.canonical_query(narrative_input).encode()
+    ).hexdigest()
+    logger.info(
+        "主响应叙述校验未过，独立叙述重试 episode_id=%s query_sha256=%s",
+        episode.id,
+        fingerprint[:16],
+    )
+    try:
+        text = await platform.call_narrative(narrative_input)
+    except BizException as exc:
+        # 传输失败按叙述缺席处理，绝不折进平台兜底：叙述是增益不是依赖
+        logger.warning(
+            "独立叙述重试传输失败，叙述缺席 episode_id=%s code=%s",
+            episode.id,
+            int(exc.code),
+        )
+        return None
+    revalidated = narrative.validate(
+        text, kept_names=kept_names, department_names=department_names, triage=triage
+    )
+    if revalidated is None:
+        logger.info("独立叙述重试仍未过校验，叙述缺席 episode_id=%s", episode.id)
+    return revalidated
+
+
 async def _apply_draft(
-    session: AsyncSession, episode: Episode, result: dict[str, object]
+    session: AsyncSession,
+    episode: Episode,
+    result: dict[str, object],
+    *,
+    history_context: dict[str, object],
 ) -> AsyncIterator[tuple[str, dict[str, object]]]:
     """后端终验（16.3.2 backend_validation_required）：科室表、词表、引用逐字核。
 
@@ -928,19 +993,37 @@ async def _apply_draft(
 
     # N3：叙述层断言后校验（docs/narrative-layer.md 第 5 节）。叙述存进 result
     # 随修订与回看历史走，不参与闸门计数；校验不过整段丢弃，结论表单照常。
+    # 主响应确实带过叙述而校验丢弃时，才走独立子流的一次受控重试；平台
+    # 没生成叙述（字段缺失/空白）不在重试范围，叙述缺席照旧。
+    kept_names = {str(row["name"]) for row in kept}
+    department_names = {
+        name
+        for name in (
+            composed.get("department_primary"),
+            composed.get("department_secondary"),
+        )
+        if isinstance(name, str)
+    }
+    triage = str(composed.get("triage", ""))
+    raw_narrative = result.get("narrative")
     validated = narrative.validate(
-        result.get("narrative"),
-        kept_names={str(row["name"]) for row in kept},
-        department_names={
-            name
-            for name in (
-                composed.get("department_primary"),
-                composed.get("department_secondary"),
-            )
-            if isinstance(name, str)
-        },
-        triage=str(composed.get("triage", "")),
+        raw_narrative, kept_names=kept_names, department_names=department_names, triage=triage
     )
+    if (
+        validated is None
+        and isinstance(raw_narrative, str)
+        and raw_narrative.strip()
+        and narrative_client.standalone_configured()
+    ):
+        validated = await _retry_standalone_narrative(
+            episode,
+            kept,
+            composed,
+            history_context,
+            kept_names=kept_names,
+            department_names=department_names,
+            triage=triage,
+        )
     if validated is not None:
         composed["narrative"] = validated
 

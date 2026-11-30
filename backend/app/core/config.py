@@ -34,6 +34,14 @@ class Settings(BaseSettings):
     agentarts_daily_companion_api_key: str = ""
     agentarts_invoke_mode: str = "published"
 
+    # 独立叙述子流（issue56 交接）：IAM AK/SK 签名，与上面四条 Bearer Key 工作流
+    # 分开配置。AK/SK 或 URL 任一留空即视为未启用：不调用、不报错，本地与 CI
+    # 行为与未接入前完全一致；Key 只经环境变量注入，永不入库
+    agentarts_narrative_url: str = ""
+    agentarts_narrative_ak: str = ""
+    agentarts_narrative_sk: str = ""
+    agentarts_narrative_security_token: str = ""
+
     # 进程内定时任务（用药提醒生成、超时、过期、未保存清理）。
     # 默认关闭：测试与 CI 不受后台写库影响；生产与本地演示经 .env 打开
     scheduler_enabled: bool = False
