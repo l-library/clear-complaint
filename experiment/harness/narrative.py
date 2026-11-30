@@ -1,10 +1,13 @@
 """N5 叙述臂的断言后校验：backend/app/agent/narrative.py 四条规则的最小重实现。
 
 实验不 import 后端（目录约定），这里的规则以 backend/app/agent/narrative.py 为准
-逐条对齐；那份代码改了，这里必须跟着改，两边各自独立可运行。按后端口径是四组、
-五个规则号：
+逐条对齐（含 2026-11-30 的条件规则归因域裁定）；那份代码改了，这里必须跟着改，
+两边各自独立可运行。按后端口径是四组、五个规则号：
 
-1. condition    最长词面折叠：叙述里的病名必须折到最终保留的候选集合；
+1. condition    最长词面折叠后按本轮归因判定（2026-11-30 裁定）：表外病名仅当紧邻
+                本轮指称锚（这次/本次/现在/目前/当前，±6 字）或诊断谓词
+                （是/可能是/考虑/不排除/像/像是/怀疑/确诊/患上/得了，±8 字）才拒，
+                窗口以所在句为界、跨句不算；出现 ≠ 归因，既往史回声与主诉复述放行；
 2. tier / department  异档措辞与表外科室，词面所在句内（。！？；与换行界定）有否定字
                 （不非未没别无难）放行，跨句不洗白；档位另受条件升级豁免
                 （N5 引入、句子域修订放宽，仅档位）：同一句内出现
@@ -57,6 +60,25 @@ _CONDITIONAL_MARKERS: tuple[str, ...] = (
     "恶化",
 )
 
+# 病名归因结构（2026-11-30 裁定，与后端同参数）：表外病名仅当紧邻本轮指称锚
+# 或诊断谓词才拒；紧邻按字符窗近似语法修饰，锚 ±6 字、谓词 ±8 字，窗口不越
+# 所在句。近似的盲点与定界证据见 backend/app/agent/narrative.py 同款注释。
+_CURRENT_EPISODE_ANCHORS: tuple[str, ...] = ("这次", "本次", "现在", "目前", "当前")
+_DIAGNOSTIC_PREDICATES: tuple[str, ...] = (
+    "是",
+    "可能是",
+    "考虑",
+    "不排除",
+    "像",
+    "像是",
+    "怀疑",
+    "确诊",
+    "患上",
+    "得了",
+)
+_ANCHOR_WINDOW = 6
+_PREDICATE_WINDOW = 8
+
 _TIER_SURFACES: dict[str, tuple[str, ...]] = {
     "emergency": ("急诊",),
     "clinic": ("门诊",),
@@ -108,8 +130,8 @@ def _department_surfaces() -> tuple[tuple[str, str], ...]:
     return tuple((name, name) for name in names)
 
 
-def _masked_hits(text: str, pairs: tuple[tuple[str, str], ...]) -> Iterator[tuple[int, str]]:
-    """长词面优先扫描，已命中跨度屏蔽短词面，产出 (起点, 受控名)。"""
+def _masked_hits(text: str, pairs: tuple[tuple[str, str], ...]) -> Iterator[tuple[int, int, str]]:
+    """长词面优先扫描，已命中跨度屏蔽短词面，产出 (起点, 止点, 受控名)。"""
     masked = bytearray(len(text))
     for surface, name in pairs:
         start = text.find(surface)
@@ -117,7 +139,7 @@ def _masked_hits(text: str, pairs: tuple[tuple[str, str], ...]) -> Iterator[tupl
             end = start + len(surface)
             if not any(masked[start:end]):
                 masked[start:end] = b"\x01" * len(surface)
-                yield start, name
+                yield start, end, name
             start = text.find(surface, start + 1)
 
 
@@ -135,6 +157,24 @@ def _asserted(text: str, at: int) -> bool:
     return not any(char in _NEGATION_CHARS for char in text[start:end])
 
 
+def _attributed(text: str, start: int, end: int) -> bool:
+    """[start, end) 处的表外病名是否归因到本轮：本轮指称锚或诊断谓词落在紧邻
+    字符窗内（锚 ±6、谓词 ±8），窗口以所在句为界，跨句不算、逐处判定。"""
+    sent_start, sent_end = _sentence_span(text, start)
+    for window, markers in (
+        (_ANCHOR_WINDOW, _CURRENT_EPISODE_ANCHORS),
+        (_PREDICATE_WINDOW, _DIAGNOSTIC_PREDICATES),
+    ):
+        for marker in markers:
+            at = text.find(marker, sent_start, sent_end)
+            while at != -1:
+                # 锚或谓词与词面的间隔（两跨度间空隙）不超过窗宽即算紧邻
+                if at <= end + window and at + len(marker) >= start - window:
+                    return True
+                at = text.find(marker, at + 1, sent_end)
+    return False
+
+
 def _conditional(text: str, at: int) -> bool:
     """at 处的异档词面所在句内是否有条件措辞（档位规则专用，N5 修订）。"""
     start, end = _sentence_span(text, at)
@@ -150,8 +190,9 @@ def check(
 ) -> str | None:
     """命中返回规则号，全过返回 None。检查顺序与后端一致：condition → tier →
     department → absolute → medication。"""
-    for _, name in _masked_hits(text, _condition_surfaces()):
-        if name not in kept_names:
+    for start, end, name in _masked_hits(text, _condition_surfaces()):
+        # 出现 ≠ 断言（2026-11-30 裁定）：表外病名只在本轮归因结构紧邻时才拒
+        if name not in kept_names and _attributed(text, start, end):
             return "condition"
 
     for level, labels in _TIER_SURFACES.items():
@@ -165,7 +206,7 @@ def check(
                     return "tier"
                 start = text.find(label, start + 1)
 
-    for start, name in _masked_hits(text, _department_surfaces()):
+    for start, _end, name in _masked_hits(text, _department_surfaces()):
         if name not in department_names and _asserted(text, start):
             return "department"
 

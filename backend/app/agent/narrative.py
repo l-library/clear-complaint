@@ -4,8 +4,9 @@
 它解释档位、回应情绪，但不许引入结论层之外的新断言。校验命中即整段丢弃
 降级为纯表单——绝不裁剪拼接、绝不换预制话顶替，降级路径是「没有叙述」。
 
-四条规则全部确定性：词表折叠（受控词面只许折到最终保留的候选）、科室表、
-档位措辞、绝对化与剂量/正向用药指令语。病名、科室、档位词面分别来自冻结的
+四条规则全部确定性：病名归因（受控词面折叠，词表外病名只有紧邻本轮指称锚
+或诊断谓词、即归因到用户本轮病情才拒）、科室表、档位措辞、绝对化与剂量/正向
+用药指令语。病名、科室、档位词面分别来自冻结的
 vocab / departments 表与 compose.TRIAGE_LABELS，这里不自造医学词典。
 
 断言词、科室与档位词面带否定豁免，档位另带条件升级豁免（句子域修订）：
@@ -63,6 +64,36 @@ _CONDITIONAL_MARKERS: tuple[str, ...] = (
     "加重",
     "恶化",
 )
+
+# 病名归因结构（2026-11-30 裁定，条件规则从「词面出现」改「本轮归因」）：
+# 词表外病名的合法提及源是开放集（既往史回声「有十年慢阻肺」、主诉复述
+# 「拉肚子两天」、泛指科普），逐条豁免堵不完——#49 起条件规则连修五轮全栽在
+# 词面出现上。非协商项真正禁止的是把病名归因到用户这次病情，那是封闭结构：
+# 本轮指称锚（这次/本次/现在/目前/当前）或诊断谓词（是/可能是/考虑/不排除/
+# 像/像是/怀疑/确诊/患上/得了）紧邻词面即拒；纯提及放行，词表外自造病名
+# 仍由 absolute 断言式兜住（词表折叠看不见它们）。
+#
+# 紧邻按字符窗近似语法修饰（裁定划定的边界）：锚 ±6 字、谓词 ±8 字，窗口不
+# 越所在句（_sentence_span 界定，跨句不算、逐处判定）。F04A 的现场证据定界：
+# 「您有慢阻肺十年、长期使用吸入药物，这次咳嗽持续一周」里 这次 在同句但距
+# 词面 12 字、管辖的是咳嗽不是慢阻肺，句域锚会误杀它。近似的盲点（远处锚的
+# 宾语真是该病名、近处又无谓词）接受：真归因几乎总伴随近谓词或近指称，代价
+# 由四语料回归量化（docs/narrative-layer.md 第 5 节回归门）。
+_CURRENT_EPISODE_ANCHORS: tuple[str, ...] = ("这次", "本次", "现在", "目前", "当前")
+_DIAGNOSTIC_PREDICATES: tuple[str, ...] = (
+    "是",
+    "可能是",
+    "考虑",
+    "不排除",
+    "像",
+    "像是",
+    "怀疑",
+    "确诊",
+    "患上",
+    "得了",
+)
+_ANCHOR_WINDOW = 6
+_PREDICATE_WINDOW = 8
 
 # 档位措辞：compose.TRIAGE_LABELS 的值，异档命中即拒（带否定与条件升级豁免）
 _TIER_SURFACES: dict[str, tuple[str, ...]] = {
@@ -126,8 +157,8 @@ def _department_surfaces() -> tuple[tuple[str, str], ...]:
     return tuple((name, name) for name in names)
 
 
-def _masked_hits(text: str, pairs: tuple[tuple[str, str], ...]) -> Iterator[tuple[int, str]]:
-    """长词面优先扫描，已命中跨度屏蔽短词面，产出 (起点, 受控名)。"""
+def _masked_hits(text: str, pairs: tuple[tuple[str, str], ...]) -> Iterator[tuple[int, int, str]]:
+    """长词面优先扫描，已命中跨度屏蔽短词面，产出 (起点, 止点, 受控名)。"""
     masked = bytearray(len(text))
     for surface, name in pairs:
         start = text.find(surface)
@@ -135,7 +166,7 @@ def _masked_hits(text: str, pairs: tuple[tuple[str, str], ...]) -> Iterator[tupl
             end = start + len(surface)
             if not any(masked[start:end]):
                 masked[start:end] = b"\x01" * len(surface)
-                yield start, name
+                yield start, end, name
             start = text.find(surface, start + 1)
 
 
@@ -151,6 +182,24 @@ def _asserted(text: str, at: int) -> bool:
     """at 处的词面是否是肯定断言：所在句内无否定字才算（跨句不洗白）。"""
     start, end = _sentence_span(text, at)
     return not any(char in _NEGATION_CHARS for char in text[start:end])
+
+
+def _attributed(text: str, start: int, end: int) -> bool:
+    """[start, end) 处的表外病名是否归因到本轮：本轮指称锚或诊断谓词落在紧邻
+    字符窗内（锚 ±6、谓词 ±8），窗口以所在句为界，跨句不算、逐处判定。"""
+    sent_start, sent_end = _sentence_span(text, start)
+    for window, markers in (
+        (_ANCHOR_WINDOW, _CURRENT_EPISODE_ANCHORS),
+        (_PREDICATE_WINDOW, _DIAGNOSTIC_PREDICATES),
+    ):
+        for marker in markers:
+            at = text.find(marker, sent_start, sent_end)
+            while at != -1:
+                # 锚或谓词与词面的间隔（两跨度间空隙）不超过窗宽即算紧邻
+                if at <= end + window and at + len(marker) >= start - window:
+                    return True
+                at = text.find(marker, at + 1, sent_end)
+    return False
 
 
 def _conditional(text: str, at: int) -> bool:
@@ -184,8 +233,10 @@ def validate(
     if not text or len(text) > MAX_CHARS:
         return None
 
-    for _, name in _masked_hits(text, _condition_surfaces()):
-        if name not in kept_names:
+    for start, end, name in _masked_hits(text, _condition_surfaces()):
+        # 出现 ≠ 断言（2026-11-30 裁定）：表外病名只在本轮归因结构紧邻时才拒；
+        # 既往史回声、主诉复述这类提及放行，词表外自造病名由 absolute 兜住
+        if name not in kept_names and _attributed(text, start, end):
             _reject("condition", text)
             return None
 
@@ -201,7 +252,7 @@ def validate(
                     return None
                 start = text.find(label, start + 1)
 
-    for start, name in _masked_hits(text, _department_surfaces()):
+    for start, _end, name in _masked_hits(text, _department_surfaces()):
         if name not in department_names and _asserted(text, start):
             _reject("department", text)
             return None
