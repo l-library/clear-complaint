@@ -119,8 +119,8 @@ def test_canonical_query_requires_exactly_five_fields() -> None:
         canonical_query(extra)
 
 
-def test_standalone_configured_requires_url_ak_sk() -> None:
-    """任一留空即禁用：本地与 CI 不配置时行为与未接入前完全一致。"""
+def test_standalone_configured_requires_url_ak_sk(standalone_off: None) -> None:
+    """任一留空即禁用：清零起步，逐项补齐验证门槛（不依赖环境配置）。"""
     assert standalone_configured() is False
     with pytest.MonkeyPatch.context() as patch:
         settings = get_settings()
@@ -132,7 +132,7 @@ def test_standalone_configured_requires_url_ak_sk() -> None:
         assert standalone_configured() is True
 
 
-def test_unconfigured_invoke_raises_unavailable() -> None:
+def test_unconfigured_invoke_raises_unavailable(standalone_off: None) -> None:
     with pytest.raises(BizException) as excinfo:
         _run_invoke([])
     assert excinfo.value.code == ErrorCode.AGENTARTS_UNAVAILABLE

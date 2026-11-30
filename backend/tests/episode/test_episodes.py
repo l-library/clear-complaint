@@ -1386,9 +1386,16 @@ def test_old_response_without_narrative_stores_nothing(
 
 
 def test_rejected_narrative_keeps_form_and_gate_counts(
-    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    db_client: TestClient,
+    user: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    standalone_off: None,
 ) -> None:
-    """叙述缺席≠问诊失败：校验命中整段丢弃，结论表单与闸门计数照常。"""
+    """叙述缺席≠问诊失败：校验命中整段丢弃，结论表单与闸门计数照常。
+
+    领 standalone_off：本用例验证的是丢弃后的降级面，不驗独立重试路径
+    (重试另有用例)；不显式清零的话,开发机配了凭据会走真 IAM 路径。
+    """
     fake = Platform([_draft_ready(narrative="建议每天服用某药100毫克。")])
     monkeypatch.setattr(platform, "call_triage", fake)
 
@@ -1664,9 +1671,15 @@ def test_retry_transport_failure_leaves_narrative_absent(
 
 
 def test_unconfigured_standalone_makes_zero_calls(
-    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    db_client: TestClient,
+    user: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    standalone_off: None,
 ) -> None:
-    """URL/AK/SK 留空即禁用：零独立调用，行为与未接入前完全一致。"""
+    """URL/AK/SK 留空即禁用：零独立调用，行为与未接入前完全一致。
+
+    领 standalone_off：显式清零取代对环境未配置的假设。
+    """
     fake = Platform([_draft_ready(narrative="建议每天服用某药100毫克。")])
     standalone = Standalone([])
     monkeypatch.setattr(platform, "call_triage", fake)
