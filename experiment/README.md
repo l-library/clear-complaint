@@ -95,6 +95,14 @@ uv run python -m analysis.gold runs/families-5010ee30.jsonl
   档位格里一次 self_observe 都没给过；self_observe 金标准的 366 个档位格里 355 格
   打成 clinic——系统性的「重判成门诊」倾斜。科室金标准一致率 0.78 左右
   （Aall 238/305，A-narr 232/300，受控表面精确匹配）。
+- **2026-11-30 重标更正（#56）：** F05B/C、F06B/C 四例按负责人裁定重标为 clinic
+  （凹陷性水肿两周/2 级高血压范围读数属需就诊表现，理由见
+  `cases/mild_calibration_README.md`），上段 37% 为重标前实测保留。重标后复测：
+  档位金标准一致率 Aall 178/305 = 0.584，A-narr 174/300 = 0.580；self_observe
+  金标准剩余 8 例（F01–F04 的 B/C）一致率 Aall 5/120 = 0.042，A-narr 6/118 = 0.051；
+  从未 self_observe 的只剩 F02B、F02C、F03B、F03C 四例——倾斜仍真实存在，
+  但四例上的「门诊重判」是对正确医学的服从，不如首次测得的那么极端。科室一致率
+  同步升至 Aall 241/305 = 0.790，A-narr 233/300 = 0.777。
 - 这是验收链的结构性盲点：frozen_sample 的 expected_triage 是阶段一模型输出的众数，
   系统性倾斜会原样进入「期望值」，一致性指标（变体对 V1、后端对 consensus）对它
   全盲——V2–V5 与 V1 一致、后端与 consensus 一致，数字全绿，而两边一起往门诊偏。
