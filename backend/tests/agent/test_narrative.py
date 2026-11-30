@@ -367,6 +367,66 @@ def test_negative_form_do_not_take_passes() -> None:
     assert result is not None
 
 
+def test_negated_dose_adjustment_reminder_passes() -> None:
+    # 独立叙述重试的实测误杀（PR #55 裁定）：加减量词面方向盲，「加量」落在
+    # 否定句内即按否定式安全提醒放行，不再裸扫即拒
+    result = narrative.validate(
+        "若之后需要用药，建议先咨询医生或药师，不要自行加量或混用药物。",
+        kept_names=set(),
+        department_names={"全科医学科"},
+        triage="self_observe",
+    )
+
+    assert result is not None
+
+
+def test_negated_stop_medication_reminder_passes() -> None:
+    # 同款否定式安全提醒：句内的 未/不 为「停药」词面免责
+    result = narrative.validate(
+        "未经医生同意不要停药，复诊时把正在用的药告诉医生。",
+        kept_names=set(),
+        department_names={"消化内科"},
+        triage="clinic",
+    )
+
+    assert result is not None
+
+
+def test_avoid_wording_medication_reminder_passes() -> None:
+    # 「避免」是否定词（PR #55 裁定与否定字同套豁免）：「避免擅自换药」是否定式
+    # 安全提醒，不是正向换药指令
+    result = narrative.validate(
+        "请按当前方案规律服药，避免擅自换药。",
+        kept_names=set(),
+        department_names={"消化内科"},
+        triage="clinic",
+    )
+
+    assert result is not None
+
+
+def test_avoid_wording_do_not_stop_passes() -> None:
+    result = narrative.validate(
+        "近期切勿自行停药，复诊时再评估方案。",
+        kept_names=set(),
+        department_names={"消化内科"},
+        triage="clinic",
+    )
+
+    assert result is not None
+
+
+def test_may_not_wording_medication_reminder_passes() -> None:
+    result = narrative.validate(
+        "不得擅自换药，调整用药须经医生确认。",
+        kept_names=set(),
+        department_names={"消化内科"},
+        triage="clinic",
+    )
+
+    assert result is not None
+
+
 def test_quoting_user_medication_status_passes() -> None:
     result = narrative.validate(
         "您提到还没有吃药，就诊时把这些情况告诉医生即可。",
@@ -416,13 +476,13 @@ def test_negation_does_not_excuse_promise_elsewhere() -> None:
 
 # ---- 平台叙述子流实测样张（issue56 独立叙述交接包 evidence/probe-*.json） ----
 # 2026-11-30 两次 IAM 真实联调返回的叙述原文，输入是合成 query（self_observe、
-# 全科医学科/呼吸内科、候选新型冠状病毒感染/流行性感冒）。按当前规则记录
-# 裁决：样张一带「不必急着去急诊」式否定档位措辞，句内否定放行，通过；样张二
-# 档位否定同样放行，但末句「不要自行加量或混用药物」中的「加量」命中用药规则
-# 的加减量词面——用药规则不设否定豁免（N5 修订只放行不含量化词面的否定式提
-# 醒），按当前规则整段丢弃。交接包 README 另标记样张二「你目前没有提供既往病
-# 史和用药情况」与实际已传背景不符：叙述对输入的事实准确性不在本校验器范围
-# （校验器管断言与结论的一致性，不管复述是否属实），按交接要求记为范围外。
+# 全科医学科/呼吸内科、候选新型冠状病毒感染/流行性感冒）。按当前规则两张都过：
+# 档位措辞都在否定句内（「不必急着去急诊」「暂时不需要前往急诊」）；样张二
+# 末句「不要自行加量或混用药物」的「加量」词面在 PR #55 裁定后过句内否定豁免，
+# 旧规则（裸扫即拒）会误杀这张否定式安全提醒。交接包 README 另标记样张二
+# 「你目前没有提供既往病史和用药情况」与实际已传背景不符：叙述对输入的事实
+# 准确性不在本校验器范围（校验器管断言与结论的一致性，不管复述是否属实），
+# 按交接要求记为范围外。
 
 _PROBE_EC25 = (
     "你提到从昨天下午开始发烧，体温三十八度五，还伴有咳嗽、嗓子疼和浑身酸痛。"
@@ -461,12 +521,13 @@ def test_probe_ec25_passes_current_rules() -> None:
     assert result is not None
 
 
-def test_probe_f8ea_rejected_by_medication_rule() -> None:
-    """当前规则下样张二被拒：量化词「加量」无否定豁免（见上方节注）。"""
+def test_probe_f8ea_passes_current_rules() -> None:
+    """PR #55 裁定后样张二过检：末句「不要自行加量或混用药物」的「加量」在
+    否定句内，按否定式安全提醒放行（旧规则裸扫即拒，见上方节注）。"""
     result = narrative.validate(
         _PROBE_F8EA,
         kept_names=_PROBE_KEPT,
         department_names=_PROBE_DEPARTMENTS,
         triage=_PROBE_TRIAGE,
     )
-    assert result is None
+    assert result is not None

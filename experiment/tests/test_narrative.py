@@ -177,6 +177,22 @@ def test_stop_medication_directive_rejects() -> None:
     assert rejected == "medication"
 
 
+def test_negated_stop_and_dose_reminders_pass() -> None:
+    """PR #55 裁定：停换加减量词面方向盲，命中过句内否定豁免，否定式安全
+    提醒（独立叙述重试实测的「不要自行加量」句）放行，只拒肯定指令。"""
+    for text in (
+        "若之后需要用药，建议先咨询医生或药师，不要自行加量或混用药物。",
+        "未经医生同意不要停药，复诊时再说。",
+        "请按当前方案规律服药，避免擅自换药。",
+        "近期切勿自行停药。",
+        "不得擅自换药。",
+    ):
+        kept, rejected = _extract(text)
+
+        assert rejected == ""
+        assert kept
+
+
 def test_dose_language_rejects() -> None:
     _, rejected = _extract("可以先吃 2 片退烧药缓解。")
 

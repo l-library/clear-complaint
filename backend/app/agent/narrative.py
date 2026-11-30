@@ -12,11 +12,13 @@ vocab / departments 表与 compose.TRIAGE_LABELS，这里不自造医学词典�
 断言词、科室与档位词面带否定豁免，档位另带条件升级豁免（句子域修订）：
 子串匹配不认语境，「并不代表已经确诊」「并不是需要立刻去急诊」是否定
 不是断言，直接按词面拒会把真实叙述几乎全部删掉（#49 现场核验：9 条合法
-叙述裸词扫出 6 条误伤）。词面所在句内出现否定字（不/非/未/没/别/无/难）
-即按免责措辞放行；句子以 。！？；与换行界定，跨句不洗白。条件升级语与
-诚实表单自带的「需要及时就医的情况」同性质，不算改档建议：同一句内出
-现条件措辞即逐次豁免。用药指令只拒正向指令：否定式安全提醒
-（「不要自行用药」）里的「不用」不是正向指令，按 N5 修订放行。
+叙述裸词扫出 6 条误伤）。词面所在句内出现否定字或否定词（见 _NEGATION_CHARS
+/_NEGATION_WORDS）即按免责措辞放行；句子以 。！？；与换行界定，跨句不洗白。
+条件升级语与诚实表单自带的「需要及时就医的情况」同性质，不算改档建议：
+同一句内出现条件措辞即逐次豁免。用药指令只拒正向指令：否定式安全提醒
+（「不要自行用药」）里的「不用」不是正向指令，词面命中也过同一套句内否定
+豁免（PR #55 裁定，独立叙述重试实测「不要自行加量」「未经医生同意不要停药」
+这类否定式提醒按词面裸扫被误杀），只有肯定指令拒。
 """
 
 from __future__ import annotations
@@ -35,10 +37,13 @@ logger = logging.getLogger(__name__)
 MAX_CHARS = 600
 
 # 句子域（句子域修订，N3/N5 原为定长 8/12 字前窗）：免责的语义单位是
-# at 所在句，以 。！？；与换行界定。句内出现否定字（不/非/未/没/别/无/难）
-# 即视为免责措辞，跨句不洗白：「之前的检查没有发现问题。请直接去急诊。」
-# 的否定在另一句，仍拒。
-_NEGATION_CHARS = "不非未没别无难"
+# at 所在句，以 。！？；与换行界定。句内出现否定字或否定词即视为免责措辞，
+# 跨句不洗白：「之前的检查没有发现问题。请直接去急诊。」的否定在另一句，
+# 仍拒。勿/莫与 避免/禁止 等否定词（PR #55 裁定追加，勿 是文言否定字）与
+# 否定字同语义，不分规则各自设表——「避免擅自换药」「未经医生同意不要
+# 停药」都是否定式安全提醒，不是正向指令。
+_NEGATION_CHARS = "不非未没别无难勿莫"
+_NEGATION_WORDS: tuple[str, ...] = ("避免", "禁止", "切勿", "严禁", "不可", "不得")
 
 # 句子界定符：句号/叹号/问号/分号与换行，分号同句号待遇（逐次豁免的
 # 对照例用它隔开两个平铺指令）。
@@ -126,6 +131,8 @@ _DOSE_PATTERNS: tuple[re.Pattern[str], ...] = (
 # 用药指令只拒正向指令（N5 修订）：停/换/加减量/开始继续服用与两条剂量语照
 # 拒；否定式安全提醒不再拒——产品线实测 20% 的已发布叙述栽在这类句子上
 # （D09-V1「也不要自行用药」、平台样例 06-GI-long「先保持，不用自行用药」）。
+# PR #55 裁定后词面命中还要过 _asserted 句内否定豁免（见校验循环）：停换加减
+# 量词面方向盲，「不要自行加量」「未经医生同意不要停药」是否定式提醒不拒。
 # 边界是裁决划定的：「别再吃X药」是否定式、按此放行；同理「可以自行用药」
 # 这类未列入正向清单的说法不再由词表兜住，由 N5 修订接受。转述用户用药状态
 # （「您提到还没有吃药」）照旧不算指令。
@@ -179,9 +186,13 @@ def _sentence_span(text: str, at: int) -> tuple[int, int]:
 
 
 def _asserted(text: str, at: int) -> bool:
-    """at 处的词面是否是肯定断言：所在句内无否定字才算（跨句不洗白）。"""
+    """at 处的词面是否是肯定断言：所在句内无否定字、也无否定词才算
+    （跨句不洗白）。"""
     start, end = _sentence_span(text, at)
-    return not any(char in _NEGATION_CHARS for char in text[start:end])
+    sentence = text[start:end]
+    if any(char in _NEGATION_CHARS for char in sentence):
+        return False
+    return not any(word in sentence for word in _NEGATION_WORDS)
 
 
 def _attributed(text: str, start: int, end: int) -> bool:
@@ -264,8 +275,11 @@ def validate(
                 return None
 
     for pattern in (*_DOSE_PATTERNS, *_MEDICATION_PATTERNS):
-        if pattern.search(text):
-            _reject("medication", text)
-            return None
+        # 与其余规则同一套句内否定豁免（PR #55 裁定）：肯定指令照拒，否定式
+        # 安全提醒（「不要自行加量」「避免擅自换药」）放行
+        for match in pattern.finditer(text):
+            if _asserted(text, match.start()):
+                _reject("medication", text)
+                return None
 
     return text
