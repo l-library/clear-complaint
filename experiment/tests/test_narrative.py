@@ -29,10 +29,37 @@ def test_passing_narrative_is_kept() -> None:
     assert rejected == ""
 
 
-def test_condition_outside_the_kept_set_rejects() -> None:
-    _, rejected = _extract("这个年纪要小心流行性感冒。")
+def test_condition_attributed_to_current_episode_rejects() -> None:
+    """表外病名归因到本轮才拒（2026-11-30 裁定）：诊断谓词 考虑 紧邻词面。"""
+    _, rejected = _extract("目前考虑流行性感冒的可能。")
 
     assert rejected == "condition"
+
+
+def test_current_episode_anchor_adjacent_rejects() -> None:
+    """本轮指称锚作定语直接在病名前，同拒。"""
+    _, rejected = _extract("这次的肺炎来得很急。")
+
+    assert rejected == "condition"
+
+
+def test_bare_condition_mention_passes() -> None:
+    """出现 ≠ 归因：既往史提及无本轮锚/谓词紧邻，放行（旧规则按词面拒）。"""
+    text, rejected = _extract("结合既往病史，有十年慢阻肺。")
+
+    assert rejected == ""
+    assert text
+
+
+def test_same_sentence_anchor_beyond_window_passes() -> None:
+    """定界证据（issue56.8 F04A，与后端同例）：这次 距病名 12 字、管辖咳嗽，
+    窗口 ±6 字不越界；旧规则按词面出现拒。"""
+    text, rejected = _extract(
+        "您有慢阻肺十年、长期使用吸入药物，这次咳嗽持续一周，去门诊让医生当面评估一下。"
+    )
+
+    assert rejected == ""
+    assert text
 
 
 def test_wrong_tier_asserted_rejects() -> None:

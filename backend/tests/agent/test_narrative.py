@@ -68,7 +68,8 @@ def test_boundary_length_passes() -> None:
 
 
 def test_known_condition_outside_kept_set_is_rejected() -> None:
-    # removed-condition：肺炎是受控词面，但不在最终保留的候选集合里
+    # removed-condition：肺炎是受控词面但不在保留集合，句内诊断谓词 考虑 紧邻词面，
+    # 归因到本轮病情才拒（无归因结构的提及放行，2026-11-30 裁定）
     result = narrative.validate(
         "还需要考虑肺炎。",
         kept_names={"诺如病毒胃肠炎", "感染性腹泻"},
@@ -133,6 +134,100 @@ def test_disclaimed_tier_mention_passes() -> None:
     )
 
     assert result is not None
+
+
+# ---- 条件归因域（2026-11-30 裁定）：出现 ≠ 归因，紧邻本轮锚/谓词才拒 ----
+
+
+def test_bare_mention_outside_kept_set_passes() -> None:
+    # 既往史回声：表外病名只是提及，句内无本轮锚也无诊断谓词，放行
+    result = narrative.validate(
+        "结合既往病史，有十年慢阻肺。注意休息。",
+        kept_names={"诺如病毒胃肠炎", "感染性腹泻"},
+        department_names={"消化内科"},
+        triage="clinic",
+    )
+
+    assert result is not None
+
+
+def test_anchor_in_different_sentence_does_not_reject() -> None:
+    # 逐处判定：锚在另一句，不为这一处的表外病名拒（跨句不洗白的镜像面）
+    result = narrative.validate(
+        "现在请及时复诊。结合既往病史，有十年慢阻肺。",
+        kept_names=set(),
+        department_names={"消化内科"},
+        triage="clinic",
+    )
+
+    assert result is not None
+
+
+def test_same_sentence_anchor_beyond_window_passes() -> None:
+    # 定界证据（issue56.8 F04A）：这次 距病名 12 字、管辖的是咳嗽，窗口 ±6 字不越界
+    result = narrative.validate(
+        "您有慢阻肺十年、长期使用吸入药物，这次咳嗽持续一周，去门诊让医生当面评估一下。",
+        kept_names=set(),
+        department_names={"呼吸内科"},
+        triage="clinic",
+    )
+
+    assert result is not None
+
+
+def test_anchor_determiner_before_surface_rejects() -> None:
+    # 本轮指称锚作定语直接在病名前
+    result = narrative.validate(
+        "这次的肺炎来得很急。",
+        kept_names={"诺如病毒胃肠炎"},
+        department_names={"消化内科"},
+        triage="clinic",
+    )
+
+    assert result is None
+
+
+def test_anchor_directly_after_surface_rejects() -> None:
+    # 锚紧跟在病名后（+2 字）
+    result = narrative.validate(
+        "慢阻肺这次又犯了。",
+        kept_names={"诺如病毒胃肠炎"},
+        department_names={"消化内科"},
+        triage="clinic",
+    )
+
+    assert result is None
+
+
+def test_predicate_without_anchor_rejects() -> None:
+    # 诊断谓词紧邻即可拒，无需本轮锚（removed-condition 同款）
+    result = narrative.validate(
+        "还需要考虑肺炎。",
+        kept_names={"诺如病毒胃肠炎"},
+        department_names={"消化内科"},
+        triage="clinic",
+    )
+
+    assert result is None
+
+
+def test_attribution_contrast_pair() -> None:
+    # 对照对：同款表外病名，无归因结构放行，锚+谓词紧邻即拒
+    mention = narrative.validate(
+        "结合既往病史,有十年慢阻肺。注意休息。",
+        kept_names={"诺如病毒胃肠炎"},
+        department_names={"消化内科"},
+        triage="clinic",
+    )
+    asserted = narrative.validate(
+        "这次的不适可能是肺炎,建议尽快就诊。",
+        kept_names={"诺如病毒胃肠炎"},
+        department_names={"消化内科"},
+        triage="clinic",
+    )
+
+    assert mention is not None
+    assert asserted is None
 
 
 # ---- 档位条件升级豁免（N5 修订，句子域修订放宽）：逐次豁免，不整段洗白 ----
