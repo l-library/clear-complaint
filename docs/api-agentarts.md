@@ -466,6 +466,8 @@ async def invoke_workflow(
 
 **叙述字段（narrative.5，仅响应变动）**：顶层新增 `narrative: string | null`，仅 `draft_ready` 出口携带；≤600 字符，空白、非字符串、超长整段视为缺失，旧响应缺省该字段后端兼容。叙述由已发布子工作流 `Triage-Narrative-Text-Helper`（锁定发布版本）生成，子流超时或失败返回 `narrative=null`，主流程与结论完全不受影响——叙述是增益不是依赖。后端断言后校验（N3，规则随 N5 修订，docs/narrative-layer.md 第 5 节）：词表折叠只认最终保留候选（长词面归因）、科室受控表、档位措辞带否定窗与条件升级窗（前窗 12 字内出现 如果/一旦/出现/加重等条件措辞即逐次豁免）、绝对化与**正向**用药指令语（否定式安全提醒如「不要自行用药」放行）命中即整段丢弃降级为纯表单，不裁剪拼接。`controlled_hashes` 回显自 N3 起在草稿出口由后端按同一口径（紧凑 JSON `sha256`，非文件字节）逐张核对，不符按平台异常兜底不出本版结论。
 
+**独立叙述调用（issue56 独立叙述 IAM 交接，2026-11-30）**：叙述子流可脱离主工作流独立调用，端点 `runtimes/agent-arts-cd452f876d304a03a8a9cdd0876e2c4d/invocations`，鉴权与主工作流的 Bearer Key 无关：华为云 IAM AK/SK 签名（算法 `V11-HMAC-SHA256`、区域 `cn-southwest-2`、`X-Sdk-Content-Sha256: UNSIGNED-PAYLOAD`，每次调用重新签名、新会话 ID，临时凭证另带 `X-Security-Token`），官方签名 SDK 2.0.7 已原样 vendored 在 `backend/app/agent/iam_sdk/`（逐文件 SHA-256 对过交接包清单，字节级不改）。请求体 `inputs.query` 是五字段的 JSON 字符串（`complaint_text/answers/draft/history_context/profile_snapshot`，其中 draft 必须是后端终验后的已验证草稿），后端用 sort_keys 紧凑序列化保证字节可复现；响应 SSE 的 `workflow_finished` 输出 `responseContent`（兼容 `response_content`）直接是叙述文本，不再包一层 JSON。后端接入为受控重试（`app/agent/narrative_client.py` + `app/episode/service.py`，客户端预算 10 秒）：主响应带过叙述而 N3 校验丢弃时原样重发同一 query 一次，重抽照过同一套 N3，不过或传输失败则叙述缺席，详见 docs/narrative-layer.md 第 5 节；配置留空即禁用（与主工作流 Bearer 凭证分开），真实联调待 IAM AK/SK 凭证。
+
 **后端职责不变的部分**：红旗与危机规则在原文上确定性执行、永不咨询模型；引用逐字核验；档位枚举与科室受控表；`out_of_coverage` 的单向阀（无依据 `self_observe` 抬 `clinic`、`emergency` 保留、后端独立复核）；修订保留旧版本、`saved_at` 不重置、提醒去重、幂等含原话。
 
 **验收状态**：新运行时 Key（运行时 ID `agent-arts-5f50106a25aa496abf99dfd7c362e5c6`）已于 2026-11-26 通过 HTTP 鉴权与端到端冒烟验收（零代码改动），旧 Triage 凭证同日失效：
