@@ -230,6 +230,33 @@ def test_attribution_contrast_pair() -> None:
     assert asserted is None
 
 
+def test_consider_introducer_is_not_a_diagnostic_predicate() -> None:
+    # 考虑到 是缘由/既往史引入语（56.9 实测 F05A 误杀根因），不按 考虑 谓词
+    # 计；同句无其他归因结构即放行（完整原文见 narrative_cases 的
+    # issue56-consider-introducer-f05a）
+    result = narrative.validate(
+        "考虑到你此前有高血压和冠心病史，心血管内科也可以作为就诊方向。",
+        kept_names=set(),
+        department_names={"心血管内科"},
+        triage="clinic",
+    )
+
+    assert result is not None
+
+
+def test_consider_introducer_true_attribution_still_rejects() -> None:
+    # 考虑到 引入的真本轮归因仍拒：真归因句自带近谓词，可能是 紧邻肺炎兜底
+    # （裸 考虑 照拒见 removed-condition）
+    result = narrative.validate(
+        "考虑到这次症状加重,可能是肺炎,建议尽快就诊。",
+        kept_names={"诺如病毒胃肠炎"},
+        department_names={"呼吸内科"},
+        triage="clinic",
+    )
+
+    assert result is None
+
+
 # ---- 档位条件升级豁免（N5 修订，句子域修订放宽）：逐次豁免，不整段洗白 ----
 
 

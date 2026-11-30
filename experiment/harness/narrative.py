@@ -6,8 +6,10 @@
 
 1. condition    最长词面折叠后按本轮归因判定（2026-11-30 裁定）：表外病名仅当紧邻
                 本轮指称锚（这次/本次/现在/目前/当前，±6 字）或诊断谓词
-                （是/可能是/考虑/不排除/像/像是/怀疑/确诊/患上/得了，±8 字）才拒，
-                窗口以所在句为界、跨句不算；出现 ≠ 归因，既往史回声与主诉复述放行；
+                （是/可能是/考虑〔后不接 到〕/不排除/像/像是/怀疑/确诊/患上/得了，
+                ±8 字）才拒，窗口以所在句为界、跨句不算；出现 ≠ 归因，既往史回声
+                与主诉复述放行；「考虑到」是缘由引入语不算谓词（56.9 实测 F05A 误杀，
+                裸 考虑 照拒，真归因句由自带近谓词兜住）；
 2. tier / department  异档措辞与表外科室，词面所在句内（。！？；与换行界定）有否定字或否定词
                 （见 _NEGATION_CHARS/_NEGATION_WORDS）放行，跨句不洗白；档位另受条件升级豁免
                 （N5 引入、句子域修订放宽，仅档位）：同一句内出现
@@ -176,6 +178,11 @@ def _attributed(text: str, start: int, end: int) -> bool:
         for marker in markers:
             at = text.find(marker, sent_start, sent_end)
             while at != -1:
+                # 考虑到 是缘由引入语不是诊断谓词：跳过这一处（与后端同款，
+                # 见 backend/app/agent/narrative.py 词表上方注）
+                if marker == "考虑" and text.startswith("到", at + len(marker)):
+                    at = text.find(marker, at + 1, sent_end)
+                    continue
                 # 锚或谓词与词面的间隔（两跨度间空隙）不超过窗宽即算紧邻
                 if at <= end + window and at + len(marker) >= start - window:
                     return True
