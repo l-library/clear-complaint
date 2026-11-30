@@ -42,6 +42,21 @@ def test_database_url() -> str:
 
 
 @pytest.fixture
+def standalone_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """独立叙述四项配置清零。
+
+    部分用例验证“未配置即禁用”的行为,不能依赖开发机 .env 里恰好没有凭据——
+    本机配了真实 IAM AK/SK 后这类断言会翻,甚至会让测试打真平台。领本夹具,
+    用例从不依赖环境配置的假设改为显式清零。
+    """
+    settings = get_settings()
+    monkeypatch.setattr(settings, "agentarts_narrative_url", "")
+    monkeypatch.setattr(settings, "agentarts_narrative_ak", "")
+    monkeypatch.setattr(settings, "agentarts_narrative_sk", "")
+    monkeypatch.setattr(settings, "agentarts_narrative_security_token", "")
+
+
+@pytest.fixture
 def export_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """导出目录指到临时目录。
 
