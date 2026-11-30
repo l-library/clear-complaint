@@ -89,6 +89,58 @@ def test_consider_introducer_true_attribution_still_rejects() -> None:
     assert rejected == "condition"
 
 
+def test_department_name_shields_tier_substring_passes() -> None:
+    """56.11 修订（与后端同例）：科室提及归科室规则管辖，「急诊外科」里的
+    「急诊」不是改档主张（D14 旧规则裸扫把两条犬咬伤叙述整段误杀）。"""
+    text, rejected = narrative.extract(
+        {"narrative": "根据目前评估，建议您前往普通外科，也可以到急诊外科就诊。"},
+        kept_names=[],
+        department_names=["普通外科", "急诊外科"],
+        triage="clinic",
+    )
+
+    assert rejected == ""
+    assert text
+
+
+def test_bare_tier_surface_beside_department_name_still_rejects() -> None:
+    """遮蔽只作用于科室名跨度：科室名外的裸「急诊」仍是异档主张（与后端同例）。"""
+    _, rejected = narrative.extract(
+        {"narrative": "建议前往急诊外科，也可以直接去急诊。"},
+        kept_names=[],
+        department_names=["普通外科", "急诊外科"],
+        triage="clinic",
+    )
+
+    assert rejected == "tier"
+
+
+def test_negated_diagnostic_predicate_is_disclaimer_passes() -> None:
+    """56.11 修订（与后端同例）：确诊 被同句 不需要 否定，是免责不是归因。"""
+    text, rejected = narrative.extract(
+        {"narrative": "如果没有严重症状，通常不需要靠病原学检查来确诊这类胃肠炎。"},
+        kept_names=["诺如病毒胃肠炎"],
+        department_names=["消化内科"],
+        triage="self_observe",
+    )
+
+    assert rejected == ""
+    assert text
+
+
+def test_builtin_attribution_predicate_excludes_own_negation_span() -> None:
+    """不排除 自带否定字却是内置归因语，自身跨度外的句内无否定照拒
+    （与后端同例，对照负例不许被修订削弱）。"""
+    _, rejected = narrative.extract(
+        {"narrative": "不排除是肺炎，建议尽快就诊。"},
+        kept_names=["诺如病毒胃肠炎"],
+        department_names=["呼吸内科"],
+        triage="clinic",
+    )
+
+    assert rejected == "condition"
+
+
 def test_wrong_tier_asserted_rejects() -> None:
     _, rejected = _extract("建议马上挂急诊。")
 

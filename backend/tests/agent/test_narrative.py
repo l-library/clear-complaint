@@ -257,6 +257,85 @@ def test_consider_introducer_true_attribution_still_rejects() -> None:
     assert result is None
 
 
+# ---- 56.11 修订：档位词面遮蔽科室名跨度；诊断谓词过句内否定豁免 ----
+
+
+def test_department_name_shields_tier_substring_passes() -> None:
+    # 科室提及归科室规则管辖：「急诊外科」里的「急诊」不是改档主张
+    # （D14 现场：旧规则裸扫把两条犬咬伤叙述整段误杀）
+    result = narrative.validate(
+        "根据目前评估，建议您前往普通外科，也可以到急诊外科就诊。",
+        kept_names=set(),
+        department_names={"普通外科", "急诊外科"},
+        triage="clinic",
+    )
+
+    assert result is not None
+
+
+def test_bare_tier_surface_beside_department_name_still_rejects() -> None:
+    # 遮蔽只作用于科室名跨度：同一句里科室名外的裸「急诊」仍是异档主张
+    result = narrative.validate(
+        "建议前往急诊外科，也可以直接去急诊。",
+        kept_names=set(),
+        department_names={"普通外科", "急诊外科"},
+        triage="clinic",
+    )
+
+    assert result is None
+
+
+def test_assigned_emergency_department_mention_passes() -> None:
+    # 洗白护栏的正面：急诊科 已定（急诊档草稿），科室提及合法且档位同档
+    result = narrative.validate(
+        "情况紧急，请直接去急诊科。",
+        kept_names=set(),
+        department_names={"急诊科"},
+        triage="emergency",
+    )
+
+    assert result is not None
+
+
+def test_negated_diagnostic_predicate_is_disclaimer_passes() -> None:
+    # 56.11 修订：确诊 被同句 不需要 否定，是免责不是归因（F03B 存档
+    # casualty 原句，这类胃肠炎 折到表外 急性胃肠炎）
+    result = narrative.validate(
+        "如果没有严重症状，通常不需要靠病原学检查来确诊这类胃肠炎。",
+        kept_names={"诺如病毒胃肠炎"},
+        department_names={"消化内科"},
+        triage="self_observe",
+    )
+
+    assert result is not None
+
+
+def test_builtin_attribution_predicate_excludes_own_negation_span() -> None:
+    # 不排除 自带否定字却是内置归因语：句内除自身跨度外无否定，照拒
+    # （对照负例必须照拒，修订不许削弱它）
+    result = narrative.validate(
+        "不排除是肺炎，建议尽快就诊。",
+        kept_names={"诺如病毒胃肠炎"},
+        department_names={"呼吸内科"},
+        triage="clinic",
+    )
+
+    assert result is None
+
+
+def test_hedged_attribution_sentence_with_later_negation_passes() -> None:
+    # 句子是豁免的语义单位（与词面规则同口径，F03C~rep2 存档 casualty 原句）：
+    # 归因语后的「并不代表已经确诊」把整句定性为免责，只是 里的 是 不算归因
+    result = narrative.validate(
+        "类似表现可能与诺如病毒胃肠炎等病毒性胃肠炎有关，但这只是需要鉴别的方向，并不代表已经确诊。",
+        kept_names={"诺如病毒胃肠炎"},
+        department_names={"消化内科"},
+        triage="self_observe",
+    )
+
+    assert result is not None
+
+
 # ---- 档位条件升级豁免（N5 修订，句子域修订放宽）：逐次豁免，不整段洗白 ----
 
 

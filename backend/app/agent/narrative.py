@@ -14,6 +14,11 @@ vocab / departments 表与 compose.TRIAGE_LABELS，这里不自造医学词典�
 不是断言，直接按词面拒会把真实叙述几乎全部删掉（#49 现场核验：9 条合法
 叙述裸词扫出 6 条误伤）。词面所在句内出现否定字或否定词（见 _NEGATION_CHARS
 /_NEGATION_WORDS）即按免责措辞放行；句子以 。！？；与换行界定，跨句不洗白。
+诊断谓词命中过同一套句内否定豁免、谓词自身跨度除外（56.11 修订）：「通常
+不需要靠病原学检查来确诊这类胃肠炎」是免责不是归因，而「不排除」自带否定
+字却是内置归因语，把自身跨度算进否定扫描会自我否定。档位词面扫描前先遮蔽
+受控科室名（56.11 修订）：科室提及归科室规则（受控集成员判定）管辖，
+「急诊外科」里的「急诊」不是改档主张；表外科室照拒，遮蔽洗不掉真拒。
 条件升级语与诚实表单自带的「需要及时就医的情况」同性质，不算改档建议：
 同一句内出现条件措辞即逐次豁免。用药指令只拒正向指令：否定式安全提醒
 （「不要自行用药」）里的「不用」不是正向指令，词面命中也过同一套句内否定
@@ -198,13 +203,33 @@ def _asserted(text: str, at: int) -> bool:
     return not any(word in sentence for word in _NEGATION_WORDS)
 
 
+def _predicate_affirmed(
+    text: str, pred_start: int, pred_end: int, sent_start: int, sent_end: int
+) -> bool:
+    """谓词是否肯定：所在句去掉谓词自身跨度后无否定字、也无否定词才算。
+
+    自身跨度必须排除：「不排除」自带否定字，却是内置归因语，算进去会
+    自我否定——对照负例「不排除是肺炎」必须照拒。现场证据：存档叙述
+    「如果没有严重症状，通常不需要靠病原学检查来确诊这类胃肠炎」里的
+    「确诊」被同句「不需要」否定，是免责不是归因，旧规则谓词裸命中把
+    三条存档叙述整段误杀（56.11 冻结百例验收）。句子是豁免的语义单位，
+    与词面规则的 _asserted 同口径；锚不走这套豁免——「这次」之类的指称
+    不带肯定/否定语义。
+    """
+    rest = text[sent_start:pred_start] + text[pred_end:sent_end]
+    if any(char in _NEGATION_CHARS for char in rest):
+        return False
+    return not any(word in rest for word in _NEGATION_WORDS)
+
+
 def _attributed(text: str, start: int, end: int) -> bool:
     """[start, end) 处的表外病名是否归因到本轮：本轮指称锚或诊断谓词落在紧邻
-    字符窗内（锚 ±6、谓词 ±8），窗口以所在句为界，跨句不算、逐处判定。"""
+    字符窗内（锚 ±6、谓词 ±8），窗口以所在句为界，跨句不算、逐处判定。
+    谓词命中还要过 _predicate_affirmed（自身跨度除外），否则不构成归因。"""
     sent_start, sent_end = _sentence_span(text, start)
-    for window, markers in (
-        (_ANCHOR_WINDOW, _CURRENT_EPISODE_ANCHORS),
-        (_PREDICATE_WINDOW, _DIAGNOSTIC_PREDICATES),
+    for window, markers, is_predicate in (
+        (_ANCHOR_WINDOW, _CURRENT_EPISODE_ANCHORS, False),
+        (_PREDICATE_WINDOW, _DIAGNOSTIC_PREDICATES, True),
     ):
         for marker in markers:
             at = text.find(marker, sent_start, sent_end)
@@ -215,6 +240,11 @@ def _attributed(text: str, start: int, end: int) -> bool:
                     continue
                 # 锚或谓词与词面的间隔（两跨度间空隙）不超过窗宽即算紧邻
                 if at <= end + window and at + len(marker) >= start - window:
+                    if is_predicate and not _predicate_affirmed(
+                        text, at, at + len(marker), sent_start, sent_end
+                    ):
+                        at = text.find(marker, at + 1, sent_end)
+                        continue
                     return True
                 at = text.find(marker, at + 1, sent_end)
     return False
@@ -224,6 +254,21 @@ def _conditional(text: str, at: int) -> bool:
     """at 处的异档词面所在句内是否有条件措辞（档位规则专用，N5 修订）。"""
     start, end = _sentence_span(text, at)
     return any(marker in text[start:end] for marker in _CONDITIONAL_MARKERS)
+
+
+def _tier_text(text: str) -> str:
+    """受控科室名跨度替换为等长占位符后的档位扫描文本。
+
+    科室提及归科室规则（受控集成员判定）管辖，其内部子串不算档位词面：
+    现场「也可以到急诊外科就诊」里的「急诊」不是改档主张，旧规则词面裸
+    扫把 D14 两条叙述整段误杀（56.11 冻结百例验收）。占位符等长保位，
+    句域否定/条件判定不受影响；遮蔽洗不掉真拒——表外科室由科室规则照拒
+    （「请直接去急诊科」在门诊档被科室规则拒），科室名外的裸档位词照扫。
+    """
+    masked = list(text)
+    for start, end, _name in _masked_hits(text, _department_surfaces()):
+        masked[start:end] = ["\ufffd"] * (end - start)
+    return "".join(masked)
 
 
 def _reject(rule: str, text: str) -> None:
@@ -258,17 +303,18 @@ def validate(
             _reject("condition", text)
             return None
 
+    tier_text = _tier_text(text)
     for level, labels in _TIER_SURFACES.items():
         if level == triage:
             continue
         for label in labels:
-            start = text.find(label)
+            start = tier_text.find(label)
             while start != -1:
                 # 否定与条件升级都按命中所在句逐次判定：条件升级语放行，平铺改档仍拒
-                if _asserted(text, start) and not _conditional(text, start):
+                if _asserted(tier_text, start) and not _conditional(tier_text, start):
                     _reject("tier", text)
                     return None
-                start = text.find(label, start + 1)
+                start = tier_text.find(label, start + 1)
 
     for start, _end, name in _masked_hits(text, _department_surfaces()):
         if name not in department_names and _asserted(text, start):
