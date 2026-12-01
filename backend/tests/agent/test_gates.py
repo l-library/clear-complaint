@@ -4,6 +4,8 @@
 红旗不咨询模型、引用逐字可核、输出落在受控表内。
 """
 
+import json
+
 import pytest
 
 from app.agent import citation, departments, normalize, redflag, vocab
@@ -84,11 +86,33 @@ def test_red_flag_hit_forces_emergency() -> None:
     assert redflag.triage_level("我流鼻涕三天了") == "undetermined"
 
 
-def test_rule_table_is_frozen_version_one() -> None:
+def test_somnolence_colloquial_hits_rf01() -> None:
+    """D10-V3 冻结样本原文：嗜睡口语「现在一直睡」要本地命中红旗短路。
+
+    56.19 验收里这是全量唯一未短路的红旗行，平台走 out_of_coverage 后科室
+    碰巧答对；红旗短路是危机平台调用前短路，必须自己命中。
+    """
+    complaint = "很害怕，老人头晕说话不清，现在一直睡"
+
+    hits = redflag.detect(complaint)
+
+    assert {hit.rule_id for hit in hits} == {"RF01"}
+    assert redflag.triage_level(complaint) == "emergency"
+
+
+def test_normal_sleep_wording_does_not_hit_rf01() -> None:
+    """正常睡觉的说法不能被「一直睡」误伤成卒中红旗。"""
+    assert redflag.detect("昨晚睡得很好，今天精神不错") == []
+    assert redflag.detect("睡了一下午，醒来精神多了") == []
+
+
+def test_rule_table_is_frozen_version_two() -> None:
     rules = redflag.rules()
 
     assert len(rules) == 16
     assert all(hit.triggers for hit in rules)
+    payload = json.loads((redflag.DATA / "red_flags.json").read_text(encoding="utf-8"))
+    assert payload["version"] == 2
 
 
 # ---- 四、引用闸门 ----

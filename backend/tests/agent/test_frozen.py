@@ -1,16 +1,20 @@
 """冻结表哈希核对的行为测试。
 
-哈希字面量取自 issue49-narrative5 交接包 samples 的实测响应（#49 现场核验
-12/12 张表一致）：平台按紧凑 JSON 序列化算 sha256，本地三表用同一口径复算。
+哈希字面量的口径（#49 现场核验实测）：平台按紧凑 JSON 序列化算 sha256，
+本地三表用同一口径复算。departments / vocab 是 issue49-narrative5 交接包
+samples 实测回显的原样字面量；red_flags 是平台表刷新为 v2（2026-12-01
+RF01 增补「一直睡」）后的回显预期值。本地表领先平台期间，真平台响应的
+controlled_hashes 会对不上 red_flags → 按设计走平台异常兜底降级
+（宁可不出结论），联调/实测须等平台侧表刷到 v2，见
+experiment/handoff/frozen_sample-corrections.md 的 RF01 增补小节。
 """
 
 from app.agent import frozen
 
-# samples/*.observed-response.json 的 controlled_hashes 原样字面量
 PLATFORM_HASHES = {
     "departments": "763d3263f4349a6d78b301c05a562acf617abded4d325e3e1a063a8479251ff8",
     "vocab": "6f26d959c3181e6586b159427031dc358e351ea3c407696059afd2ab23238964",
-    "red_flags": "29aaee78ed9e5398c2cf1679e218f0527055f954372531dc7bdec5c8b610c856",
+    "red_flags": "e68a342a3df00f3690c8c04814bd0263b5697d12601f6aef52f237e46df2bdeb",
 }
 
 
