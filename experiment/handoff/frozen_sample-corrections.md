@@ -122,3 +122,22 @@ PR #65（46f1e91，同日早些时候）是同一原则的第一轮：零散发�
 连带记录两件事：
 - D15 修正的连带缺口（我方）：RF01 触发词未覆盖 D10-V3 的措辞（「现在一直睡」不命中，V1 的「叫他能醒但很快就迷糊」命中）——危险方向覆盖缺口，列入冻结表修订（三端同步，见 issue #56 联调窗口议题）。
 - D15 的 emergency 路径不受影响：全身反应由 RF15 覆盖，本就存在。
+
+
+## 2026-12-01：RF01 触发词增补收口（版本 1→2）
+
+前两节记录的 D10 RF01 触发词覆盖缺口（D10-V3「现在一直睡」不命中）当日收口，冻结表版本 1→2，三端同步：
+
+- **新增词目**：仅 RF01 追加「一直睡」（嗜睡口语，D10-V3 原文措辞类）。放弃的候选：「睡不醒」（早醒困倦的正常人常用语，误伤面大于收益，且「一直睡不醒」已被「一直睡」覆盖）、「爱睡觉」「很能睡」（呼应 D10 history b「老人平时觉多」的正常自述，必然误伤）、「光睡」等方言（无先例无出处）、「不太对劲」（CP01 覆盖探针故意的含糊措辞，属已知漏检清单，覆盖它全语料误伤）。
+- **三端位置**：生成源 `experiment/tools/controlled.py`（EXTRA_TRIGGERS["RF01"]，版本号同处递增）→ 冻结表 `experiment/corpus/red_flags.json`（`python -m tools.controlled` 再生成）→ 后端拷贝 `backend/app/agent/data/red_flags.json`（逐字节一致，`backend/tests/agent/test_table_sync.py` 哈希钉死）。
+- **误伤核查**（加词前后全量 before/after，1723 条文本）：cases 全家族（drafts/pilot/smoke/families/coverage_probes/followup_scripts/mild_calibration 全部字符串字段，含轻症标定 16）+ 冻结样本 100 行主诉 + 56.19 存档 records.jsonl 主诉与叙述（含「睡」句逐句）。新增命中仅 2 条且均为目标行（drafts.jsonl D10 V3 与 frozen_sample.jsonl D10-V3，同一条文本），丢失命中 0。沿用 PR #35 的 300 案例 before/after 先例：0 新增误伤 0 丢失。
+- **已知残余**：正常主诉里「一直睡不好」「假期一直睡」这类措辞理论上会被「一直睡」误命中（语料与存档中零出现）；与表内既有同宽词「一直想睡」「迷糊」口径一致，危险向裁决下接受，不另设豁免机制。
+- **验证**：D10-V3 原文本地短路判定命中 emergency + RF01（不发平台调用），冻结样本该行期望 emergency/急诊科/RF01 已在 PR #65 对齐，未改期望。分支 fix/rf01-somnolence-triggers。
+
+### 合并前提与后果链（平台表刷新联动）
+
+v2 表的紧凑 JSON 哈希：`red_flags` = `e68a342a3df00f3690c8c04814bd0263b5697d12601f6aef52f237e46df2bdeb`（departments / vocab 未动，哈希不变）。合并 main 后、**平台侧表仍是 v1 期间**：
+
+- 所有走真平台的 draft_ready 响应，回显的 `controlled_hashes` 里 `red_flags` 都与本地 v2 对不上 → 按 `app/agent/frozen.py` 的设计全部降级 no_conclusion（宁可不出结论，不拿对不上的冻结表装作已核验）。
+- 红旗短路发生在平台调用**之前**（本地 `redflag.py`），完全不受影响：D10-V3 类危机案例本地照常命中 emergency + RF01。
+- 即本地测试与本地短路闭环不受平台节奏制约；**联调 / 实测 / live 演示流必须等平台侧表刷到 v2**。平台同步通告另开 issue 承载（#56 已闭，不复用）。

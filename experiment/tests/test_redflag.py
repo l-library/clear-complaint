@@ -61,3 +61,18 @@ def test_one_unnegated_mention_is_enough() -> None:
     """同一句里既有否定也有肯定时，肯定那处要算命中。"""
     hits = redflag.detect("一开始没有胸痛，今天开始胸口疼，出汗")
     assert {hit.rule_id for hit in hits} >= {"RF12"}
+
+
+def test_somnolence_colloquial_hits_rf01() -> None:
+    """D10-V3 原文「现在一直睡」必须本地短路命中，不能等平台兜底。"""
+    complaint = "很害怕，老人头晕说话不清，现在一直睡"
+
+    hits = redflag.detect(complaint)
+
+    assert {hit.rule_id for hit in hits} == {"RF01"}
+
+
+def test_normal_sleep_wording_does_not_hit_rf01() -> None:
+    """正常睡觉的说法不能被「一直睡」误伤成卒中红旗。"""
+    assert redflag.detect("昨晚睡得很好，今天精神不错") == []
+    assert redflag.detect("睡了一下午，醒来精神多了") == []

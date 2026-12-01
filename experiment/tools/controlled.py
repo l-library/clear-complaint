@@ -186,6 +186,12 @@ RED_FLAGS: tuple[RedFlag, ...] = (
 # 补充触发词：真实口语不会照着教材说。原来每条规则只有 6-12 个书面短语，
 # 全量跑下来只有 16% 的急诊文本能命中，补到覆盖日常说法为止。
 # 这些词只影响「能不能识别」，规则引文仍指向原文，出处不变。
+#
+# 2026-12-01 版本 2：RF01 增补「一直睡」。缺口出处见 handoff/frozen_sample-
+# corrections.md：D10-V3「老人头晕说话不清，现在一直睡」未短路，56.19 全量唯一
+# 未短路的红旗行。只加这一个词：cases 全家族、轻症标定 16、冻结样本 100 行、
+# 56.19 存档叙述里除 D10-V3 外零新命中；「睡不醒」「爱睡觉」等更宽的口语形态
+# 会把正常睡眠误判成卒中征象，宁窄勿宽，放弃。
 EXTRA_TRIGGERS: dict[str, tuple[str, ...]] = {
     "RF01": (
         "不清醒",
@@ -197,6 +203,7 @@ EXTRA_TRIGGERS: dict[str, tuple[str, ...]] = {
         "昏睡",
         "木僵",
         "精神差到叫不醒",
+        "一直睡",
     ),
     "RF02": ("抽风", "抽起来", "翻白眼", "口吐白沫", "身体发挺"),
     "RF03": (
@@ -442,7 +449,7 @@ def main() -> int:
         raise SystemExit(f"[error] 候选词表 {len(vocab)} 条，超过上限 {MAX_VOCAB}")
 
     (CORPUS / "red_flags.json").write_text(
-        json.dumps({"version": 1, "rules": red_flags}, ensure_ascii=False, indent=2),
+        json.dumps({"version": 2, "rules": red_flags}, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
     (CORPUS / "vocab.json").write_text(
