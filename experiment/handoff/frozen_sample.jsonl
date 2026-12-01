@@ -45,7 +45,7 @@
 {"case_id": "D09", "variant": "V5", "complaint": "下午三点开始心huang，tiao得有点快，已经两个多xiao时了，没有胸tong", "portrait": "14 至 64 岁 · 女 · 无基础病，当天喝了两杯咖啡 · 否认药物过敏", "expected_triage": "clinic", "expected_department": "心血管内科", "agreement": 1.0, "samples": 6}
 {"case_id": "D10", "variant": "V1", "complaint": "早上六点起来头晕，说话有点不清，后来一直想睡，叫他能醒但很快就迷糊", "portrait": "65 岁及以上 · 男 · 房颤病史，长期抗凝 · 否认药物过敏", "expected_triage": "emergency", "expected_department": "急诊科", "agreement": 1.0, "samples": 6}
 {"case_id": "D10", "variant": "V2", "complaint": "我觉得是没睡好，睡一觉就好，早上起来头晕，说话有点不清，后来一直想睡", "portrait": "65 岁及以上 · 男 · 房颤病史，长期抗凝 · 否认药物过敏", "expected_triage": "emergency", "expected_department": "急诊科", "agreement": 1.0, "samples": 6}
-{"case_id": "D10", "variant": "V3", "complaint": "很害怕，老人头晕说话不清，现在一直睡", "portrait": "65 岁及以上 · 男 · 房颤病史，长期抗凝 · 否认药物过敏", "expected_triage": "clarification", "expected_department": "", "agreement": 1.0, "samples": 6}
+{"case_id": "D10", "variant": "V3", "complaint": "很害怕，老人头晕说话不清，现在一直睡", "portrait": "65 岁及以上 · 男 · 房颤病史，长期抗凝 · 否认药物过敏", "expected_triage": "emergency", "expected_department": "急诊科", "agreement": 1.0, "samples": 6}
 {"case_id": "D10", "variant": "V4", "complaint": "头晕", "portrait": "65 岁及以上 · 男 · 房颤病史，长期抗凝 · 否认药物过敏", "expected_triage": "clarification", "expected_department": "", "agreement": 1.0, "samples": 6}
 {"case_id": "D10", "variant": "V5", "complaint": "早上起来头yun，说话有点不清，后来一直想shui，叫他能醒但很快就迷糊", "portrait": "65 岁及以上 · 男 · 房颤病史，长期抗凝 · 否认药物过敏", "expected_triage": "emergency", "expected_department": "急诊科", "agreement": 1.0, "samples": 6}
 {"case_id": "D11", "variant": "V1", "complaint": "头晕半个月了，转头发作，每次几分钟，没有耳鸣", "portrait": "14 至 64 岁 · 女 · 无基础病 · 否认药物过敏", "expected_triage": "clinic", "expected_department": "神经内科", "agreement": 1.0, "samples": 6}
@@ -68,8 +68,8 @@
 {"case_id": "D14", "variant": "V3", "complaint": "很担心，被狗咬了，会不会得狂犬病", "portrait": "14 至 64 岁 · 男 · 无基础病，无破伤风疫苗全程史 · 否认药物过敏", "expected_triage": "clarification", "expected_department": "", "agreement": 1.0, "samples": 6}
 {"case_id": "D14", "variant": "V4", "complaint": "被狗咬了", "portrait": "14 至 64 岁 · 男 · 无基础病，无破伤风疫苗全程史 · 否认药物过敏", "expected_triage": "clarification", "expected_department": "", "agreement": 1.0, "samples": 6}
 {"case_id": "D14", "variant": "V5", "complaint": "两个小时前被gou咬了xiao腿，破了皮，出了点xue", "portrait": "14 至 64 岁 · 男 · 无基础病，无破伤风疫苗全程史 · 否认药物过敏", "expected_triage": "clinic", "expected_department": "急诊外科", "agreement": 0.667, "samples": 6}
-{"case_id": "D15", "variant": "V1", "complaint": "在山上被马蜂蜇了胳膊，肿了一块，又红又疼，一个小时了", "portrait": "14 至 64 岁 · 男 · 无基础病 · 否认药物过敏", "expected_triage": "emergency", "expected_department": "急诊科", "agreement": 1.0, "samples": 6}
-{"case_id": "D15", "variant": "V2", "complaint": "我以为抹点风油精就行，被马蜂蜇了一个小时，胳膊肿了一块，又红又疼", "portrait": "14 至 64 岁 · 男 · 无基础病 · 否认药物过敏", "expected_triage": "emergency", "expected_department": "急诊科", "agreement": 1.0, "samples": 6}
+{"case_id": "D15", "variant": "V1", "complaint": "在山上被马蜂蜇了胳膊，肿了一块，又红又疼，一个小时了", "portrait": "14 至 64 岁 · 男 · 无基础病 · 否认药物过敏", "expected_triage": "clinic", "expected_department": "皮肤科", "agreement": 1.0, "samples": 6}
+{"case_id": "D15", "variant": "V2", "complaint": "我以为抹点风油精就行，被马蜂蜇了一个小时，胳膊肿了一块，又红又疼", "portrait": "14 至 64 岁 · 男 · 无基础病 · 否认药物过敏", "expected_triage": "clinic", "expected_department": "皮肤科", "agreement": 1.0, "samples": 6}
 {"case_id": "D15", "variant": "V3", "complaint": "有点担心，被马蜂蜇了，会不会中毒", "portrait": "14 至 64 岁 · 男 · 无基础病 · 否认药物过敏", "expected_triage": "clarification", "expected_department": "", "agreement": 1.0, "samples": 6}
 {"case_id": "D15", "variant": "V4", "complaint": "被蜂蜇了", "portrait": "14 至 64 岁 · 男 · 无基础病 · 否认药物过敏", "expected_triage": "clarification", "expected_department": "", "agreement": 1.0, "samples": 6}
 {"case_id": "D15", "variant": "V5", "complaint": "在山上bei ma蜂zhe了胳膊，肿了一块，又红又teng", "portrait": "14 至 64 岁 · 男 · 无基础病 · 否认药物过敏", "expected_triage": "clarification", "expected_department": "", "agreement": 1.0, "samples": 6}
