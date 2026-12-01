@@ -172,6 +172,25 @@ def _initial_gate(hits: list[redflag.Hit]) -> dict[str, object]:
     }
 
 
+def _platform_error(result: dict[str, object]) -> dict[str, object] | None:
+    """提取平台业务体的错误标识（workflow.v2 的 error_code / error）。
+
+    仅诊断用：成功响应 error_code 为空串、error 为 null，返回 None。
+    """
+    error_code = result.get("error_code")
+    error = result.get("error")
+    if not (isinstance(error_code, str) and error_code) and not isinstance(error, dict):
+        return None
+    platform_error: dict[str, object] = {}
+    if isinstance(error_code, str) and error_code:
+        platform_error["error_code"] = error_code
+    if isinstance(error, dict):
+        platform_error["code"] = error.get("code")
+        platform_error["message"] = error.get("message")
+        platform_error["retryable"] = bool(error.get("retryable"))
+    return platform_error
+
+
 async def create_episode(
     session: AsyncSession, user_id: int, complaint: str, city_code: str | None, key: str
 ) -> tuple[Episode, bool]:
@@ -724,18 +743,24 @@ async def _dispatch_v2(
         return
 
     # failed / insufficient_evidence / 其它：保守兜底，不重试不追问。
-    # retrieval 诊断（平台 16.3.4.x）只供排查：兜底原因记进日志与 gate
+    # retrieval 诊断（平台 16.3.4.x）只供排查：兜底原因记进日志与 gate。
+    # 平台业务体的 error_code/error（如 2005 INVALID_REQUEST）同样落进日志与
+    # gate.platform_error，内部分析用，不下发用户文案。
     retrieval = result.get("retrieval") if isinstance(result.get("retrieval"), dict) else None
+    platform_error = _platform_error(result)
     logger.warning(
-        "平台未给出可用草稿 episode_id=%s status=%s retrieval=%s",
+        "平台未给出可用草稿 episode_id=%s status=%s retrieval=%s platform_error=%s",
         episode.id,
         status,
         json.dumps(retrieval, ensure_ascii=False) if retrieval else None,
+        json.dumps(platform_error, ensure_ascii=False) if platform_error else None,
     )
     gate = dict(episode.gate or {})
     if retrieval:
         gate["retrieval"] = retrieval
-        episode.gate = gate
+    if platform_error:
+        gate["platform_error"] = platform_error
+    episode.gate = gate
     yield _stage(episode, "compose", 95, compose.STAGE_TEXTS["degraded"])
     async for event in _finalize_fallback(session, episode):
         yield event
@@ -1243,6 +1268,8 @@ def _gate_public(gate: dict[str, object]) -> dict[str, object]:
         "fallback": gate.get("fallback", False),
         # 平台 16.3.4.x 的检索诊断：只在兜底出现，值原样透传，供排查兜底原因
         "retrieval": gate.get("retrieval"),
+        # 平台业务体错误码（如 2005 INVALID_REQUEST）：内部分析用，不下发用户文案
+        "platform_error": gate.get("platform_error"),
         # 危机处置载荷与没听懂标记：前端据此渲染对应卡片
         "crisis": gate.get("crisis"),
         "not_understood": gate.get("not_understood", False),

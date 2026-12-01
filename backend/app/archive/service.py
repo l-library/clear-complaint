@@ -246,7 +246,10 @@ async def create_medication(
 async def active_medications_brief(
     session: AsyncSession, user_id: int, limit: int
 ) -> list[dict[str, object]]:
-    """triage v2 的 history_context 用药简表：只回 id/name/status（api-agentarts 16.3-v2）。"""
+    """triage v2 的 history_context 用药简表：只回 id/name/status（api-agentarts 16.3-v2）。
+
+    平台契约 ID 一律字符串，BIGINT 出库必须转，否则 2005 整单拒。
+    """
     rows = (
         (
             await session.execute(
@@ -259,7 +262,7 @@ async def active_medications_brief(
         .scalars()
         .all()
     )
-    return [{"id": row.id, "name": row.name, "status": row.status} for row in rows]
+    return [{"id": str(row.id), "name": row.name, "status": row.status} for row in rows]
 
 
 async def list_medications(
