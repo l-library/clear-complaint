@@ -89,7 +89,7 @@ async function load() {
   } catch (cause) { if (owner === auth.user?.id && version === loadVersion) error.value = cause instanceof Error ? cause.message : '读取失败，请重试。' }
   finally { if (version === loadVersion) loading.value = false }
 }
-async function perform(action: () => Promise<void>) { if (busy.value) return; busy.value = true; error.value = ''; try { await action(); await load() } catch (cause) { error.value = cause instanceof Error ? cause.message : '保存失败，请重试。' } finally { busy.value = false } }
+async function perform(action: () => Promise<void>) { if (busy.value) return; busy.value = true; error.value = ''; try { await action(); await load() } catch (cause) { const text = cause instanceof Error ? cause.message : '保存失败，请重试。'; error.value = text; uni.showToast({ icon: 'none', title: text.slice(0, 30) }) } finally { busy.value = false } }
 watch(() => auth.user?.id, () => { loadVersion += 1; overview.value = null; trend.value = null; episodes.value = []; episodeTotal.value = 0; vitals.value = []; vitalTotal.value = 0; medications.value = []; vitalOpen.value = false; medicationOpen.value = false; loading.value = false; void load() })
 onMounted(() => { if (workspace.activeTab === 'archive') void load() })
 watch(() => workspace.activeTab, (tab) => { if (tab === 'archive') void load() })

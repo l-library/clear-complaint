@@ -240,8 +240,17 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
       const id = episodeId.value; await runStream((onEvent) => retryEpisodeStream(id, onEvent))
     } else if (!episodeId.value && lastRequest) {
       const request = lastRequest; await runStream((onEvent) => createEpisodeStream(request.complaint, onEvent, patientProfile.value?.city_code || undefined, request.key))
+    } else if (episodeId.value && detail.value?.gate?.not_understood && lastRequest) {
+      // 没听懂态重发必须换新幂等键：同键会被后端幂等命中返回同一个 episode
+      const complaint = lastRequest.complaint
+      newConversation(); addMessage('user', complaint)
+      lastRequest = { complaint, key: createIdempotencyKey() }
+      const request = lastRequest
+      await runStream((onEvent) => createEpisodeStream(request.complaint, onEvent, patientProfile.value?.city_code || undefined, request.key))
     } else if (episodeId.value) {
       try { applyDetail(await getEpisode(episodeId.value)); error.value = '' } catch (cause) { error.value = message(cause) }
+      // 没听懂但拿不到原始描述（历史重开）时只能退回重拉详情，至少把通知卡清掉别留死按钮
+      if (detail.value?.gate?.not_understood) notice.value = null
     }
   }
   function startFollowUp(reminder: ReminderItem) {
