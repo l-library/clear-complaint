@@ -1014,6 +1014,27 @@ async def _episode_reminders(
     return list(rows.scalars())
 
 
+async def _pending_rechecks(session: AsyncSession, user_id: int) -> list[reminder_models.Reminder]:
+    rows = await session.execute(
+        select(reminder_models.Reminder).where(
+            reminder_models.Reminder.user_id == user_id,
+            reminder_models.Reminder.kind == reminder_models.KIND_RECHECK,
+            reminder_models.Reminder.status == reminder_models.STATUS_PENDING,
+        )
+    )
+    return list(rows.scalars())
+
+
+async def _shift_reminder_day(session: AsyncSession, episode_id: int, days: int) -> None:
+    """把已有提醒的 due_at 挪早 days 天，模拟两次问诊落在不同日。"""
+    row = await session.scalar(
+        select(reminder_models.Reminder).where(reminder_models.Reminder.episode_id == episode_id)
+    )
+    assert row is not None
+    row.due_at = row.due_at - timedelta(days=days)
+    await session.commit()
+
+
 def test_clinic_generation_auto_archives_and_creates_recheck(
     db_client: TestClient,
     user: dict[str, Any],
@@ -1080,6 +1101,77 @@ def test_emergency_generation_archives_without_reminder(
     assert run_db(partial(_episode_reminders, episode_id=1)) == []
 
 
+def test_same_day_recheck_reminders_merge_for_user(
+    db_client: TestClient,
+    user: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    run_db: Callable[[Callable[[AsyncSession], Awaitable[Any]]], Any],
+) -> None:
+    """审计问题 7 ①：同一用户同日两张门诊提醒合并为一张。"""
+    fake = Platform([_draft_ready(triage="clinic", department="呼吸内科") for _ in range(2)])
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    _post_episode(db_client, user, key="11111111-2222-4333-8444-555555555555")
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["reminder_created"] is True
+
+    # 同日第二次门诊问诊：不新建提醒，复用已有那张
+    _post_episode(db_client, user, key="22222222-3333-4444-8555-666666666666")
+    detail = _body(db_client.get("/api/episodes/2", headers=_auth(user)))["data"]
+    assert detail["reminder_created"] is False
+
+    user_id = user["user"]["id"]
+    rechecks = run_db(partial(_pending_rechecks, user_id=user_id))
+    assert len(rechecks) == 1
+    assert rechecks[0].episode_id == 1
+
+    # 幂等重放不翻倍
+    _post_episode(db_client, user, key="22222222-3333-4444-8555-666666666666")
+    assert len(run_db(partial(_pending_rechecks, user_id=user_id))) == 1
+
+
+def test_recheck_reminders_on_different_days_do_not_merge(
+    db_client: TestClient,
+    user: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    run_db: Callable[[Callable[[AsyncSession], Awaitable[Any]]], Any],
+) -> None:
+    """审计问题 7 ②：合并按上海时区日界判断，不同日两张照建。"""
+    fake = Platform([_draft_ready(triage="clinic", department="呼吸内科") for _ in range(2)])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user, key="11111111-2222-4333-8444-555555555555")
+
+    # 模拟首次问诊落在前一天：把已有提醒挪早一天，两次问诊的 due 日不同
+    run_db(partial(_shift_reminder_day, episode_id=1, days=1))
+    _post_episode(db_client, user, key="22222222-3333-4444-8555-666666666666")
+
+    user_id = user["user"]["id"]
+    rechecks = run_db(partial(_pending_rechecks, user_id=user_id))
+    assert len(rechecks) == 2
+    due_days = {row.due_at.astimezone(ZoneInfo("Asia/Shanghai")).date() for row in rechecks}
+    assert len(due_days) == 2
+
+
+def test_followup_reminders_do_not_merge_same_day(
+    db_client: TestClient,
+    user: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    run_db: Callable[[Callable[[AsyncSession], Awaitable[Any]]], Any],
+) -> None:
+    """审计问题 7 ④：复评提醒每张对应一次独立随访记录，同日两次不合并。"""
+    fake = Platform(
+        [_draft_ready(triage="self_observe", department="全科医学科") for _ in range(2)]
+    )
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user, key="11111111-2222-4333-8444-555555555555")
+    _post_episode(db_client, user, key="22222222-3333-4444-8555-666666666666")
+
+    for episode_id in (1, 2):
+        reminders = run_db(partial(_episode_reminders, episode_id=episode_id))
+        assert len(reminders) == 1
+        assert reminders[0].kind == "followup"
+
+
 def test_doc_title_and_section_display_cleanup(
     db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1115,6 +1207,65 @@ def test_doc_title_and_section_display_cleanup(
     evidence = detail["result"]["conditions"][0]["evidence"][0]
     assert evidence["doc_title"] == "常见动物致伤诊疗规范"
     assert evidence["section"] == "常见动物致伤诊疗规范（2021年版）\n九、蚂蚁蜇伤诊疗流程图"
+
+
+def test_citation_section_strips_repeated_doc_title(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """审计问题 4：平台 section 以文档名整行开头，后端剥前缀再下发；
+    剥完为空置 null（前端只显示文档名）；干净栏目原样保留。"""
+    condition = {
+        "name": "上呼吸道感染",
+        "evidence": [
+            {
+                "evidence_idx": 0,
+                "doc_title": "常见轻微病症健康管理专家共识（2025版）.pdf",
+                "section": (
+                    "常见轻微病症健康管理专家共识（2025版）"
+                    "\n二、常见轻微病症的症状识别、健康管理和常(5)"
+                ),
+                "quote": "以鼻塞、流涕、喷嚏、咽痛为主要表现",
+            },
+            {
+                "evidence_idx": 0,
+                "doc_title": "常见轻微病症健康管理专家共识（2025版）.pdf",
+                "section": "常见轻微病症健康管理专家共识（2025版）",
+                "quote": "以鼻塞、流涕、喷嚏、咽痛为主要表现",
+            },
+            {
+                "evidence_idx": 0,
+                "doc_title": "1734003068272_31058.pdf",
+                "section": "三、临床表现",
+                "quote": "以鼻塞、流涕、喷嚏、咽痛为主要表现",
+            },
+        ],
+    }
+    fake = Platform([_draft_ready(conditions=[condition])])
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    with db_client.stream(
+        "POST", "/api/episodes", json={"complaint": "流鼻涕三天了"}, headers=_sse_headers(user)
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+    citations = [dict(event[1]) for event in events if event[0] == "citation"]
+    items = citations[0]["items"]
+
+    # 真实采集值：section 以清洗后标题开头，剥前缀与残留换行
+    assert items[0]["doc_title"] == "常见轻微病症健康管理专家共识（2025版）"
+    assert items[0]["section"] == "二、常见轻微病症的症状识别、健康管理和常"
+    # 剥完为空：section=null，前端只显示文档名
+    assert items[1]["doc_title"] == "常见轻微病症健康管理专家共识（2025版）"
+    assert items[1]["section"] is None
+    # 干净栏目（水痘诊疗方案类）不受影响
+    assert items[2]["doc_title"] == "水痘诊疗方案"
+    assert items[2]["section"] == "三、临床表现"
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    stored = detail["result"]["conditions"][0]["evidence"]
+    assert stored[0]["section"] == "二、常见轻微病症的症状识别、健康管理和常"
+    assert stored[1]["section"] is None
+    assert stored[2]["section"] == "三、临床表现"
 
 
 def test_delete_removes_episode(
@@ -1384,6 +1535,180 @@ def test_not_understood_terminal_excluded_from_stats_and_list(
     detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
     assert detail["no_conclusion_notice"] == compose.NO_CONCLUSION_NOTICE
     assert detail["not_understood_notice"] is None
+
+
+def _invalid_draft_response() -> dict[str, Any]:
+    """4004 INVALID_DRAFT 实测形态（审计问题 2）：内容拒收，非服务故障。"""
+    return {
+        "status": "failed",
+        "error_code": "INVALID_DRAFT",
+        "error": {"code": 4004, "message": "draft is invalid", "retryable": False},
+        "retrieval": {"attempts": 0, "retry_used": False, "status": "not_called"},
+    }
+
+
+def test_invalid_draft_routes_to_not_understood_question(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """审计问题 2 ①：非医疗输入（帮我写一首诗）按没听懂出口发兑底追问卡，
+    不出门诊兜底建议，也不建门诊提醒。"""
+    fake = Platform([_invalid_draft_response()])
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    with db_client.stream(
+        "POST", "/api/episodes", json={"complaint": "帮我写一首诗"}, headers=_sse_headers(user)
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+    questions = [dict(event[1]) for event in events if event[0] == "question"]
+
+    assert len(questions) == 1
+    assert questions[0]["not_understood"] is True
+    assert questions[0]["purpose"] == "other"
+    assert questions[0]["text"] == compose.NOT_UNDERSTOOD_FALLBACK_QUESTION
+    assert "done" not in _names(events)
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["episode"]["status"] == "clarifying"
+    assert detail["result"] is None
+    assert detail["gate"]["content_rejected"] is True
+    # 平台诊断保留在 gate，供排查
+    assert detail["gate"]["platform_error"]["error_code"] == "INVALID_DRAFT"
+
+
+def test_invalid_draft_two_rounds_then_terminal_excluded_from_stats(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """审计问题 2 ②③：再答仍是内容拒收 → 第二轮兑底追问 → 第二轮后温和
+    终态，不出门诊兜底，且终态不计入近 90 天统计与档案列表。"""
+    fake = Platform([_invalid_draft_response() for _ in range(3)])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    with db_client.stream(
+        "POST", "/api/episodes", json={"complaint": "帮我写一首诗"}, headers=_sse_headers(user)
+    ) as stream:
+        body = stream.read().decode()
+    first = [dict(event[1]) for event in _parse_events(body) if event[0] == "question"][0]
+
+    events = _answer_clarify(
+        db_client,
+        user,
+        1,
+        first["question_id"],
+        "就想要一首关于秋天的诗",
+        "aaaaaaa1-bbbb-4222-8ddd-eeeeeeeeeeee",
+    )
+    second = [dict(event[1]) for event in events if event[0] == "question"][0]
+    assert second["not_understood"] is True
+    assert second["question_id"] != first["question_id"]
+    assert "done" not in _names(events)
+
+    events = _answer_clarify(
+        db_client,
+        user,
+        1,
+        second["question_id"],
+        "不写诗了",
+        "bbbbbbb1-cccc-4333-8eee-ffffffffffff",
+    )
+    notices = [dict(event[1]) for event in events if event[0] == "notice"]
+    done = dict(events[-1][1])
+
+    assert [event for event in events if event[0] == "question"] == []
+    assert notices[-1]["kind"] == "not_understood"
+    assert notices[-1]["text"] == compose.NOT_UNDERSTOOD_NOTICE
+    assert done["triage"] is None
+    assert done["degraded"] is False
+    assert done["gate"]["not_understood"] is True
+    assert done["gate"]["content_rejected"] is True
+    # 兑底追问诚实计入 ask 台账
+    assert fake.calls[2]["clarification"]["asked_count"] == 2
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["episode"]["status"] == "saved"
+    assert detail["result"] is None
+    assert detail["gate"]["content_rejected"] is True
+    assert detail["not_understood_notice"] == compose.NOT_UNDERSTOOD_NOTICE
+
+    # 终态不入档案列表与近 90 天统计（NOT_UNDERSTOOD_TERMINAL 判据自然覆盖）
+    data = _body(db_client.get("/api/episodes", headers=_auth(user)))["data"]
+    assert data["total"] == 0
+    overview = _body(db_client.get("/api/archive/overview", headers=_auth(user)))["data"]
+    assert overview["trend_summary"]["episodes_90d"] == 0
+
+
+def test_invalid_draft_on_supplement_keeps_verified_result(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """审计问题 2 ④：已有结果的问诊补充时收到内容拒收（补充文本非医疗），
+    旧结果不丢——沿用 PR#73 补充失败保留语义，只叠加失败通知。"""
+    fake = Platform(
+        [
+            _draft_ready(triage="clinic", department="呼吸内科"),
+            _invalid_draft_response(),
+        ]
+    )
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user, complaint="合成测试：发热", key=_KEY)
+    before = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    old_result = before["result"]
+    assert old_result["triage"] == "clinic"
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={"question_id": None, "action": "answer", "text": "帮我写一首诗"},
+        headers=_sse_headers(user, "bbbbbbb1-cccc-4ddd-8eee-ffffffffffff"),
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+    done = dict(events[-1][1])
+
+    assert events[-1][0] == "done"
+    assert done["triage"] == "clinic"
+    assert done["degraded"] is False
+    assert done["gate"]["content_rejected"] is True
+    assert done["gate"]["supplement_failed"] is True
+    notices = [dict(event[1]) for event in events if event[0] == "notice"]
+    assert notices[-1]["kind"] == "supplement_failed"
+    assert notices[-1]["text"] == compose.SUPPLEMENT_FAILED_NOTICE
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["episode"]["revision"] == 1
+    assert detail["result"] == old_result
+    assert detail["result_history"] == []
+    # 旧结果仍是有效问诊：不落 not_understood，不进失败重问
+    assert detail["gate"]["not_understood"] is False
+    assert detail["gate"]["content_rejected"] is True
+    assert detail["supplement_failed_notice"] == compose.SUPPLEMENT_FAILED_NOTICE
+    assert detail["not_understood_notice"] is None
+    # 下一次补充仍基于当前修订发起：拒收不得推进修订号
+    assert fake.calls[1]["base_revision"] == 1
+
+
+def test_other_draft_error_codes_still_fall_back(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """审计问题 2 ⑤：EMPTY_MODEL_OUTPUT 等其它 4004 变体是生成故障，照旧
+    保守兜底（clinic/全科），不转没听懂出口。"""
+    fake = Platform(
+        [
+            {
+                "status": "failed",
+                "error_code": "EMPTY_MODEL_OUTPUT",
+                "error": {"code": 4004, "message": "model output empty", "retryable": False},
+                "retrieval": {"attempts": 0, "retry_used": False, "status": "not_called"},
+            }
+        ]
+    )
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user)
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["result"]["triage"] == "clinic"
+    assert detail["result"]["degraded"] is True
+    assert detail["gate"]["fallback"] is True
+    assert detail["gate"]["content_rejected"] is False
+    assert detail["gate"]["platform_error"]["error_code"] == "EMPTY_MODEL_OUTPUT"
 
 
 def test_supplement_after_result_creates_revision(
