@@ -19,7 +19,6 @@
       <view class="composer-bottom">
         <view class="composer-controls">
           <button role="button" tabindex="0" @keydown="activateButton" v-if="compact" class="utility-button" aria-label="查看健康档案" @click="$emit('openArchive')"><QIcon name="file" /></button>
-          <button role="button" tabindex="0" @keydown="activateButton" v-if="!compact" class="privacy-button anonymous" aria-label="账户与隐私说明" @click="showPrivacy"><QIcon name="anonymous" /><text>隐私保护</text></button>
         </view>
         <button role="button" tabindex="0" @keydown="activateButton" class="send-button" :class="{ 'send-round': compact }" :disabled="pending" :aria-label="pending ? '正在整理' : '发送消息'" @click="$emit('send')">
           <text v-if="!compact">{{ pending ? '正在整理…' : '开始交流' }}</text>
@@ -72,10 +71,6 @@ async function focus() {
   focused.value = true
 }
 
-function showPrivacy() {
-  uni.showModal({ title: '账户与隐私', content: '登录后，提交的信息由清诉处理并保存在你的账户中。可在账户信息中导出、清空数据或注销账户。', showCancel: false })
-}
-
 defineExpose({ focus })
 </script>
 
@@ -94,8 +89,6 @@ defineExpose({ focus })
 .utility-button { display: flex; align-items: center; justify-content: center; width: max(28px, calc(46 * var(--u, 1px))); height: max(28px, calc(46 * var(--u, 1px))); padding: 0; margin: 0; border: 1px solid #ededE8; border-radius: 50%; background: #fff; }
 .utility-button .q-icon { width: max(21px, calc(28 * var(--u, 1px))); height: max(21px, calc(28 * var(--u, 1px))); }
 .utility-button:hover { background: #f5f5f0; }
-.anonymous { display: flex; align-items: center; gap: 7px; padding: max(7px, calc(11 * var(--u, 1px))) max(10px, calc(14 * var(--u, 1px))); margin: 0; border: 1px dashed #e9e9e4; border-radius: 30px; background: #fff; color: #2463eb; font-size: clamp(12px, calc(16 * var(--u, 1px)), 20px); line-height: 1.3; }
-.anonymous .q-icon { width: max(18px, calc(24 * var(--u, 1px))); height: max(18px, calc(24 * var(--u, 1px))); filter: invert(29%) sepia(96%) saturate(3590%) hue-rotate(218deg) brightness(98%) contrast(88%); }
 .send-button { display: flex; align-items: center; justify-content: center; gap: max(9px, calc(12 * var(--u, 1px))); width: max(135px, calc(205 * var(--u, 1px))); height: max(44px, calc(66 * var(--u, 1px))); padding: 0 16px; margin: 0; border-radius: 50px; background: #2463eb; color: #fff; font-size: clamp(14px, calc(22 * var(--u, 1px)), 26px); font-weight: 600; line-height: 1.4; box-shadow: 0 4px 8px #2463eb30; transition: background-color .18s, box-shadow .18s, transform .16s; }
 .send-button:active { transform: scale(.94); }
 .send-button .q-icon { width: max(18px, calc(24 * var(--u, 1px))); height: max(18px, calc(24 * var(--u, 1px))); filter: brightness(0) invert(1); }

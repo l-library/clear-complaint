@@ -82,6 +82,8 @@ export interface EpisodeDetail {
     fallback?: boolean
     out_of_coverage?: boolean
     not_understood?: boolean
+    /** 补充失败（修订失败）：本轮补充未出新结论，result 保留上一版（api.md 修订流） */
+    supplement_failed?: boolean
     crisis?: SafetyPayload | null
     /** 删空不出档（约束四）：无档位无科室，前端据此渲染对应卡片 */
     no_conclusion?: boolean
@@ -90,6 +92,8 @@ export interface EpisodeDetail {
   no_conclusion_notice?: string | null
   /** 没听懂终态通知文案：仅 gate.not_understood 时非空，历史重开时补回通知卡 */
   not_understood_notice?: string | null
+  /** 补充失败通知文案：仅 gate.supplement_failed 时非空，历史重开时补回通知卡（result 仍保留） */
+  supplement_failed_notice?: string | null
   /** 归档时是否已建提醒（api.md 5.7）：保存行只在它为 true 时提提醒 */
   reminder_created?: boolean
 }

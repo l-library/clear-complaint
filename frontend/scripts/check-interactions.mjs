@@ -136,9 +136,14 @@ function setup(route = 'pages/index/index', options = {}) {
   let page = { route, options: {} }
   // 没听懂态只出现一次：重发后的第二次建流走正常单问分支，验证 retry 换了新 episode
   let notUnderstoodOnce = Boolean(options.notUnderstood)
+  // 补充失败夹具（PR-C 修订失败）：result 保持上一版，gate.supplement_failed + 详情文案补回通知卡
+  const supplementFailed = Boolean(options.supplementFailed)
+  const supplementFailedNotice = 'SYNTHETIC SUPPLEMENT FAILED COPY'
   // N4 夹具形状来自 docs/api.md 5.11 / 5.6：叙述段先于表单段下发，详情的 result.narrative 键存在才有叙述
   let currentDetail = noConclusion ? noConclusionDetail : narrativeText
     ? { ...clone(detail), clarify: null, episode: { ...clone(detail).episode, status: 'saved', saved_at: '2026-11-22 10:00:00', revision: 1 }, result: { ...clone(detail).result, narrative: narrativeText } }
+    : options.supplementFailed
+    ? { ...clone(detail), clarify: null, episode: { ...clone(detail).episode, status: 'saved', saved_at: '2026-11-22 10:00:00', revision: 1 }, result: clone(detail).result, gate: { supplement_failed: true, degraded: false }, supplement_failed_notice: supplementFailedNotice }
     : options.notUnderstood
     ? { ...clone(detail), clarify: null, result: null, gate: { not_understood: true, degraded: false } }
     : detail
@@ -173,6 +178,12 @@ function setup(route = 'pages/index/index', options = {}) {
     getEpisode: () => delayedDetail ? new Promise((resolve) => { detailResolver = resolve }) : Promise.resolve(clone(currentDetail)),
     clarifyEpisodeStream: async (id, answer, event) => {
       answers.push({ id, answer })
+      if (supplementFailed) {
+        // 补充流：平台这轮没给出新结论，后端发 supplement_failed 通知，result 保持上一版
+        event({ event: 'notice', data: { episode_id: id, kind: 'supplement_failed', text: supplementFailedNotice } })
+        event({ event: 'done', data: { episode_id: id, triage: 'clinic', conditions_count: 0, gate: { supplement_failed: true, degraded: false } } })
+        return
+      }
       if (narrativeText) {
         // 修订流：平台这一轮没有给出叙述，事件里没有 narrative 段
         event({ event: 'result_section', data: { episode_id: id, section: 'triage', payload: { triage: 'clinic', triage_label: '门诊', urgency_note: 'SYNTHETIC ONLY' } } })
@@ -199,7 +210,7 @@ function setup(route = 'pages/index/index', options = {}) {
   if (route !== 'pages/index/index') store.openWorkspace('chat')
   const component = scope.run(() => modules('@/components/QWorkspace.vue').default.setup({}, { expose() {} }))
   component.messageTransition.value = { play: (...args) => flights.push(args) }
-  return { auth, store, component, creations, answers, routes, flights, stop: () => scope.stop(), setFail: (value) => { failCreate = value }, delay: () => { delayedDetail = true }, resolve: () => detailResolver?.(clone(detail)), dropNarrative: () => { const revised = clone(currentDetail); delete revised.result.narrative; currentDetail = revised } }
+  return { auth, store, component, creations, answers, routes, flights, stop: () => scope.stop(), setFail: (value) => { failCreate = value }, delay: () => { delayedDetail = true }, resolve: () => detailResolver?.(clone(detail)), dropNarrative: () => { const revised = clone(currentDetail); delete revised.result.narrative; currentDetail = revised }, clearSupplement: () => { const revised = clone(currentDetail); delete revised.gate; delete revised.supplement_failed_notice; currentDetail = revised } }
 }
 for (const route of ['pages/index/index', 'pages/chat/index']) {
   const app = setup(route)
@@ -301,6 +312,12 @@ assert.doesNotMatch(quietHtml, /警示信号|红旗/, 'No red flags renders noth
 reviewProps.detail = null
 assert.equal(review.fields.value.length, 0)
 assert.equal(review.hasGate.value, false)
+// 平台曾把开始时间原样填进持续时间：两行重复时显示端兑底丢弃持续时间行（根治在平台）
+const duplicateOnset = loader()('@/components/QEpisodeReview.vue').default.setup(vue.reactive({ detail: { ...clone(detail), normalized: { symptom: ['SYNTHETIC SYMPTOM'], onset_at: '昨天下午', duration_text: '昨天下午' }, gate: { citations_verified: 1, citations_dropped: 0 } }, pending: false }), { expose() {} })
+assert.equal(duplicateOnset.fields.value.at(-1).value, '昨天下午', 'The onset row keeps its value')
+assert.ok(!duplicateOnset.fields.value.some((field) => field.label === '持续时间'), 'A duration identical to the onset must not repeat as its own row')
+const startSuffix = loader()('@/components/QEpisodeReview.vue').default.setup(vue.reactive({ detail: { ...clone(detail), normalized: { symptom: ['SYNTHETIC SYMPTOM'], onset_at: '昨天下午', duration_text: '前天晚上开始' }, gate: { citations_verified: 1, citations_dropped: 0 } }, pending: false }), { expose() {} })
+assert.ok(!startSuffix.fields.value.some((field) => field.label === '持续时间'), 'A duration ending in 开始 duplicates the onset and must be dropped')
 
 const renderedWorkspace = { detail: clone(detail), result: clone(detail.result), questions: [], saved: true, pending: false, followUpReminder: null }
 const renderFlow = () => renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => renderedWorkspace } })
@@ -376,9 +393,10 @@ assert.equal(narrativeApp.store.result.triage, 'clinic')
 assert.equal(narrativeApp.store.narrative, narrativeText, 'The stream narrative section must populate the displayed narrative')
 const narrativeHtml = await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => narrativeApp.store } })
 assert.match(narrativeHtml, /SYNTHETIC NARRATIVE/)
+assert.match(narrativeHtml, /沟通说明/, 'The narrative block is labeled as communication copy, not as AI output')
 assert.ok(narrativeHtml.indexOf(narrativeText) < narrativeHtml.indexOf('就医建议'), 'The narrative must render as the lead voice above the form sections')
 const quietNarrativeHtml = await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => ({ detail: clone(detail), result: clone(detail).result, narrative: null, pending: false, followUpReminder: null }) } })
-assert.doesNotMatch(quietNarrativeHtml, /class="narrative"|SYNTHETIC NARRATIVE|AI 生成|正在整理/, 'No narrative element, label, or placeholder may render when the section is absent')
+assert.doesNotMatch(quietNarrativeHtml, /class="narrative"|沟通说明|SYNTHETIC NARRATIVE|AI 生成|正在整理/, 'No narrative element, label, or placeholder may render when the section is absent')
 narrativeApp.store.newConversation()
 assert.equal(narrativeApp.store.narrative, null)
 assert.equal(await narrativeApp.store.openConversation('71'), true)
@@ -392,6 +410,31 @@ assert.equal(narrativeApp.answers.at(-1).answer.text, '补充：夜里又腹泻�
 assert.equal(narrativeApp.store.narrative, null, 'A revision without narrative must clear the displayed one: the current revision is the truth')
 assert.match(await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => narrativeApp.store } }), /就医建议/, 'The form renders as today once the narrative drops')
 narrativeApp.stop()
+// 补充失败主声部：通知卡先于仍在的结果卡，历史重开恢复，重开已不再是补充失败态时清除
+const supplementApp = setup('pages/chat/index', { supplementFailed: true })
+await supplementApp.store.initialize()
+supplementApp.store.draft = 'SYNTHETIC COMPLAINT'
+supplementApp.store.sendMessage()
+await settle()
+await supplementApp.store.submitAnswer('unknown')
+await settle()
+assert.equal(supplementApp.store.notice.kind, 'supplement_failed', 'The stream must surface the supplement-failed notice')
+assert.ok(supplementApp.store.result, 'A failed supplement must keep the previous verified result')
+assert.equal(supplementApp.store.result.triage, 'clinic')
+const supplementHtml = await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => supplementApp.store } })
+assert.match(supplementHtml, /SYNTHETIC SUPPLEMENT FAILED COPY/, 'The supplement-failed notice card renders the backend copy')
+assert.ok(supplementHtml.indexOf('SYNTHETIC SUPPLEMENT FAILED COPY') < supplementHtml.indexOf('就医建议'), 'The notice sits above the still-present result card')
+supplementApp.store.newConversation()
+assert.equal(supplementApp.store.notice, null)
+assert.equal(await supplementApp.store.openConversation('71'), true)
+await settle()
+assert.equal(supplementApp.store.notice.kind, 'supplement_failed', 'Reopening must restore the notice from the detail copy')
+supplementApp.clearSupplement()
+supplementApp.store.newConversation()
+assert.equal(await supplementApp.store.openConversation('71'), true)
+await settle()
+assert.equal(supplementApp.store.notice, null, 'Opening an episode that is no longer supplement-failed must clear the stale card')
+supplementApp.stop()
 const storeSource = readFileSync(new URL('stores/liveWorkspace.ts', src), 'utf8')
 assert.doesNotMatch(storeSource, /这次没能核验出/, 'The frontend must not mirror backend copy: the detail endpoint is the single source of the notice text')
 const workspaceSource = h5(readFileSync(new URL('components/QWorkspace.vue', src), 'utf8'))
@@ -401,19 +444,42 @@ assert.match(workspaceSource, /问诊完成，已保存至健康档案。/)
 const composerSource = h5(readFileSync(new URL('components/QComposer.vue', src), 'utf8'))
 assert.doesNotMatch(composerSource, /name="plus"/, 'The composer may not reuse the new-consultation plus icon')
 assert.match(composerSource, /aria-label="查看健康档案"/, 'The composer affordance must read as archive navigation, not adding')
-assert.match(composerSource, /v-if="!compact" class="privacy-button anonymous"/, 'The privacy affordance renders only where it carries visible text')
+assert.doesNotMatch(composerSource, /privacy-button|showPrivacy|anonymous/, 'The ghost privacy button is gone: privacy lives on the account panel and policy pages')
 const compactComposer = await renderComponent('QComposer', { modelValue: '', compact: true })
 assert.match(compactComposer, /aria-label="查看健康档案"/)
 assert.doesNotMatch(compactComposer, /隐私/, 'The compact composer must not carry a mute privacy button')
 assert.doesNotMatch(compactComposer, /aria-label="添加健康资料"/, 'The old upload-residue label must be gone')
 const landingComposer = await renderComponent('QComposer', { modelValue: '' })
-assert.match(landingComposer, /隐私保护/, 'The landing composer keeps its labeled privacy affordance')
+assert.doesNotMatch(landingComposer, /隐私保护/, 'The landing composer no longer carries the ghost privacy affordance')
 assert.match(workspaceSource, /class="mobile-nav"[\s\S]*?aria-label="账户信息"/, 'Removing the compact privacy button must not orphan the mobile account entry')
-assert.doesNotMatch(workspaceSource, /medical-note|健康信息整理，不构成诊断|健康信息整理，不能替代医生诊断/, 'The composer identity disclaimers merge into the result card line')
+assert.doesNotMatch(workspaceSource, /medical-note|仅供健康信息整理|健康信息整理，不构成诊断|健康信息整理，不能替代医生诊断/, 'The landing identity disclaimers moved to the dedicated disclaimer page')
 assert.match(workspaceSource, /如有紧急情况，请立即联系当地急救服务。/, 'The emergency line stays always-on where it is today')
 const identityHtml = await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => ({ detail: null, result: clone(detail.result), pending: false, followUpReminder: null }) } })
-assert.equal((identityHtml.match(/不构成诊断/g) || []).length, 1, 'Exactly one identity disclaimer renders on the result card')
-assert.match(identityHtml, /清诉不构成诊断，最终判断以医生为准。/)
+assert.doesNotMatch(identityHtml, /不构成诊断/, 'The identity disclaimer moved to the dedicated disclaimer page')
+assert.match(identityHtml, /可能相关情况与依据/, 'The evidence section heading stays even with zero conditions')
+assert.match(identityHtml, /这次没有核验到可引用的资料依据。/, 'Zero conditions render an honest muted line instead of dropping the section')
+const consultationSource = h5(readFileSync(new URL('components/QConsultationFlow.vue', src), 'utf8'))
+assert.doesNotMatch(consultationSource, /资料库暂不覆盖|没能完成核验/, 'Coverage and supplement-failed copy must come from the backend notice, never mirrored here')
+assert.match(consultationSource, /supplement_failed/, 'The supplement-failed card keys off the backend notice kind')
+assert.doesNotMatch(consultationSource, /不构成诊断/, 'The result card no longer repeats the identity disclaimer')
+const reviewSource = h5(readFileSync(new URL('components/QEpisodeReview.vue', src), 'utf8'))
+assert.doesNotMatch(reviewSource, /资料库暂不覆盖/, 'The review panel no longer mirrors the coverage disclaimer')
+const dailySource = h5(readFileSync(new URL('components/QDailyReport.vue', src), 'utf8'))
+assert.doesNotMatch(dailySource, /单日设备变化不能判断|STANDING_DISCLAIMER/, 'The standing disclaimer moved to the dedicated disclaimer page')
+const plansSource = h5(readFileSync(new URL('components/QLivePlans.vue', src), 'utf8'))
+assert.match(plansSource, /留空按开始日 \+ 30 天/, 'The empty end-date picker states the backend default contract')
+assert.doesNotMatch(plansSource, /未填写/, 'A blank end date is a stated default, not an unfilled blank')
+const privacySource = h5(readFileSync(new URL('pages/privacy/index.vue', src), 'utf8'))
+assert.match(privacySource, /免责声明/, 'The policy page carries the new disclaimer section')
+assert.match(privacySource, /不构成诊断，最终判断以医生为准/, 'The diagnosis boundary lives on the disclaimer page')
+assert.match(privacySource, /单日设备变化不能用来判断病情好转或恶化/, 'The single-day device caveat lives on the disclaimer page')
+assert.match(privacySource, /模拟数据，不是真实设备记录/, 'The mock watch-data note lives on the disclaimer page')
+assert.match(privacySource, /资料库暂不覆盖/, 'The coverage note lives on the disclaimer page')
+assert.doesNotMatch(privacySource, /相关处理不能代替医生诊断/, 'The privacy section keeps its informational scope')
+const accountSource = h5(readFileSync(new URL('components/QAccountPanel.vue', src), 'utf8'))
+assert.match(accountSource, /删除数据与注销/, 'The danger action reads as deletion, not neutral data management')
+assert.match(accountSource, /免责声明/, 'The disclaimer entry is reachable from the account panel')
+assert.match(accountSource, /v-if="error" class="live-error"/, 'The account panel shows only its own errors')
 const late = setup()
 await late.store.initialize()
 late.delay()
@@ -441,6 +507,23 @@ assert.equal(anonymous.creations.length, 0)
 assert.equal(anonymous.store.draft, 'SYNTHETIC UNSENT')
 assert.equal(anonymous.store.accountOpen, true)
 anonymous.stop()
+
+// 未登录→登录保草稿：刚写的内容不因登录动作丢失；切换账号仍整页重置
+const relogin = setup()
+await relogin.store.initialize()
+relogin.auth.isLoggedIn = false
+relogin.auth.user = null
+await settle()
+relogin.store.draft = 'SYNTHETIC LOGIN DRAFT'
+relogin.auth.isLoggedIn = true
+relogin.auth.user = { id: 9 }
+await settle()
+assert.equal(relogin.store.draft, 'SYNTHETIC LOGIN DRAFT', 'Signing in must keep the drafted complaint')
+assert.equal(relogin.store.initialized, true, 'Signing in must initialize the workspace')
+relogin.auth.user = { id: 10 }
+await settle()
+assert.equal(relogin.store.draft, '', 'Switching to another account resets the workspace')
+relogin.stop()
 
 const formAuth = vue.reactive({ user: { id: 43 }, isLoggedIn: true, updateProfileComplete() {} })
 const formWorkspace = vue.reactive({ patientProfile: clone(profile), initialized: true, error: '' })
@@ -481,8 +564,10 @@ rejectProfile = false
 secondForm.saveProfile()
 await settle()
 assert.equal(secondForm.error.value, '')
-secondForm.openPolicy(false)
+secondForm.openPolicy('privacy')
 assert.equal(policyRoutes[0], '/pages/privacy/index?section=privacy')
+secondForm.openPolicy('disclaimer')
+assert.equal(policyRoutes[1], '/pages/privacy/index?section=disclaimer', 'The disclaimer entry routes to its own policy section')
 await secondForm.loadMeasurements()
 assert.equal(secondForm.measurements.value.height_cm, '170')
 secondForm.measurements.value.height_cm = '172'
@@ -575,7 +660,6 @@ assert.deepEqual(Array.from(daily.blocks.value, (block) => block.key), ['highlig
 assert.deepEqual(daily.blocks.value[0].items, ['SYNTHETIC HIGHLIGHT'], 'Object-shaped summary items render their text')
 assert.equal(daily.heading.value, 'SYNTHETIC DAILY TITLE')
 assert.equal(daily.greeting.value, 'SYNTHETIC GREETING')
-assert.equal(daily.limitation.value, 'SYNTHETIC LIMITATION')
 assert.doesNotMatch(daily.meta.value, /2026-11-24\.daily-companion\.2/, 'Internal workflow versions must not be shown to users')
 dailyAction = async () => ({ ...clone(dailyReport), summary: { ...dailyReport.summary, highlights: ['LEGACY STRING HIGHLIGHT'] } })
 await daily.load()
@@ -590,7 +674,6 @@ assert.equal(daily.blocks.value.length, 0, 'review_required must not render acti
 assert.equal(daily.emptyState.value.title, '今天的小结需要人工核实，这不替代急诊处理')
 assert.equal(daily.emptyState.value.action, null, 'review_required offers no generate action')
 assert.equal(daily.heading.value, '每日小结')
-assert.equal(daily.limitation.value, '单日设备变化不能判断疾病好转或恶化，请以自己的感受和医生意见为准。', 'The standing disclaimer shows even without a summary')
 dailyAction = async () => { throw new DailyApiError(5001, 'SYNTHETIC MESSAGE') }
 await daily.load()
 assert.equal(daily.state.value, 'missing', 'A missing report is an empty state, not an error')
@@ -616,6 +699,10 @@ await settle()
 assert.equal(daily.selectedDate.value, daily.yesterday)
 assert.deepEqual(Array.from(dailyCalls.at(-1)), ['get', daily.yesterday], 'Switching to yesterday reads that date')
 assert.equal(daily.selectedDateLabel.value, '昨天')
+dailyAction = async () => ({ ...clone(dailyReport), report_date: daily.yesterday, summary: { ...dailyReport.summary, title: '今天的小结' } })
+await daily.load()
+assert.equal(daily.heading.value, '昨天的小结', 'Viewing yesterday swaps 今天 for 昨天 in the title only')
+assert.equal(daily.greeting.value, 'SYNTHETIC GREETING', 'The greeting stays verbatim from the backend')
 dailyAction = async () => { throw new DailyApiError(5001, 'SYNTHETIC MESSAGE') }
 await daily.load()
 assert.equal(daily.state.value, 'missing')
@@ -659,4 +746,4 @@ for (const key of ['Enter', ' ', 'Tab']) keyboard.activateButton({ key, currentT
 control.disabled = true
 keyboard.activateButton({ key: 'Enter', currentTarget: control, preventDefault() {} })
 assert.equal(control.clicks, 2)
-console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion card and honest composer copy, archive filters and pagination, reminder requests, medication status, review data, daily report states and logout isolation, narrative lead voice and honest degrade.')
+console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion and supplement-failed cards, honest composer copy, zero-evidence line and disclaimer section, draft-keeping login, archive filters and pagination, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade.')

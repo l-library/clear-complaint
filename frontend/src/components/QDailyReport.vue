@@ -47,8 +47,6 @@
         <button v-if="emptyState.action" role="button" tabindex="0" @keydown="activateButton" class="live-primary" :disabled="loading || generating" @click="handleAction">{{ actionLabel }}</button>
       </view>
     </template>
-
-    <text class="daily-note daily-disclaimer">{{ limitation }}</text>
   </view>
 </template>
 
@@ -67,7 +65,6 @@ function reportDate(offset = 0) {
 }
 const today = reportDate()
 const yesterday = reportDate(-1)
-const STANDING_DISCLAIMER = '单日设备变化不能判断疾病好转或恶化，请以自己的感受和医生意见为准。'
 const EMPTY_HEADING = '每日小结'
 const BLOCKS = [
   { key: 'highlights', title: '今天值得肯定的事' },
@@ -95,11 +92,13 @@ let loadVersion = 0
 
 const summary = computed(() => report.value?.summary ?? null)
 const selectedDateLabel = computed(() => selectedDate.value === yesterday ? '昨天' : '今天')
-const heading = computed(() => asText(summary.value?.title) || EMPTY_HEADING)
+const heading = computed(() => {
+  const text = asText(summary.value?.title) || EMPTY_HEADING
+  // 查看昨天时只把标题里的「今天」换成「昨天」；greeting/closing 等正文照后端原文
+  return selectedDate.value === yesterday ? text.replaceAll('今天', '昨天') : text
+})
 const greeting = computed(() => asText(summary.value?.greeting))
 const closing = computed(() => asText(summary.value?.closing))
-// summary 为 null 的行（review_required 本地短路或平台没给正文）也走这条兜底，绝不补写正文。
-const limitation = computed(() => asText(summary.value?.limitations) || STANDING_DISCLAIMER)
 const meta = computed(() => {
   const value = report.value
   if (!value) return ''
@@ -244,7 +243,6 @@ watch(() => auth.user?.id, () => {
 .daily-item-text { flex: 1; min-width: 0; color: #454540; font-size: 14px; line-height: 1.9; }
 .daily-closing { display: block; margin-top: 22px; color: #454540; font-size: 14px; line-height: 1.9; }
 .daily-empty-title { font-size: 16px; font-weight: 500; line-height: 1.6; }
-.daily-disclaimer { margin-top: 16px; padding-top: 14px; border-top: 1px dashed #e4e4df; }
 @media (max-width: 760px) {
   .daily-date-switch { margin-top: 10px; }
   .daily-block { margin-top: 18px; }

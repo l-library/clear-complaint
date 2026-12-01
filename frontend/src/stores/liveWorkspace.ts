@@ -131,6 +131,14 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
     } else if (notice.value?.kind === 'not_understood' && (value.result || !value.gate?.not_understood)) {
       notice.value = null
     }
+    // 补充失败（修订失败）同理：result 仍在，历史重开用详情文案补回通知卡；打开别的问诊时清掉残留
+    if (value.gate?.supplement_failed && value.supplement_failed_notice) {
+      if (notice.value?.kind !== 'supplement_failed') notice.value = { kind: 'supplement_failed', text: value.supplement_failed_notice }
+    } else if (notice.value?.kind === 'supplement_failed' && !value.gate?.supplement_failed) {
+      notice.value = null
+    }
+    // 覆盖范围文案详情里没有对应字段可补，重开时显示通用零依据说明；但残留卡片不得串到别的问诊
+    if (notice.value?.kind === 'out_of_coverage' && !value.result?.out_of_coverage) notice.value = null
   }
   async function openConversation(id: string) {
     if (!auth.isLoggedIn) { accountOpen.value = true; return false }
@@ -278,7 +286,11 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
     } catch (cause) { if (run === generation) error.value = message(cause) }
     finally { if (run === generation) pending.value = false }
   }
-  watch(() => auth.user?.id, () => { reset(); if (auth.isLoggedIn) void initialize() })
+  // 未登录→登录不清草稿：刚写的内容不能因登录动作丢失；切换账号或退出仍整页重置
+  watch(() => auth.user?.id, (_, previous) => {
+    if (previous !== null && previous !== undefined) reset()
+    if (auth.isLoggedIn) void initialize()
+  })
   return { auth, screen, activeTab, draft, messages, pending, error, stage, patientProfile, detail, result, episodeId,
     pendingQuestion, answerText, safety, narrative, notice, noConclusionText, saved, reminderCreated, profile, activeConversation, recentConversations, history, historyTotal, historyPage,
     accountOpen, initialized, readyToSend, selectedPlanTab,
