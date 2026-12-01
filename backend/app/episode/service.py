@@ -1012,7 +1012,7 @@ async def _apply_draft(
                 evidence.append(
                     {
                         "doc_title": doc_titles.display_name(str(item.get("doc_title", ""))),
-                        "section": str(item.get("section", "")),
+                        "section": doc_titles.scrub(str(item.get("section", ""))),
                         "quote": str(item.get("quote", "")),
                     }
                 )

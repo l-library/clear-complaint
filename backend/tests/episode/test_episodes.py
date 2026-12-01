@@ -1080,17 +1080,18 @@ def test_emergency_generation_archives_without_reminder(
     assert run_db(partial(_episode_reminders, episode_id=1)) == []
 
 
-def test_doc_title_filename_maps_to_human_title(
+def test_doc_title_and_section_display_cleanup(
     db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """审计问题 3：文件名式 doc_title 折成人文标题，未知值原样透传。"""
+    """审计问题 3 + 用户报 4c：doc_title 表内折人文标题，section 尾部分片
+    序号去噪声；均为 issue56.19 实测采集值（同一文档的真实对）。"""
     condition = {
         "name": "上呼吸道感染",
         "evidence": [
             {
                 "evidence_idx": 0,
                 "doc_title": "1645425822651_51288.pdf",
-                "section": "临床表现",
+                "section": "常见动物致伤诊疗规范（2021年版）\n九、蚂蚁蜇伤诊疗流程图(6)",
                 "quote": "以鼻塞、流涕、喷嚏、咽痛为主要表现",
             }
         ],
@@ -1105,10 +1106,15 @@ def test_doc_title_filename_maps_to_human_title(
     events = _parse_events(body)
     citations = [dict(event[1]) for event in events if event[0] == "citation"]
     assert citations[0]["items"][0]["doc_title"] == "常见动物致伤诊疗规范"
+    assert (
+        citations[0]["items"][0]["section"]
+        == "常见动物致伤诊疗规范（2021年版）\n九、蚂蚁蜇伤诊疗流程图"
+    )
 
     detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
     evidence = detail["result"]["conditions"][0]["evidence"][0]
     assert evidence["doc_title"] == "常见动物致伤诊疗规范"
+    assert evidence["section"] == "常见动物致伤诊疗规范（2021年版）\n九、蚂蚁蜇伤诊疗流程图"
 
 
 def test_delete_removes_episode(
