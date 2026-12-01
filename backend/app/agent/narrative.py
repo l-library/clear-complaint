@@ -5,8 +5,9 @@
 降级为纯表单——绝不裁剪拼接、绝不换预制话顶替，降级路径是「没有叙述」。
 
 四条规则全部确定性：病名归因（受控词面折叠，词表外病名只有紧邻本轮指称锚
-或诊断谓词、即归因到用户本轮病情才拒）、科室表、档位措辞、绝对化与剂量/正向
-用药指令语。病名、科室、档位词面分别来自冻结的
+或诊断谓词、即归因到用户本轮病情才拒；紧邻历史语境「患过/病史」或 A-not-A
+疑问式「是不是」的提及不算归因，56.19 修订）、科室表、档位措辞、绝对化与
+剂量/正向用药指令语。病名、科室、档位词面分别来自冻结的
 vocab / departments 表与 compose.TRIAGE_LABELS，这里不自造医学词典。
 
 断言词、科室与档位词面带否定豁免，档位另带条件升级豁免（句子域修订）：
@@ -92,6 +93,19 @@ _CONDITIONAL_MARKERS: tuple[str, ...] = (
 # 词面 12 字、管辖的是咳嗽不是慢阻肺，句域锚会误杀它。近似的盲点（远处锚的
 # 宾语真是该病名、近处又无谓词）接受：真归因几乎总伴随近谓词或近指称，代价
 # 由四语料回归量化（docs/narrative-layer.md 第 5 节回归门）。
+
+# 紧邻历史/疑问标记豁免（56.19 叙述复算修订）：复算 99 条真实叙述，condition
+# 规则 3 拒全部误伤、零真阳性，三案的共性是词面根本不在作本轮归因，紧邻标记
+# 把这一点讲清楚：F02A「你既往没有患过水痘」是过去时否定（经历体 过 紧邻
+# 词面），这次 管的是水泡不是水痘；F04A「慢阻肺病史和目前长期吸入用药」的
+# 病史 标记既往提及（口语折叠 慢阻肺 命中表内全名，AGENTS §8 已知边界的
+# 叙述侧），目前 管的是用药；D02「至于是不是肺炎」是 A-not-A 自问，疑问不是
+# 断言。豁免只认词面紧邻的三种标记、逐处判定不洗白整段：拒绝用例包的紧邻
+# 拒例（「这次的肺炎来得很急」「慢阻肺这次又犯了」「不排除是肺炎」）都不带
+# 标记，照拒；真归因句不带标记，也照拒（全名形式同拒：词面来自同一折叠表）。
+_HISTORY_ASPECT = "过"
+_HISTORY_NOUN = "病史"
+_QUESTION_A_NOT_A = re.compile(r"(.)不\1")
 _CURRENT_EPISODE_ANCHORS: tuple[str, ...] = ("这次", "本次", "现在", "目前", "当前")
 _DIAGNOSTIC_PREDICATES: tuple[str, ...] = (
     "是",
@@ -222,10 +236,29 @@ def _predicate_affirmed(
     return not any(word in rest for word in _NEGATION_WORDS)
 
 
+def _historic_or_interrogative(text: str, start: int, end: int) -> bool:
+    """[start, end) 处的词面是否处于既往/历史语境或 A-not-A 疑问句式。
+
+    三种紧邻标记（56.19 修订，见词表上方注）：词面前一字符是经历体「过」
+    （患过/得过…水痘，过去经历不是本轮发作）；词面后紧跟「病史」（慢阻肺
+    病史，既往史提及）；词面前是 X不X 疑问式（是不是肺炎，自问不是断言）。
+    只认紧邻标记、逐处判定，不洗白整段：句内远处的历史措辞不为这一处的
+    真归因免责，跨句更不洗白（与词面规则同一套口径）。
+    """
+    if start > 0 and text[start - 1] == _HISTORY_ASPECT:
+        return True
+    if text.startswith(_HISTORY_NOUN, end):
+        return True
+    return _QUESTION_A_NOT_A.fullmatch(text[max(start - 3, 0) : start]) is not None
+
+
 def _attributed(text: str, start: int, end: int) -> bool:
     """[start, end) 处的表外病名是否归因到本轮：本轮指称锚或诊断谓词落在紧邻
     字符窗内（锚 ±6、谓词 ±8），窗口以所在句为界，跨句不算、逐处判定。
-    谓词命中还要过 _predicate_affirmed（自身跨度除外），否则不构成归因。"""
+    谓词命中还要过 _predicate_affirmed（自身跨度除外）；历史语境与疑问句式
+    整处不算归因（56.19 修订，_historic_or_interrogative）。"""
+    if _historic_or_interrogative(text, start, end):
+        return False
     sent_start, sent_end = _sentence_span(text, start)
     for window, markers, is_predicate in (
         (_ANCHOR_WINDOW, _CURRENT_EPISODE_ANCHORS, False),

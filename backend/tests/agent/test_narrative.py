@@ -336,6 +336,87 @@ def test_hedged_attribution_sentence_with_later_negation_passes() -> None:
     assert result is not None
 
 
+# ---- 56.19 修订：紧邻历史/疑问标记不算归因（三拒全误伤的复算原文见
+# ---- narrative_cases 的 f02a-history-negated-varicella / f04a-history-noun-copd
+# ---- / d02-a-not-a-question-pneumonia） ----
+
+
+def test_history_aspect_negated_mention_passes() -> None:
+    # 患过 是经历体过去否定，不是本轮发作归因：词面 水痘 前一字符是 过，
+    # 这次 锚管的是同句的 水泡 不是水痘（F02A 误杀最小句）
+    result = narrative.validate(
+        "另外，你既往没有患过水痘，这次又出现水泡和低热，面诊时也可以主动向医生说明。",
+        kept_names={"湿疹", "荨麻疹"},
+        department_names={"皮肤科"},
+        triage="clinic",
+    )
+
+    assert result is not None
+
+
+def test_history_aspect_contrast_true_attribution_still_rejects() -> None:
+    # 对照：同一词面无历史/疑问标记的本轮归因照拒，锚 这次 紧邻即归因
+    result = narrative.validate(
+        "这次的皮疹像是水痘，建议尽快就诊。",
+        kept_names={"湿疹", "荨麻疹"},
+        department_names={"皮肤科"},
+        triage="clinic",
+    )
+
+    assert result is None
+
+
+def test_history_noun_mention_passes() -> None:
+    # 病史 紧邻词面标记既往提及（口语折叠 慢阻肺 命中表内全名，AGENTS §8
+    # 已知边界的叙述侧），目前 锚管的是用药不是病名（F04A 误杀最小句）
+    result = narrative.validate(
+        "就诊时也说明慢阻肺病史和目前长期吸入用药的情况，方便医生综合判断。",
+        kept_names={"上呼吸道感染"},
+        department_names={"呼吸内科"},
+        triage="clinic",
+    )
+
+    assert result is not None
+
+
+def test_history_noun_contrast_full_name_attribution_still_rejects() -> None:
+    # 对照：真正的全名断言必须拒（口语豁免不得伤这条保护力）——考虑 谓词
+    # 紧邻 慢性阻塞性肺疾病，句内无否定字
+    result = narrative.validate(
+        "您现在的情况要考虑慢性阻塞性肺疾病，建议当面评估。",
+        kept_names={"上呼吸道感染"},
+        department_names={"呼吸内科"},
+        triage="clinic",
+    )
+
+    assert result is None
+
+
+def test_a_not_a_question_mention_passes() -> None:
+    # 是不是 是 A-not-A 自问，疑问不是断言：D02 误杀最小句，现在 锚管的是
+    # 描述 不是 肺炎
+    result = narrative.validate(
+        "至于是不是肺炎，仅凭现在的描述还不能判断，也不建议自己先往严重的方向猜测。",
+        kept_names=set(),
+        department_names={"感染科"},
+        triage="clinic",
+    )
+
+    assert result is not None
+
+
+def test_a_not_a_contrast_assertive_attribution_still_rejects() -> None:
+    # 对照：同词面无疑问式的断言归因照拒，可能是 谓词紧邻 肺炎
+    result = narrative.validate(
+        "仅凭现在的描述，可能是肺炎，建议尽快就诊。",
+        kept_names=set(),
+        department_names={"感染科"},
+        triage="clinic",
+    )
+
+    assert result is None
+
+
 # ---- 档位条件升级豁免（N5 修订，句子域修订放宽）：逐次豁免，不整段洗白 ----
 
 
