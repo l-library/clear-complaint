@@ -388,6 +388,8 @@ def _apply_red_flag(episode: Episode, hits: list[redflag.Hit]) -> None:
     episode.result = compose.red_flag_result()
     gate = dict(episode.gate or {})
     gate["red_flags"] = [{"rule_id": hit.rule_id, "name": hit.name} for hit in hits]
+    # 红旗定死结论即取代任何被保留的旧结果：补充失败痕迹一并清除
+    gate["supplement_failed"] = False
     episode.gate = gate
 
 
@@ -400,6 +402,8 @@ def _apply_crisis(episode: Episode, hits: list[crisis.CrisisHit]) -> None:
     episode.result = None
     gate = dict(episode.gate or {})
     gate["crisis"] = crisis.disposition(hits)
+    # 固定应对取代旧结果与任何被保留的补充失败痕迹
+    gate["supplement_failed"] = False
     episode.gate = gate
 
 
@@ -1073,10 +1077,24 @@ async def _apply_draft(
 async def _finalize_fallback(
     session: AsyncSession, episode: Episode
 ) -> AsyncIterator[tuple[str, dict[str, object]]]:
-    """兜底：有档位有科室，不装作有依据（docs/api.md 13 节）。"""
-    episode.result = compose.fallback_result()
+    """兜底：有档位有科室，不装作有依据（docs/api.md 13 节）。
+
+    已有非兜底的保存结果时（结果后补充/修订阶段失败），兜底模板不得覆盖
+    旧结果：旧结论保留为当前展示，失败只落 gate 痕迹与前端通知；修订号与
+    回看历史不动，下一次补充仍基于当前修订发起。
+    """
     gate = dict(episode.gate or {})
-    gate.update({"degraded": True, "fallback": True})
+    if episode.result is not None and not bool(gate.get("fallback")):
+        # 一次平台失败不静默覆盖已核验结果：gate.fallback 不翻，旧结果免检
+        gate["supplement_failed"] = True
+        episode.gate = gate
+        await _archive_with_reminder(session, episode)
+        await session.commit()
+        async for event in _broadcast_tail(episode):
+            yield event
+        return
+    episode.result = compose.fallback_result()
+    gate.update({"degraded": True, "fallback": True, "supplement_failed": False})
     episode.gate = gate
     await _archive_with_reminder(session, episode)
     await session.commit()
@@ -1170,6 +1188,16 @@ async def _broadcast_tail(
                 "episode_id": episode.id,
                 "kind": "out_of_coverage",
                 "text": compose.COVERAGE_NOTE,
+            },
+        )
+    if bool(gate.get("supplement_failed")):
+        # 补充失败保结果：先说明本次补充未成功，旧结论照播
+        yield (
+            "notice",
+            {
+                "episode_id": episode.id,
+                "kind": "supplement_failed",
+                "text": compose.SUPPLEMENT_FAILED_NOTICE,
             },
         )
     items = _citation_items(episode)
@@ -1277,6 +1305,9 @@ def _gate_public(gate: dict[str, object]) -> dict[str, object]:
         "out_of_coverage": gate.get("out_of_coverage", False),
         # 删空不出档标记（约束四）：前端据此渲染对应卡片
         "no_conclusion": gate.get("no_conclusion", False),
+        # 补充失败保结果标记：当前结果仍是上一次已核验版本，前端据此渲染
+        # 补充失败说明（文案随 notice 事件与详情的 supplement_failed_notice）
+        "supplement_failed": gate.get("supplement_failed", False),
     }
 
 
@@ -1360,6 +1391,11 @@ async def episode_detail(session: AsyncSession, user_id: int, episode_id: int) -
         # 删空通知文案随详情下发（N1b）：前端不再镜像 compose 的文案
         "no_conclusion_notice": compose.NO_CONCLUSION_NOTICE
         if bool((episode.gate or {}).get("no_conclusion"))
+        else None,
+        # 补充失败通知文案：仅 gate.supplement_failed 时非空，告知当前结果
+        # 仍是上一次已核验版本
+        "supplement_failed_notice": compose.SUPPLEMENT_FAILED_NOTICE
+        if bool((episode.gate or {}).get("supplement_failed"))
         else None,
         "reminder_created": _reminder_created(episode.gate or {}),
         "qa_turns": [],

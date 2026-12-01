@@ -53,3 +53,14 @@ def test_no_conclusion_notice_is_a_boundary_statement() -> None:
         assert label not in compose.NO_CONCLUSION_NOTICE
     assert "全科医学科" not in compose.NO_CONCLUSION_NOTICE
     assert "再发起一次" in compose.NO_CONCLUSION_NOTICE
+
+
+def test_supplement_failed_notice_is_a_boundary_statement() -> None:
+    # 补充失败保结果：声明未更新结论、当前仍为上一次已核验版本，不出现任何
+    # 档位或科室字样，不给新的判断
+    assert "评估结果未更新" in compose.SUPPLEMENT_FAILED_NOTICE
+    assert "上一次已核验" in compose.SUPPLEMENT_FAILED_NOTICE
+    for label in compose.TRIAGE_LABELS.values():
+        assert label not in compose.SUPPLEMENT_FAILED_NOTICE
+    assert "全科医学科" not in compose.SUPPLEMENT_FAILED_NOTICE
+    assert "再补充" in compose.SUPPLEMENT_FAILED_NOTICE
