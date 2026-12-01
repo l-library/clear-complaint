@@ -17,6 +17,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.frozen import table_version
 from app.archive import service as archive_service
 from app.common.clock import format_shanghai
 from app.common.codes import ErrorCode
@@ -182,7 +183,12 @@ def build_v2_request(
         "understanding": validate_understanding(understanding),
         "history_context": history_context,
         "profile_snapshot": profile_snapshot,
-        "red_flags": {"checked": True, "version": 1, "matched_rule_ids": red_flag_ids},
+        # 版本声明读冻结表而非字面量：平台按表版本校验，单侧升表写死即错位（#70）
+        "red_flags": {
+            "checked": True,
+            "version": table_version("red_flags"),
+            "matched_rule_ids": red_flag_ids,
+        },
         "clarification": {
             "asked_count": asked_count,
             "limit": ask_limit,
