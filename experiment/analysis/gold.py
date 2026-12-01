@@ -2,7 +2,8 @@
 
 这个指标为什么来得晚：阶段一的整条验收链测的都是**一致性**，不是准确率——
 变体对 V1（V2–V5 一致率），后端对 frozen_sample 的 expected_triage
-（档位一致率 ≥ 0.85，见 handoff/constraints.md）。而 expected_triage 本身是
+（档位一致率门槛当时为 0.85，PR #67 换尺为金标准准确率后于 2026-12-01
+重校准至 0.75，见 handoff/constraints.md）。而 expected_triage 本身是
 阶段一模型输出的众数（tools.build_handoff）：如果整批模型输出带一个系统性
 的档位偏置（如一律往门诊偏），偏置会原样进入「期望值」，一致性指标对它
 结构性盲——V2–V5 与 V1 一致、后端与 consensus 一致，数字全绿，而两边可能
