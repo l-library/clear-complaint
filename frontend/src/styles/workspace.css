@@ -34,4 +34,9 @@
 .live-preserve { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
 .live-pill { flex-shrink: 0; padding: 4px 9px; border-radius: 18px; background: #f5f5f0; font-size: 11px; color: #62625b; }
 .live-check { display: flex; align-items: flex-start; gap: 6px; margin: 14px 0; font-size: 12px; color: #62625b; }
+/* 页头返回按钮（privacy 等独立页共用）：px 固定，这些页不在 .app-shell 的 --u 缩放体系内 */
+.page-header { display: flex; align-items: center; padding-top: calc(env(safe-area-inset-top, 0px) + 14px); }
+.live-ui .icon-button { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; margin: 0; padding: 0; border-radius: 12px; background: transparent; }
+.live-ui .icon-button .q-icon { width: 20px; height: 20px; }
+.live-ui .icon-button:hover { background: #f5f5f0; }
 @media (max-width: 760px) { .live-page { padding: 26px 20px; } .live-heading { flex-wrap: wrap; } .live-title { font-size: 26px; } .live-grid { grid-template-columns: minmax(0, 1fr); } .live-card { padding: 20px 16px; } .live-ui button { min-height: 44px; } }

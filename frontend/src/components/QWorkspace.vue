@@ -29,7 +29,6 @@
           <QComposer v-model="draft" label="今天有什么想告诉我？" placeholder="描述你的不适，或写下想了解的健康问题…" :error="error" :pending="pending" @send="handleSend" @open-archive="navigate('archive')" />
           <view class="composer-footnote">
             <text>登录后可保存咨询记录</text>
-            <view><QIcon name="shield" /><text>仅供健康信息整理</text></view>
           </view>
           <button role="button" tabindex="0" @keydown="activateButton" class="landing-daily-card" @click="navigate('daily')">
             <view class="landing-daily-copy">
@@ -40,7 +39,7 @@
           </button>
         </view>
       </view>
-      <view class="landing-footer"><text>清诉</text><text>仅供健康信息整理</text></view>
+      <view class="landing-footer"><text>清诉</text></view>
     </template>
 
     <template v-else>
@@ -218,7 +217,8 @@ function measure(selector: string): Promise<ElementRect | null> {
 async function handleSend() {
   if (transferring.value || pending.value) return
   const fromLanding = screen.value === 'landing'
-  const shouldAnimate = fromLanding || messages.value.length === 0
+  // 未登录不飞入：登录提示不该带消息动效，直接走 store 的登录引导
+  const shouldAnimate = store.auth.isLoggedIn && (fromLanding || messages.value.length === 0)
   if (!draft.value.trim() || !shouldAnimate) {
     store.sendMessage()
     return

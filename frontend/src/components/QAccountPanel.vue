@@ -9,7 +9,7 @@
       <view v-if="mode === 'register'">
         <checkbox-group @change="privacyAccepted = $event.detail.value.includes('privacy')"><label class="live-check"><checkbox value="privacy" :checked="privacyAccepted" /><text>我已阅读并同意隐私政策</text></label></checkbox-group>
         <checkbox-group @change="sensitiveAccepted = $event.detail.value.includes('sensitive')"><label class="live-check"><checkbox value="sensitive" :checked="sensitiveAccepted" /><text>我同意为健康服务处理我提交的敏感个人信息</text></label></checkbox-group>
-        <view class="policy-links"><button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="openPolicy(false)">隐私说明</button><button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="openPolicy(true)">敏感信息说明</button></view>
+        <view class="policy-links"><button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="openPolicy('privacy')">隐私说明</button><button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="openPolicy('sensitive')">敏感信息说明</button></view>
         <text v-if="!privacy" class="live-muted">隐私政策未加载，暂不能注册。</text><button v-if="!privacy" role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="loadPrivacy">重新读取隐私政策</button>
       </view>
       <button role="button" tabindex="0" @keydown="activateButton" class="live-primary login-button" :disabled="busy || auth.loading || (mode === 'register' && !privacy)" @click="authenticate">{{ mode === 'login' ? '登录' : '注册账户' }}</button>
@@ -36,7 +36,7 @@
       <button v-if="editing || !workspace.patientProfile || workspace.patientProfile.required_missing.length" role="button" tabindex="0" @keydown="activateButton" class="live-primary" :disabled="busy || !workspace.initialized" @click="saveProfile">保存基础信息</button>
       <button v-if="!measurementsLoaded" role="button" tabindex="0" @keydown="activateButton" class="live-link" :disabled="busy" @click="loadMeasurements">重新读取身高与体重</button>
       </view>
-      <view class="account-section"><text class="live-label">隐私与数据</text><text class="live-muted">{{ consent ? `已同意版本 ${consent.consented_version || '未登记'}${consent.outdated ? ' · 版本已更新' : ''}` : '隐私记录尚未读取' }}</text><button role="button" tabindex="0" @keydown="activateButton" class="live-link" :disabled="busy" @click="exportData">导出全部数据</button>
+      <view class="account-section"><text class="live-label">隐私与数据</text><text class="live-muted">{{ consent ? `已同意版本 ${consent.consented_version || '未登记'}${consent.outdated ? ' · 版本已更新' : ''}` : '隐私记录尚未读取' }}</text><button role="button" tabindex="0" @keydown="activateButton" class="live-link" :disabled="busy" @click="openPolicy('disclaimer')">免责声明</button><button role="button" tabindex="0" @keydown="activateButton" class="live-link" :disabled="busy" @click="exportData">导出全部数据</button>
         <!-- #ifdef H5 -->
         <a v-if="downloadUrl" class="download-link" :href="downloadUrl" target="_blank" rel="noopener noreferrer">下载导出包（一次性链接）</a>
         <!-- #endif -->
@@ -44,10 +44,10 @@
         <button v-if="downloadUrl" class="live-link" @click="copyDownload">复制下载地址</button>
         <!-- #endif -->
       </view>
-      <view class="live-actions"><button role="button" tabindex="0" @keydown="activateButton" class="live-secondary" :disabled="busy" @click="signOut">退出登录</button><button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="dangerOpen = !dangerOpen">数据管理</button></view>
+      <view class="live-actions"><button role="button" tabindex="0" @keydown="activateButton" class="live-secondary" :disabled="busy" @click="signOut">退出登录</button><button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="dangerOpen = !dangerOpen">删除数据与注销</button></view>
       <view v-if="dangerOpen" class="account-section"><text class="live-muted">清空数据和注销均无法恢复。请输入“删除”后继续。</text><input v-model="confirmation" class="live-input" aria-label="输入删除确认操作" placeholder="删除" /><view class="live-actions"><button role="button" tabindex="0" @keydown="activateButton" class="live-danger" :disabled="busy || confirmation !== '删除'" @click="confirmDestruction(false)">清空健康数据</button><button role="button" tabindex="0" @keydown="activateButton" class="live-danger" :disabled="busy || confirmation !== '删除'" @click="confirmDestruction(true)">注销账户</button></view></view>
     </view>
-    <text v-if="error || workspace.error" class="live-error" role="alert">{{ error || workspace.error }}</text><text v-if="notice" class="live-notice" role="status">{{ notice }}</text>
+    <text v-if="error" class="live-error" role="alert">{{ error }}</text><text v-if="notice" class="live-notice" role="status">{{ notice }}</text>
   </view>
 </template>
 
@@ -138,7 +138,7 @@ function saveProfile() { void perform(async () => {
   notice.value = editor.dirty ? '已保存，当前还有未保存的修改。' : '基础信息已保存。'; workspace.error = ''
 }) }
 function exportData() { void perform(async () => { const owner = auth.user?.id; const result = await exportAccountData(); if (owner !== auth.user?.id) return; if (!result.url.startsWith('/api/export/')) throw new Error('导出地址格式不正确。'); downloadUrl.value = result.url; notice.value = `有效期至 ${result.expires_at}` }) }
-function openPolicy(sensitive: boolean) { uni.navigateTo({ url: `/pages/privacy/index?section=${sensitive ? 'sensitive' : 'privacy'}` }) }
+function openPolicy(section: 'privacy' | 'sensitive' | 'disclaimer') { uni.navigateTo({ url: `/pages/privacy/index?section=${section}` }) }
 function copyDownload() { const base = getApiBaseUrl().replace(/\/api\/?$/, ''); uni.setClipboardData({ data: `${base}${downloadUrl.value}` }) }
 function signOut() { void perform(async () => { await auth.logout(); notice.value = '已退出登录。' }) }
 function confirmDestruction(removeAccount: boolean) {

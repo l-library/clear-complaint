@@ -14,7 +14,6 @@
         <template v-if="hasGate">
           <view v-if="gate?.red_flags?.length" class="red-flag-list"><text class="live-muted">需要尽快就医的警示信号</text><text v-for="flag in gate?.red_flags" :key="flag.rule_id" class="red-flag">{{ flag.name }}</text></view>
           <text v-if="gate?.fallback || gate?.degraded" class="live-notice">本次采用了保守降级处理。</text>
-          <text v-else-if="gate?.out_of_coverage" class="live-notice">资料库暂不覆盖此类表现，建议仅按紧急程度与科室参考。</text>
         </template>
         <text v-else class="live-muted">暂无校验记录。</text>
       </view>
@@ -33,7 +32,14 @@ const labels: Record<string, string> = { symptom: '症状描述', onset_at: '开
 const fields = computed(() => Object.entries(labels).flatMap(([key, label]) => {
   const raw = props.detail?.normalized?.[key]
   const value = Array.isArray(raw) ? raw.filter((item) => typeof item === 'string').join('；') : raw
-  return typeof value === 'string' && value.trim() ? [{ key, label, value: value === 'unknown' ? '本人暂不确定' : value }] : []
+  if (typeof value !== 'string' || !value.trim()) return []
+  // 平台曾把开始时间原样填进持续时间，导致两行重复：显示端兑底跳过重复行（根治在平台）
+  if (key === 'duration_text') {
+    const onset = props.detail?.normalized?.onset_at
+    const onsetText = typeof onset === 'string' ? onset : Array.isArray(onset) ? onset.filter((item) => typeof item === 'string').join('；') : undefined
+    if (onsetText === value || value.endsWith('开始')) return []
+  }
+  return [{ key, label, value: value === 'unknown' ? '本人暂不确定' : value }]
 }))
 const gate = computed(() => props.detail?.gate)
 const hasGate = computed(() => Boolean(gate.value && Object.keys(gate.value).length))
