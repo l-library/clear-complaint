@@ -406,7 +406,8 @@ def test_result_supersede_history_cap_and_revisions() -> None:
         {
             "revision": 1,
             "result": {"triage": "clinic", "mark": 0},
-            "gate": {"degraded": False},
+            # 接受一版新结果即撤销「补充失败」痕迹：入链的旧 gate 已带清理后的标记
+            "gate": {"degraded": False, "supplement_failed": False},
             "saved_at": None,
         }
     ]
@@ -418,6 +419,13 @@ def test_result_supersede_history_cap_and_revisions() -> None:
     assert [item["revision"] for item in episode.result_history] == [4, 5, 6]
     assert episode.revision == 7
     assert episode.result == {"triage": "clinic", "mark": 6}
+
+    # 补充失败痕迹随新版本接受而清除：失败通知只描述被保留的旧结果
+    flagged = dict(episode.gate or {})
+    flagged["supplement_failed"] = True
+    episode.gate = flagged
+    v2.supersede_result(episode, {"triage": "clinic"}, flagged)
+    assert episode.gate["supplement_failed"] is False
 
 
 def test_stale_revision_rejects_late_results() -> None:

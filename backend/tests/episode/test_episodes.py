@@ -346,6 +346,8 @@ def test_platform_unavailable_falls_back(
     assert sections["department"]["department_primary"] == "全科医学科"
     detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
     assert detail["gate"]["fallback"] is True
+    # 首诊失败无可保结果：照旧兑底，不带补充失败痕迹
+    assert detail["gate"]["supplement_failed"] is False
 
 
 def test_invalid_draft_enum_falls_back(
@@ -1263,6 +1265,157 @@ def test_stale_revision_result_is_discarded(
     detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
     assert detail["episode"]["revision"] == 1
     assert detail["result"]["triage"] == "clinic"
+
+
+def test_supplement_failure_keeps_verified_result(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR-B：补充失败不得静默覆盖已核验结果——旧结果保留为当前展示，失败只落痕迹。"""
+    fake = Platform(
+        [
+            _draft_ready(triage="clinic", department="呼吸内科", narrative=_VALID_NARRATIVE),
+            BizException(ErrorCode.AGENTARTS_UNAVAILABLE),
+        ]
+    )
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user, complaint="合成测试：发热", key=_KEY)
+    before = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert before["episode"]["revision"] == 1
+    old_result = before["result"]
+    assert old_result["conditions"][0]["name"] == "上呼吸道感染"
+
+    # 结果后主动补充：平台不可用，一次失败不得覆盖旧结果
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={"question_id": None, "action": "answer", "text": "补充：今天开始咳嗽了"},
+        headers=_sse_headers(user, "bbbbbbb1-cccc-4ddd-8eee-ffffffffffff"),
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+    names = _names(events)
+
+    assert events[-1][0] == "done"
+    done = dict(events[-1][1])
+    assert done["triage"] == "clinic"
+    assert done["conditions_count"] == 1
+    assert done["degraded"] is False
+    assert done["gate"]["supplement_failed"] is True
+    # 旧候选、引用与叙述照播；流里先给补充失败通知
+    sections = {
+        event[1]["section"]: event[1]["payload"] for event in events if event[0] == "result_section"
+    }
+    assert sections["conditions"][0]["name"] == "上呼吸道感染"
+    assert sections["narrative"] == _VALID_NARRATIVE
+    assert "citation" in names
+    notices = [dict(event[1]) for event in events if event[0] == "notice"]
+    assert notices[-1]["kind"] == "supplement_failed"
+    assert notices[-1]["text"] == compose.SUPPLEMENT_FAILED_NOTICE
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    # 修订号与回看历史不动：result 一字未改，失败只落在 gate 与通知
+    assert detail["episode"]["revision"] == 1
+    assert detail["result"] == old_result
+    assert detail["result_history"] == []
+    assert detail["episode"]["status"] == "saved"
+    assert detail["gate"]["fallback"] is False
+    assert detail["gate"]["supplement_failed"] is True
+    assert detail["supplement_failed_notice"] == compose.SUPPLEMENT_FAILED_NOTICE
+    # 下一次补充仍基于当前修订发起：失败不得推进修订号
+    assert fake.calls[1]["base_revision"] == 1
+
+
+def test_supplement_failure_after_fallback_still_falls_back(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """旧结果本身是兑底产物时无可保：照旧出保守兑底，不带补充失败通知。"""
+    fake = Platform(
+        [
+            BizException(ErrorCode.AGENTARTS_UNAVAILABLE),
+            BizException(ErrorCode.AGENTARTS_UNAVAILABLE),
+        ]
+    )
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user, complaint="流鼻涕三天了", key=_KEY)
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["gate"]["fallback"] is True
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={"question_id": None, "action": "answer", "text": "补充：今天开始咳嗽了"},
+        headers=_sse_headers(user, "ddddddd1-eeee-4fff-8aaa-bbbbbbbccccc"),
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+    done = dict(events[-1][1])
+
+    assert events[-1][0] == "done"
+    assert done["triage"] == "clinic"
+    assert done["degraded"] is True
+    assert done["gate"]["fallback"] is True
+    notices = [dict(event[1]) for event in events if event[0] == "notice"]
+    assert all(notice["kind"] != "supplement_failed" for notice in notices)
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["result"]["degraded"] is True
+    assert detail["result"]["conditions"] == []
+    assert detail["gate"]["fallback"] is True
+    assert detail["gate"]["supplement_failed"] is False
+    assert detail["supplement_failed_notice"] is None
+
+
+def test_revision_chain_survives_supplement_failure(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """修订链语义不破坏：失败不推进修订号，随后的成功补充照常入链并清痕迹。"""
+    fake = Platform(
+        [
+            _draft_ready(triage="clinic", department="呼吸内科"),
+            BizException(ErrorCode.AGENTARTS_UNAVAILABLE),
+            _draft_ready(triage="clinic", department="呼吸内科"),
+        ]
+    )
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user, complaint="合成测试：发热", key=_KEY)
+    assert (
+        _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]["episode"]["revision"]
+        == 1
+    )
+
+    # 第一次补充失败：修订号停在 1，旧结果保留
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={"question_id": None, "action": "answer", "text": "补充：今天开始咳嗽了"},
+        headers=_sse_headers(user, "bbbbbbb1-cccc-4ddd-8eee-ffffffffffff"),
+    ) as stream:
+        stream.read()
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["episode"]["revision"] == 1
+    assert detail["gate"]["supplement_failed"] is True
+
+    # 第二次补充成功：照常修订入链，失败痕迹与通知一并清除
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={"question_id": None, "action": "answer", "text": "补充：咳嗽有点加重了"},
+        headers=_sse_headers(user, "eeeeeee1-ffff-4aaa-8bbb-cccccccccccc"),
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+    assert events[-1][0] == "done"
+    assert dict(events[-1][1])["degraded"] is False
+    notices = [dict(event[1]) for event in events if event[0] == "notice"]
+    assert all(notice["kind"] != "supplement_failed" for notice in notices)
+
+    assert fake.calls[2]["base_revision"] == 1  # 失败不推进修订号，重试不是迟到结果
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["episode"]["revision"] == 2
+    assert detail["result_history"][0]["revision"] == 1
+    assert detail["result_history"][0]["result"]["triage"] == "clinic"
+    assert detail["gate"]["supplement_failed"] is False
+    assert detail["supplement_failed_notice"] is None
 
 
 def test_ask_limit_forces_stop_before_platform_call(

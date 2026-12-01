@@ -293,6 +293,9 @@ def supersede_result(episode: Episode, new_result: dict[str, Any], new_gate: dic
         )
         episode.result_history = history[-RESULT_HISTORY_CAP:]
     episode.revision = int(episode.revision or 0) + 1
+    # 接受一版新结果即撤销「补充失败」痕迹：失败通知只描述被保留的旧结果
+    new_gate = dict(new_gate)
+    new_gate["supplement_failed"] = False
     episode.result = new_result
     episode.gate = new_gate
     return int(episode.revision or 0)
