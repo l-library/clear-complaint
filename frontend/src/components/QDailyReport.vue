@@ -77,7 +77,7 @@ const BLOCKS = [
 ] as const
 // 业务码到本地文案的唯一映射：5002/5003 没有正文，5004 重试无意义，都不照抄 message。
 const EMPTY_STATES = {
-  missing: { icon: 'clock', title: '今天还没有小结', detail: '小结会把今天的合成手表记录和你此前保存的档案放在一起回看，只在你点按时生成。', action: { kind: 'generate', label: '生成今日小结' } },
+  missing: { icon: 'clock', title: '今天还没有小结', detail: '小结会把今天的模拟手表记录和你此前保存的档案放在一起回看，只在你点按时生成。', action: { kind: 'generate', label: '生成今日小结' } },
   insufficient: { icon: 'info', title: '今天记录不足，先不生成小结', detail: '今天的设备记录太少，写不出有意义的小结。等明天记录多一点再看；身体不舒服请照常就医。', action: null },
   review: { icon: 'info', title: '今天的小结需要人工核实，这不替代急诊处理', detail: '今天的记录里有需要人工确认的信号，所以先不生成活动和明日安排。如有紧急情况，请立即联系当地急救服务。', action: null },
   invalid: { icon: 'info', title: '这次生成没有通过输入校验', detail: '这次内容没有通过检查，重试不会改变结果。可以先看看健康档案里的记录是否完整。', action: null },
@@ -131,7 +131,8 @@ const emptyState = computed(() => {
     ...base,
     title: base.title.replaceAll('今天', label),
     detail: base.detail.replaceAll('今天', label),
-    action: current === 'missing' && selectedDate.value === today ? base.action : null,
+    // 后端支持任何不晚于今天的日期（只拒未来日），生成文案按所选日期走
+    action: current === 'missing' && selectedDate.value <= today ? { kind: 'generate', label: `生成${label === '今天' ? '今日' : '昨日'}小结` } : null,
   }
 })
 const actionLabel = computed(() => {
@@ -189,8 +190,8 @@ async function run(action: () => Promise<DailyReport>, busy: Ref<boolean>) {
 }
 function load() { return run(() => getDailyReport(selectedDate.value), loading) }
 function generate() {
-  if (selectedDate.value !== today) return Promise.resolve()
-  return run(() => generateDailyReport(today), generating)
+  if (selectedDate.value > today) return Promise.resolve()
+  return run(() => generateDailyReport(selectedDate.value), generating)
 }
 function selectDate(date: string) {
   if (selectedDate.value === date) return
@@ -209,8 +210,10 @@ function handleAction() {
   void (action.kind === 'generate' ? generate() : load())
 }
 
+// 每次激活 daily 都会经 QWorkspace 的 redirectTo 重挂载（pages/daily/index 的 onLoad 先行
+// 设好 activeTab），所以只在挂载时读一次；再加 activeTab 的 watch 会在离场页的隐藏面板上
+// 多发一次请求
 onMounted(() => { if (workspace.activeTab === 'daily') void load() })
-watch(() => workspace.activeTab, (tab) => { if (tab === 'daily') void load() })
 watch(() => auth.user?.id, () => {
   report.value = null
   selectedDate.value = today

@@ -134,15 +134,26 @@ function setup(route = 'pages/index/index', options = {}) {
   let failCreate = false, detailResolver, delayedDetail = false
   const creations = [], routes = [], flights = [], answers = []
   let page = { route, options: {} }
+  // 没听懂态只出现一次：重发后的第二次建流走正常单问分支，验证 retry 换了新 episode
+  let notUnderstoodOnce = Boolean(options.notUnderstood)
   // N4 夹具形状来自 docs/api.md 5.11 / 5.6：叙述段先于表单段下发，详情的 result.narrative 键存在才有叙述
   let currentDetail = noConclusion ? noConclusionDetail : narrativeText
     ? { ...clone(detail), clarify: null, episode: { ...clone(detail).episode, status: 'saved', saved_at: '2026-11-22 10:00:00', revision: 1 }, result: { ...clone(detail).result, narrative: narrativeText } }
+    : options.notUnderstood
+    ? { ...clone(detail), clarify: null, result: null, gate: { not_understood: true, degraded: false } }
     : detail
   const episodes = {
     listEpisodes: async () => ({ records: [], total: 0, page: 1, size: 20 }),
     createEpisodeStream: async (complaint, event, city, key) => {
       creations.push({ complaint, key })
       if (failCreate) throw new Error('SYNTHETIC transport failure')
+      if (notUnderstoodOnce) {
+        notUnderstoodOnce = false
+        event({ event: 'stage', data: { episode_id: 71, text: 'SYNTHETIC stage' } })
+        event({ event: 'notice', data: { episode_id: 71, kind: 'not_understood', text: 'SYNTHETIC NOT UNDERSTOOD COPY' } })
+        event({ event: 'done', data: { episode_id: 71, triage: null, conditions_count: 0, gate: { not_understood: true, degraded: false } } })
+        return
+      }
       if (noConclusion) {
         event({ event: 'stage', data: { episode_id: 71, text: 'SYNTHETIC stage' } })
         event({ event: 'notice', data: { episode_id: 71, kind: 'no_conclusion', text: noConclusionNotice } })
@@ -314,6 +325,26 @@ const key = failed.creations[0].key
 await failed.store.retry()
 assert.equal(failed.creations[1].key, key, 'A network retry must reuse the original idempotency key')
 failed.stop()
+// 没听懂态（not_understood）：「重新描述」必须换新幂等键重发，不能落回只重拉详情的死分支
+const unclear = setup('pages/chat/index', { notUnderstood: true })
+await unclear.store.initialize()
+unclear.store.draft = 'SYNTHETIC UNCLEAR'
+unclear.store.sendMessage()
+await settle()
+assert.equal(unclear.store.notice.kind, 'not_understood')
+assert.equal(unclear.store.result, null)
+assert.match(await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => unclear.store } }), /重新描述/, 'The not-understood notice card must render the redescription button')
+const unclearKey = unclear.creations[0].key
+await unclear.store.retry()
+await settle()
+assert.equal(unclear.creations.length, 2, 'A not-understood retry must resend the complaint as a new episode')
+assert.equal(unclear.creations[1].complaint, 'SYNTHETIC UNCLEAR')
+assert.notEqual(unclear.creations[1].key, unclearKey, 'A not-understood resend must take a fresh idempotency key: the same key would return the same episode')
+assert.equal(unclear.store.notice, null)
+assert.equal(unclear.store.error, '')
+assert.equal(unclear.store.messages.length, 1, 'The resend restarts the conversation with the original complaint')
+assert.equal(unclear.store.messages[0].content, 'SYNTHETIC UNCLEAR')
+unclear.stop()
 // 删空不出档（约束四）：notice 渲染、诚实占位、不再假承诺提醒、历史重开恢复
 const closed = setup('pages/chat/index', { noConclusion: true })
 await closed.store.initialize()
@@ -589,7 +620,12 @@ dailyAction = async () => { throw new DailyApiError(5001, 'SYNTHETIC MESSAGE') }
 await daily.load()
 assert.equal(daily.state.value, 'missing')
 assert.equal(daily.emptyState.value.title, '昨天还没有小结')
-assert.equal(daily.emptyState.value.action, null, 'Historical empty states must not offer today-only generation')
+assert.equal(daily.emptyState.value.action?.label, '生成昨日小结', 'A historical day at or before today offers generation with date-aware copy')
+dailyAction = async () => clone(dailyReport)
+daily.handleAction()
+await settle()
+assert.deepEqual(Array.from(dailyCalls.at(-1)), ['generate', daily.yesterday], 'Generating a historical report uses the selected date')
+assert.equal(daily.state.value, 'ready')
 dailyAction = async () => { throw new Error('SYNTHETIC DAILY TRANSPORT') }
 await daily.load()
 assert.equal(daily.state.value, 'error')
