@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent import redflag
 from app.agent.normalize import COLLOQUIAL_MAP
-from app.common.clock import format_shanghai, now_shanghai
+from app.common.clock import SHANGHAI, format_shanghai, now_shanghai
 from app.common.codes import ErrorCode
 from app.common.errors import BizException
 from app.episode.models import Episode
@@ -42,6 +42,13 @@ PLATFORM_REASON: dict[str, str] = {
 SNOOZE_STEP = timedelta(hours=1)
 SNOOZE_LIMIT = 2
 FOLLOWUP_CALL_TIMEOUT = 8.0
+
+# 随访提醒文案按时态生成（读取时按 due_at 判定，库存 body 只是创建时的快照）：
+# 已到期与未到期是两种口径，创建时无法预知读取时点，所以读取时重算。
+FOLLOWUP_BODY_DUE = "到时间了，请复评这次不适；症状加重或出现新情况，立即前往急诊。"
+FOLLOWUP_BODY_UPCOMING = (
+    "将于 {due_date} 到期，到时请复评这次不适；症状加重或出现新情况，立即前往急诊。"
+)
 
 # 随访第一层：固定八条优先级规则，自上而下首条命中即用。
 # 安全优先：红旗恒急诊；闭合类规则放最后。
@@ -103,7 +110,8 @@ def create_episode_reminder(
             status=m.STATUS_PENDING,
             due_at=created_at + FOLLOWUP_AFTER,
             title="上次不适的复评提醒",
-            body="到时间了，请复评这次不适；症状加重或出现新情况，立即前往急诊。",
+            # 创建时的快照；读取时按 due_at 重算时态文案，见 _followup_body
+            body=FOLLOWUP_BODY_DUE,
         )
     if triage == "clinic":
         return m.Reminder(
@@ -139,14 +147,25 @@ async def pending_counts(session: AsyncSession, user_id: int) -> dict[str, int]:
 # ---- 按日列表（api.md 10.1） ----
 
 
+def _followup_body(due_at: datetime) -> str:
+    """随访文案按时态生成：due_at 不晚于当前时刻即视为已到期（含同一时刻）。"""
+    if due_at <= now_shanghai():
+        return FOLLOWUP_BODY_DUE
+    due_date = due_at.astimezone(SHANGHAI).strftime("%Y-%m-%d")
+    return FOLLOWUP_BODY_UPCOMING.format(due_date=due_date)
+
+
 def _reminder_out(row: m.Reminder) -> dict[str, object]:
+    body: str | None = row.body
+    if row.kind == m.KIND_FOLLOWUP:
+        body = _followup_body(row.due_at)
     return {
         "id": row.id,
         "kind": row.kind,
         "due_at": format_shanghai(row.due_at),
         "status": row.status,
         "title": row.title,
-        "body": row.body,
+        "body": body,
         "snooze_count": row.snooze_count,
     }
 

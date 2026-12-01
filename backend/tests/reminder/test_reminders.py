@@ -10,10 +10,11 @@ from httpx import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.clock import SHANGHAI, now_shanghai
 from app.core.config import get_settings
 from app.episode import platform as episode_platform
 from app.reminder import models as reminder_models
-from app.reminder import platform
+from app.reminder import platform, service
 from app.scheduler import generate_medication_reminders, purge_expired_episodes
 
 if TYPE_CHECKING:
@@ -241,13 +242,76 @@ def test_reminder_ownership(db_client: TestClient, user: dict[str, Any], run_db:
 # ---- 随访第一层：八条规则 ----
 
 
-def _followup_reminder(user_id: int, episode_id: int) -> reminder_models.Reminder:
+def test_followup_body_overdue_reads_due_copy(
+    db_client: TestClient, user: dict[str, Any], run_db: RunDb
+) -> None:
+    """时态文案：due_at 已过读取为「到时间了」，库存 body 不决定展示。"""
+    overdue = now_shanghai() - timedelta(hours=1)
+    row = _followup_reminder(1, None, due_at=overdue)
+    row.body = "旧文案：到时间了，请复评这次不适"
+    reminder_id = _insert(run_db, row)
+
+    listing = db_client.get(
+        f"/api/reminders?date={overdue.date().isoformat()}", headers=_auth(user)
+    )
+    record = _body(listing)["data"]["groups"]["followup"][0]
+
+    assert record["id"] == reminder_id
+    assert record["body"] == service.FOLLOWUP_BODY_DUE
+
+
+def test_followup_body_upcoming_reads_due_date(
+    db_client: TestClient, user: dict[str, Any], run_db: RunDb
+) -> None:
+    """时态文案：未到期读取为「将于 … 到期」，日期为项目时区约定 yyyy-MM-dd。"""
+    upcoming = now_shanghai() + timedelta(hours=48)
+    row = _followup_reminder(1, None, due_at=upcoming)
+    reminder_id = _insert(run_db, row)
+
+    listing = db_client.get(
+        f"/api/reminders?date={upcoming.date().isoformat()}", headers=_auth(user)
+    )
+    record = _body(listing)["data"]["groups"]["followup"][0]
+
+    assert record["id"] == reminder_id
+    assert record["body"] == service.FOLLOWUP_BODY_UPCOMING.format(
+        due_date=upcoming.astimezone(SHANGHAI).strftime("%Y-%m-%d")
+    )
+    assert "将于" in str(record["body"])
+
+
+def test_followup_body_boundary_due_at_equals_now(monkeypatch: pytest.MonkeyPatch) -> None:
+    """时态判定口径：due_at 恰好等于当前时刻视为已到期（含边界）。"""
+    moment = now_shanghai()
+    row = reminder_models.Reminder(
+        user_id=1,
+        episode_id=None,
+        kind=reminder_models.KIND_FOLLOWUP,
+        status=reminder_models.STATUS_PENDING,
+        due_at=moment,
+        title="上次不适的复评提醒",
+        body=None,
+        snooze_count=0,
+    )
+    monkeypatch.setattr(service, "now_shanghai", lambda: moment)
+
+    assert service._followup_body(row.due_at) == service.FOLLOWUP_BODY_DUE
+
+    row.due_at = moment + timedelta(seconds=1)
+    assert service._followup_body(row.due_at) == service.FOLLOWUP_BODY_UPCOMING.format(
+        due_date=row.due_at.strftime("%Y-%m-%d")
+    )
+
+
+def _followup_reminder(
+    user_id: int, episode_id: int | None, due_at: datetime | None = None
+) -> reminder_models.Reminder:
     return reminder_models.Reminder(
         user_id=user_id,
         episode_id=episode_id,
         kind=reminder_models.KIND_FOLLOWUP,
         status=reminder_models.STATUS_PENDING,
-        due_at=datetime.now() + timedelta(hours=48),
+        due_at=due_at or datetime.now(tz=SHANGHAI) + timedelta(hours=48),
         title="上次不适的复评提醒",
         body=None,
         snooze_count=0,
