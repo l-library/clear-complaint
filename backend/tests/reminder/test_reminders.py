@@ -480,7 +480,12 @@ def test_scheduler_generates_idempotent_medication_reminders(
     assert med.status_code == 200
     plan = db_client.post(
         "/api/medication-plans",
-        json={"medication_id": 1, "times": ["08:00", "20:00"], "started_on": "2026-11-01"},
+        # 相对日期：绝对日期会在越过 started_on+30d 默认结束日后过期，调度器过滤后零行。
+        json={
+            "medication_id": 1,
+            "times": ["08:00", "20:00"],
+            "started_on": date.today().isoformat(),
+        },
         headers=_auth(data),
     )
     assert plan.status_code == 200
