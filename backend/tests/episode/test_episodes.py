@@ -1196,16 +1196,188 @@ def test_not_understood_with_question_forwards_single_question(
     assert detail["result"] is None
 
 
-def test_not_understood_without_question_ends_gently(
+def _not_understood_response() -> dict[str, Any]:
+    """没听懂且不发问的平台响应（PR-C 实测形态：不带 question 即结束）。"""
+    return {"status": "not_understood", "question": None, "understanding": {}}
+
+
+def _answer_clarify(
+    client: TestClient,
+    data: dict[str, Any],
+    episode_id: int,
+    question_id: str,
+    text: str,
+    key: str,
+) -> list[tuple[str, dict[str, Any]]]:
+    with client.stream(
+        "POST",
+        f"/api/episodes/{episode_id}/clarify",
+        json={"question_id": question_id, "action": "answer", "text": text},
+        headers=_sse_headers(data, key),
+    ) as stream:
+        body = stream.read().decode()
+    return _parse_events(body)
+
+
+def test_not_understood_without_question_falls_back_then_completes(
     db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fake = Platform([{"status": "not_understood", "question": None, "understanding": {}}])
+    """PR-C ①：模糊主诉 → 平台不发问 → 后端兑底追问 → 回答重发 → 正常完成。"""
+    fake = Platform(
+        [
+            _not_understood_response(),
+            _draft_ready(triage="clinic", department="全科医学科"),
+        ]
+    )
     monkeypatch.setattr(platform, "call_triage", fake)
-    _post_episode(db_client, user, complaint="asdfgh", key=_KEY)
+    with db_client.stream(
+        "POST", "/api/episodes", json={"complaint": "我最近不太舒服"}, headers=_sse_headers(user)
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+    questions = [event for event in events if event[0] == "question"]
 
+    # 兑底追问卡：固定一问、not_understood 标记照发，流未结束
+    assert len(questions) == 1
+    assert questions[0][1]["not_understood"] is True
+    assert questions[0][1]["purpose"] == "other"
+    assert questions[0][1]["text"] == compose.NOT_UNDERSTOOD_FALLBACK_QUESTION
+    assert "done" not in _names(events)
     detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["episode"]["status"] == "clarifying"
+    assert detail["clarify"]["asked_count"] == 1
+    assert detail["clarify"]["pending"]["not_understood"] is True
+    assert detail["gate"]["not_understood"] is False
+
+    # 回答兑底追问：对齐现有 clarify 链路重发（answers 台账 + base_revision 幂等）
+    events = _answer_clarify(
+        db_client,
+        user,
+        1,
+        questions[0][1]["question_id"],
+        "肚子隐隐作痛，从昨晚开始",
+        "aaaaaaa1-bbbb-4222-8ddd-eeeeeeeeeeee",
+    )
+    done = dict(events[-1][1])
+
+    assert events[-1][0] == "done"
+    assert done["triage"] == "clinic"
+    assert len(fake.calls[1]["answers"]) == 1
+    assert fake.calls[1]["answers"][0]["text"] == "肚子隐隐作痛，从昨晚开始"
+    assert fake.calls[1]["base_revision"] == 0
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["episode"]["status"] == "saved"
+    assert detail["result"]["triage"] == "clinic"
+    assert detail["gate"]["not_understood"] is False
+
+
+def test_not_understood_two_fallback_rounds_then_terminal(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR-C ②：两轮兑底追问仍听不懂 → 终止 + 通知，追问诚实计入额度。"""
+    fake = Platform([_not_understood_response() for _ in range(3)])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    with db_client.stream(
+        "POST", "/api/episodes", json={"complaint": "我最近不太舒服"}, headers=_sse_headers(user)
+    ) as stream:
+        body = stream.read().decode()
+    first = [dict(event[1]) for event in _parse_events(body) if event[0] == "question"][0]
+
+    events = _answer_clarify(
+        db_client,
+        user,
+        1,
+        first["question_id"],
+        "就是不舒服",
+        "aaaaaaa1-bbbb-4222-8ddd-eeeeeeeeeeee",
+    )
+    second = [dict(event[1]) for event in events if event[0] == "question"][0]
+    assert second["question_id"] != first["question_id"]
+    assert second["not_understood"] is True
+
+    events = _answer_clarify(
+        db_client,
+        user,
+        1,
+        second["question_id"],
+        "还是说不清",
+        "bbbbbbb1-cccc-4333-8eee-ffffffffffff",
+    )
+    notices = [dict(event[1]) for event in events if event[0] == "notice"]
+    done = dict(events[-1][1])
+
+    # 第二轮兑底追问后仍听不懂：温和终止，不再发问
+    assert [event for event in events if event[0] == "question"] == []
+    assert notices[-1]["kind"] == "not_understood"
+    assert notices[-1]["text"] == compose.NOT_UNDERSTOOD_NOTICE
+    assert done["triage"] is None
+    assert done["gate"]["not_understood"] is True
+    # 额度诚实计数：两张兑底追问卡都计入 asked_count（10/5 台账口径）
+    assert len(fake.calls) == 3
+    assert fake.calls[2]["clarification"]["asked_count"] == 2
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["episode"]["status"] == "saved"
     assert detail["result"] is None
     assert detail["gate"]["not_understood"] is True
+    assert detail["not_understood_notice"] == compose.NOT_UNDERSTOOD_NOTICE
+
+
+def test_not_understood_terminal_excluded_from_stats_and_list(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR-C ③：未听懂终态不进近 90 天统计与档案列表；no_conclusion 合法行保留。"""
+    emptied = _draft_ready(conditions=[])
+    emptied["removed_conditions"] = [{"index": 0, "reason": "INVALID_CITATION_OR_SHAPE"}]
+    emptied["gate_actions"] = {"citation_failed": 1}
+    fake = Platform([emptied])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user, complaint="头有点晕", key="11111111-2222-4333-8aaa-bbbbbbbbbbbb")
+
+    fake = Platform([_draft_ready(triage="clinic", department="呼吸内科")])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(
+        db_client, user, complaint="流鼻涕三天了", key="22222222-3333-4444-8bbb-cccccccccccc"
+    )
+
+    # 最新一条落未听懂终态：用来证明它不遮蔽 latest_triage、不污染统计
+    fake = Platform([_not_understood_response(), _not_understood_response()])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(
+        db_client, user, complaint="我最近不太舒服", key="33333333-4444-4555-8ccc-dddddddddddd"
+    )
+    with db_client.stream(
+        "POST",
+        "/api/episodes/3/skip-clarify",
+        json=None,
+        headers=_sse_headers(user, "44444444-5555-4666-8ddd-eeeeeeeeeeee"),
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+    done = dict(events[-1][1])
+    assert done["gate"]["not_understood"] is True
+
+    # 档案列表：未听懂行不出现，no_conclusion 行保留
+    data = _body(db_client.get("/api/episodes", headers=_auth(user)))["data"]
+    assert data["total"] == 2
+    assert [record["complaint_excerpt"] for record in data["records"]] == [
+        "流鼻涕三天了",
+        "头有点晕",
+    ]
+
+    overview = _body(db_client.get("/api/archive/overview", headers=_auth(user)))["data"]
+    assert overview["trend_summary"]["episodes_90d"] == 2
+    assert overview["trend_summary"]["latest_triage"] == "clinic"
+
+    trend = _body(db_client.get("/api/archive/trend?days=90&limit=10", headers=_auth(user)))["data"]
+    assert len(trend["triage_points"]) == 2
+    assert "我最近不太舒服" not in str(trend)
+
+    # 详情仍可达：历史重开靠 not_understood_notice 补回通知卡
+    detail = _body(db_client.get("/api/episodes/3", headers=_auth(user)))["data"]
+    assert detail["not_understood_notice"] == compose.NOT_UNDERSTOOD_NOTICE
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["no_conclusion_notice"] == compose.NO_CONCLUSION_NOTICE
+    assert detail["not_understood_notice"] is None
 
 
 def test_supplement_after_result_creates_revision(

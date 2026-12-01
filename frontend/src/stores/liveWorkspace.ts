@@ -125,6 +125,12 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
     } else if (notice.value?.kind === 'no_conclusion' && (value.result || !value.gate?.no_conclusion)) {
       notice.value = null
     }
+    // 没听懂终态同理（PR-C）：历史重开用详情文案补回通知卡，打开别的问诊时清掉残留卡片
+    if (!value.result && value.gate?.not_understood && value.not_understood_notice) {
+      if (notice.value?.kind !== 'not_understood') notice.value = { kind: 'not_understood', text: value.not_understood_notice }
+    } else if (notice.value?.kind === 'not_understood' && (value.result || !value.gate?.not_understood)) {
+      notice.value = null
+    }
   }
   async function openConversation(id: string) {
     if (!auth.isLoggedIn) { accountOpen.value = true; return false }
