@@ -654,6 +654,53 @@ def test_empty_retrieval_insufficient_falls_back_without_asking(
         "status": "empty",
         "field_status_evaluated": False,
     }
+    # 平台业务体 error_code 落进 gate.platform_error，供排查
+    assert detail["gate"]["platform_error"] == {"error_code": "NO_RETRIEVAL_EVIDENCE"}
+
+
+def test_platform_business_error_lands_in_gate(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """平台 2005 INVALID_REQUEST：业务错误码落日志与 gate.platform_error。
+
+    兑底行为本身不变，只是不再丢失错误码（内部分析用，不下发用户文案）。"""
+    fake = Platform(
+        [
+            {
+                "status": "failed",
+                "error_code": "INVALID_REQUEST",
+                "error": {"code": 2005, "message": "请求未通过检查", "retryable": False},
+                "retrieval": {
+                    "attempts": 0,
+                    "retry_used": False,
+                    "status": "not_called",
+                },
+            }
+        ]
+    )
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes",
+        json={"complaint": "合成测试：发热咽痛"},
+        headers=_sse_headers(user),
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+    done = dict(events[-1][1])
+
+    assert events[-1][0] == "done"
+    assert done["degraded"] is True
+    assert len(fake.calls) == 1
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["episode"]["status"] == "saved"
+    assert detail["gate"]["platform_error"] == {
+        "error_code": "INVALID_REQUEST",
+        "code": 2005,
+        "message": "请求未通过检查",
+        "retryable": False,
+    }
 
 
 def test_single_question_then_answer(

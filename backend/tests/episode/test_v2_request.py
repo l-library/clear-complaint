@@ -277,7 +277,79 @@ def test_active_medications_brief_shape_and_limit(
     assert len(rows) == v2.MEDICATION_LIMIT
     # 只回 id/name/status 三项，且全部是 active
     assert set(rows[0]) == {"id", "name", "status"}
+    # 平台契约 ID 一律字符串：BIGINT 出库是 int，出口必须转 str
+    assert isinstance(rows[0]["id"], str)
     assert all(row["status"] == "active" for row in rows)
+
+
+def test_history_context_ids_are_strings(
+    db_client: TestClient,
+    run_db: Callable[[Callable[[AsyncSession], Awaitable[Any]]], Any],
+) -> None:
+    """平台契约 ID 一律字符串：用药简表 id 出库是 BIGINT int，直传会被
+    2005 INVALID_REQUEST 整单拒，带药用户全部问诊静默兑底。对照
+    consultations 的 id 一直是 f"ep{row.id}" 字符串，两处出口都钉死。"""
+    user = db_client.post(
+        "/api/auth/register",
+        json={
+            "phone": "13800000125",
+            "password": "passw0rd",
+            "consent_version": "2026-11-01",
+            "accept_privacy": True,
+            "accept_sensitive": True,
+        },
+    )
+    user_id = user.json()["data"]["user"]["id"]
+
+    from datetime import date as date_type
+
+    from app.archive import models as archive_models
+
+    async def seed(session: AsyncSession) -> None:
+        session.add_all(
+            [
+                episode_models.Episode(
+                    user_id=user_id,
+                    status="saved",
+                    complaint_text="合成主诉",
+                    result={"triage": "clinic", "department_primary": "全科医学科"},
+                    expires_at=now_shanghai() + timedelta(days=30),
+                ),
+                archive_models.Medication(
+                    user_id=user_id,
+                    name="合成阿司匹林",
+                    kind="long_term",
+                    started_on=date_type(2026, 11, 1),
+                    status="active",
+                ),
+            ]
+        )
+        await session.commit()
+
+    run_db(seed)
+
+    async def build(session: AsyncSession) -> dict[str, Any]:
+        return await v2.build_history_context(session, user_id, now_shanghai())
+
+    request = v2.build_v2_request(
+        episode_id=1,
+        request_id="ep1-idstring00",
+        complaint_text="合成主诉",
+        answers=[],
+        understanding=None,
+        history_context=run_db(build),
+        profile_snapshot={},
+        red_flag_ids=[],
+        asked_count=0,
+        ask_limit=v2.ASK_LIMIT_INITIAL,
+        skipped=False,
+        base_revision=0,
+    )
+    sent = request["history_context"]
+    # 两侧都有记录，断言不是空转
+    assert sent["medications"] and sent["consultations"]
+    assert all(isinstance(row["id"], str) for row in sent["medications"])
+    assert all(isinstance(row["id"], str) for row in sent["consultations"])
 
 
 def _blank_episode() -> episode_models.Episode:
