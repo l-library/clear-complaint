@@ -25,7 +25,7 @@ from app.agent import crisis, doc_titles, frozen, narrative, narrative_client, r
 from app.agent.citation import Condition as CitationCondition
 from app.agent.citation import verify as verify_citations
 from app.agent.vocab import resolve as vocab_resolve
-from app.common.clock import format_shanghai, now_shanghai
+from app.common.clock import SHANGHAI, format_shanghai, now_shanghai
 from app.common.codes import ErrorCode
 from app.common.errors import BizException
 from app.db.session import get_session
@@ -356,9 +356,10 @@ async def _archive_with_reminder(session: AsyncSession, episode: Episode) -> Non
 
     引用闸门在落库前已逐字核验，让用户再「核对」是免责仪式；复查提醒挂在
     手动归档上，没点弹窗的人就静默失去闭环。归档与提醒都改为完成时自动；
-    已有待处理提醒时保持原样（幂等重放不翻倍）。no_conclusion 出口不发
-    任何档位（约束四），但复用自我观察的随访规则建一条复评提醒，随访在
-    这个状态才可达。
+    已有待处理提醒时保持原样（幂等重放不翻倍）。门诊就诊提醒同日合并
+    （同一用户同日只需去一次门诊）；复评提醒每张对应一次独立随访记录，
+    不合并。no_conclusion 出口不发任何档位（约束四），但复用自我观察的
+    随访规则建一条复评提醒，随访在这个状态才可达。
     """
     triage = str((episode.result or {}).get("triage", ""))
     gate = dict(episode.gate or {})
@@ -379,6 +380,27 @@ async def _archive_with_reminder(session: AsyncSession, episode: Episode) -> Non
             triage=triage,
             recheck_date=None,
         )
+        # 查重两道：同 episode 已有待处理提醒跳过（幂等重放不翻倍）；否则
+        # 同用户同日已有待处理门诊提醒（上海时区日界）也跳过——再去一次
+        # 门诊不需要两张同日提醒，合并为已有那张。复评提醒不在此列：每张
+        # 对应一次独立随访记录。两查都是先 SELECT 后 INSERT，跨进程并发
+        # 同刻落库仍有竞态窗口；单进程内事件流串行足够，残留竞态接受
+        # （与既有 episode 查重同窗口）。
+        if reminder is not None and reminder.kind == reminder_models.KIND_RECHECK:
+            day_start = reminder.due_at.astimezone(SHANGHAI).replace(
+                hour=0, minute=0, second=0, microsecond=0
+            )
+            merged = await session.scalar(
+                select(reminder_models.Reminder.id).where(
+                    reminder_models.Reminder.user_id == episode.user_id,
+                    reminder_models.Reminder.kind == reminder_models.KIND_RECHECK,
+                    reminder_models.Reminder.status == reminder_models.STATUS_PENDING,
+                    reminder_models.Reminder.due_at >= day_start,
+                    reminder_models.Reminder.due_at < day_start + timedelta(days=1),
+                )
+            )
+            if merged is not None:
+                reminder = None
         if reminder is not None:
             session.add(reminder)
             created = True
@@ -731,59 +753,7 @@ async def _dispatch_v2(
         return
 
     if status == "not_understood":
-        # 没听懂且无问可发：先兑底追问再温和结束（PR-C）。固定一问最多两轮、
-        # 诚实计入 ask 台账；两轮用尽、额度耗尽或用户已停止补问才落终态。
-        state = dict(episode.clarify_state or {})
-        raw_asks = state.get("not_understood_asks")
-        fallback_rounds = (
-            raw_asks if isinstance(raw_asks, int) and not isinstance(raw_asks, bool) else 0
-        )
-        if (
-            fallback_rounds < NOT_UNDERSTOOD_FALLBACK_ROUNDS
-            and v2.asked_count(episode) < v2.ask_limit_for(episode)
-            and not state.get("skipped")
-        ):
-            question_id = v2.new_question_id(episode)
-            v2.register_question(
-                episode,
-                question_id,
-                "other",
-                compose.NOT_UNDERSTOOD_FALLBACK_QUESTION,
-                True,
-            )
-            state = dict(episode.clarify_state or {})
-            state["pending_question_id"] = question_id
-            state["pending"] = {
-                "question_id": question_id,
-                "purpose": "other",
-                "text": compose.NOT_UNDERSTOOD_FALLBACK_QUESTION,
-                "can_skip": True,
-                "not_understood": True,
-            }
-            state["not_understood_asks"] = fallback_rounds + 1
-            episode.clarify_state = state
-            episode.status = STATUS_CLARIFYING
-            await session.commit()
-            yield _stage(episode, "clarify", 40)
-            yield (
-                "question",
-                {
-                    "episode_id": episode.id,
-                    "question_id": question_id,
-                    "purpose": "other",
-                    "text": compose.NOT_UNDERSTOOD_FALLBACK_QUESTION,
-                    "can_skip": True,
-                    "not_understood": True,
-                },
-            )
-            return
-        # 兑底追问已用尽（或额度满/用户跳过）：温和结束，不吐分诊模板
-        gate = dict(episode.gate or {})
-        gate["not_understood"] = True
-        episode.gate = gate
-        await _archive_with_reminder(session, episode)
-        await session.commit()
-        async for event in _broadcast_tail(episode):
+        async for event in _not_understood(session, episode):
             yield event
         return
 
@@ -817,9 +787,96 @@ async def _dispatch_v2(
         gate["retrieval"] = retrieval
     if platform_error:
         gate["platform_error"] = platform_error
+    if platform_error is not None and platform_error.get("error_code") == "INVALID_DRAFT":
+        # 用户裁决（审计问题 2）：4004 INVALID_DRAFT 是内容判定（输入不是
+        # 医疗主诉），不是服务故障——按没听懂出口处理，不出门诊兜底建议。
+        # 只认 INVALID_DRAFT：EMPTY_MODEL_OUTPUT / INVALID_RETRIEVAL_OUTPUT
+        # 等其它 4004 变体是生成故障，传输层 4001–4003 不经此分支，照旧兜底。
+        gate["content_rejected"] = True
+        episode.gate = gate
+        logger.warning("平台内容拒收 INVALID_DRAFT episode_id=%s 转没听懂出口", episode.id)
+        async for event in _not_understood(session, episode):
+            yield event
+        return
     episode.gate = gate
     yield _stage(episode, "compose", 95, compose.STAGE_TEXTS["degraded"])
     async for event in _finalize_fallback(session, episode):
+        yield event
+
+
+async def _not_understood(
+    session: AsyncSession, episode: Episode
+) -> AsyncIterator[tuple[str, dict[str, object]]]:
+    """没听懂出口（PR-C + 审计问题 2）：先兑底追问再温和结束。
+
+    两条入口共用：平台判 not_understood 不发问，与 4004 INVALID_DRAFT
+    内容拒收（非医疗输入）。已有旧结果（非兜底产物）时旧结果不丢：不置
+    not_understood、不再追问——被拒收的补充不是「需要更多信息」，追问
+    会把已归档的问诊挂回 clarifying；参照 PR#73 补充失败保留分支，保留
+    旧结果只叠加 supplement_failed 通知。
+    """
+    gate = dict(episode.gate or {})
+    if episode.result is not None and not bool(gate.get("fallback")):
+        gate["supplement_failed"] = True
+        episode.gate = gate
+        await _archive_with_reminder(session, episode)
+        await session.commit()
+        async for event in _broadcast_tail(episode):
+            yield event
+        return
+    # 没听懂且无问可发：先兑底追问再温和结束（PR-C）。固定一问最多两轮、
+    # 诚实计入 ask 台账；两轮用尽、额度耗尽或用户已停止补问才落终态。
+    state = dict(episode.clarify_state or {})
+    raw_asks = state.get("not_understood_asks")
+    fallback_rounds = (
+        raw_asks if isinstance(raw_asks, int) and not isinstance(raw_asks, bool) else 0
+    )
+    if (
+        fallback_rounds < NOT_UNDERSTOOD_FALLBACK_ROUNDS
+        and v2.asked_count(episode) < v2.ask_limit_for(episode)
+        and not state.get("skipped")
+    ):
+        question_id = v2.new_question_id(episode)
+        v2.register_question(
+            episode,
+            question_id,
+            "other",
+            compose.NOT_UNDERSTOOD_FALLBACK_QUESTION,
+            True,
+        )
+        state = dict(episode.clarify_state or {})
+        state["pending_question_id"] = question_id
+        state["pending"] = {
+            "question_id": question_id,
+            "purpose": "other",
+            "text": compose.NOT_UNDERSTOOD_FALLBACK_QUESTION,
+            "can_skip": True,
+            "not_understood": True,
+        }
+        state["not_understood_asks"] = fallback_rounds + 1
+        episode.clarify_state = state
+        episode.status = STATUS_CLARIFYING
+        await session.commit()
+        yield _stage(episode, "clarify", 40)
+        yield (
+            "question",
+            {
+                "episode_id": episode.id,
+                "question_id": question_id,
+                "purpose": "other",
+                "text": compose.NOT_UNDERSTOOD_FALLBACK_QUESTION,
+                "can_skip": True,
+                "not_understood": True,
+            },
+        )
+        return
+    # 兑底追问已用尽（或额度满/用户跳过）：温和结束，不吐分诊模板
+    gate = dict(episode.gate or {})
+    gate["not_understood"] = True
+    episode.gate = gate
+    await _archive_with_reminder(session, episode)
+    await session.commit()
+    async for event in _broadcast_tail(episode):
         yield event
 
 
@@ -855,6 +912,31 @@ def _as_index(value: object) -> int:
     if isinstance(value, str) and value.lstrip("-").isdigit():
         return int(value)
     return -1
+
+
+# section 前缀剥离用的分隔符：换行、空白（含全角空格）、·:：
+_SECTION_SEPARATORS = " \t\r\n\u3000\u00b7:\uff1a"
+
+
+def _section_display(doc_title: str, raw_section: str) -> str | None:
+    """引用栏目去重（审计问题 4）：平台 section 常以文档名整行开头，
+    与 doc_title 并排渲染成文档名两遍。
+
+    以 doc_title 原文或清洗后标题开头、且其后紧跟分隔符（换行/空白/
+    ·:：）时剥掉前缀与残留分隔符；剥完为空返回 None——前端只显示
+    doc_title。标题后紧跟正文（如「规范（2021年版）九、」）不算重复，
+    不剥；干净栏目原样返回。
+    """
+    section = doc_titles.scrub(raw_section)
+    if not section:
+        return None
+    for prefix in (doc_title, doc_titles.display_name(doc_title)):
+        if prefix and section.startswith(prefix):
+            rest = section[len(prefix) :]
+            stripped = rest.lstrip(_SECTION_SEPARATORS)
+            if not rest or stripped != rest:
+                return stripped or None
+    return section
 
 
 def _optional_str(value: object) -> str | None:
@@ -1012,7 +1094,9 @@ async def _apply_draft(
                 evidence.append(
                     {
                         "doc_title": doc_titles.display_name(str(item.get("doc_title", ""))),
-                        "section": doc_titles.scrub(str(item.get("section", ""))),
+                        "section": _section_display(
+                            str(item.get("doc_title", "")), str(item.get("section", ""))
+                        ),
                         "quote": str(item.get("quote", "")),
                     }
                 )
@@ -1361,6 +1445,9 @@ def _gate_public(gate: dict[str, object]) -> dict[str, object]:
         # 补充失败保结果标记：当前结果仍是上一次已核验版本，前端据此渲染
         # 补充失败说明（文案随 notice 事件与详情的 supplement_failed_notice）
         "supplement_failed": gate.get("supplement_failed", False),
+        # 4004 内容拒收标记（审计问题 2）：非医疗输入按没听懂出口处理的
+        # 排查痕迹；诊断语义，不携带任何用户文案
+        "content_rejected": gate.get("content_rejected", False),
     }
 
 
