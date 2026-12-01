@@ -12,10 +12,12 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient  # noqa: F401  仅确保应用可导入
 
+from app.agent import frozen
 from app.agent.client import _workflow, invoke_workflow
 from app.common.codes import ErrorCode
 from app.common.errors import BizException
 from app.core.config import get_settings
+from app.episode import v2
 
 PROFILE_REQUEST: dict[str, Any] = {
     "schema_version": "clear-complaint.profile-intake.request.v1",
@@ -434,3 +436,62 @@ def test_daily_invalid_input_response_is_returned_intact(daily_config: None) -> 
     assert result["report_date"] == ""
     assert result["data_source"] == "unknown"
     assert result["request_id"] == "SYNTHETIC-DAILY-001"
+
+
+TRIAGE_URL = "https://platform.test/triage"
+
+
+@pytest.fixture
+def triage_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = get_settings()
+    monkeypatch.setattr(settings, "agentarts_triage_url", TRIAGE_URL)
+    monkeypatch.setattr(settings, "agentarts_triage_api_key", "triage-test-key")
+
+
+def _triage_payload() -> str:
+    return json.dumps(
+        {
+            "schema_version": "clear-complaint.triage.workflow.v2",
+            "request_id": "SYNTHETIC-TRIAGE-001",
+            "episode_id": "1",
+            "status": "draft_ready",
+        },
+        ensure_ascii=False,
+    )
+
+
+def test_triage_outbound_declares_frozen_red_flag_version(triage_config: None) -> None:
+    """#70 漂移守卫：出站请求体里 red_flags.version 从冻结表读，不是字面量。"""
+    request = v2.build_v2_request(
+        episode_id=1,
+        request_id="SYNTHETIC-TRIAGE-001",
+        complaint_text="我发烧了",
+        answers=[],
+        understanding=None,
+        history_context={"consultations": [], "medications": []},
+        profile_snapshot={"age": 68, "sex": "female"},
+        red_flag_ids=[],
+        asked_count=0,
+        ask_limit=v2.ASK_LIMIT_INITIAL,
+        skipped=False,
+        base_revision=0,
+    )
+    calls: list[httpx.Request] = []
+    frames = [
+        json.dumps({"event": "workflow_started"}),
+        _finished_frame(_triage_payload()),
+        json.dumps({"event": "end"}),
+    ]
+
+    async def run() -> dict[str, object]:
+        return await invoke_workflow(
+            "triage", request, "SYNTHETIC-SESSION-201", transport=_transport(frames, calls=calls)
+        )
+
+    result = asyncio.run(run())
+
+    assert result["status"] == "draft_ready"
+    body = json.loads(calls[0].content)
+    outbound = json.loads(body["inputs"]["request_json"])
+    raw = json.loads((frozen.DATA / "red_flags.json").read_text(encoding="utf-8"))
+    assert outbound["red_flags"]["version"] == raw["version"]

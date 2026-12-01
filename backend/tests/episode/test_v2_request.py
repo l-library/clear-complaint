@@ -6,12 +6,15 @@ understanding 不透明回传、history_context 与 Daily 16.8.4 同构。
 
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
+from json import loads
+from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent import frozen
 from app.common.clock import now_shanghai
 from app.common.errors import BizException
 from app.episode import models as episode_models
@@ -63,6 +66,29 @@ def test_v2_request_shape_matches_contract() -> None:
     # v1 的预提取字段全部不在请求里：理解归理解节点
     for removed in ("normalized", "self_attribution", "vitals_snapshot", "env"):
         assert removed not in request
+
+
+def test_red_flag_version_is_read_from_the_frozen_table() -> None:
+    """#70 漂移守卫：升表忘改组装层时这里先红。
+
+    组装层声明 red_flags.version 必须等于 data/red_flags.json 顶层
+    version；直接读原始文件，不经过 frozen.table_version，两层各自独立。"""
+    request = v2.build_v2_request(
+        episode_id=1,
+        request_id="ep1-smoke0001",
+        complaint_text="我发烧了",
+        answers=[],
+        understanding=None,
+        history_context={"consultations": [], "medications": []},
+        profile_snapshot={},
+        red_flag_ids=[],
+        asked_count=0,
+        ask_limit=v2.ASK_LIMIT_INITIAL,
+        skipped=False,
+        base_revision=0,
+    )
+    raw = loads((Path(frozen.DATA / "red_flags.json")).read_text(encoding="utf-8"))
+    assert request["red_flags"]["version"] == raw["version"]
 
 
 def test_understanding_validation() -> None:

@@ -9,6 +9,8 @@ controlled_hashes 会对不上 red_flags → 按设计走平台异常兜底降�
 experiment/handoff/frozen_sample-corrections.md 的 RF01 增补小节。
 """
 
+import json
+
 from app.agent import frozen
 
 PLATFORM_HASHES = {
@@ -39,3 +41,10 @@ def test_drifted_table_is_named() -> None:
 
 def test_non_string_value_is_drift() -> None:
     assert frozen.mismatch({"departments": 1}) == "departments"
+
+
+def test_table_version_reads_each_data_file() -> None:
+    """table_version 读的是表文件自带的 version，不是写死的映射。"""
+    for table in ("departments", "vocab", "red_flags"):
+        raw = json.loads((frozen.DATA / f"{table}.json").read_text(encoding="utf-8"))
+        assert frozen.table_version(table) == raw["version"]

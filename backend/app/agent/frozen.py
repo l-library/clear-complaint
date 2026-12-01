@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 
-__all__ = ["mismatch"]
+__all__ = ["mismatch", "table_version"]
 
 DATA = Path(__file__).resolve().parent / "data"
 
@@ -29,6 +29,17 @@ def _table_hashes() -> dict[str, str]:
         canonical = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
         digests[table] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     return digests
+
+
+def table_version(table: str) -> int:
+    """冻结表 JSON 顶层的 version 字段。
+
+    出站请求声明的受控表版本必须从加载的表里读，写死字面量会在单侧升版后
+    与平台校验静默错位（红旗表升 v2 后组装层仍声明 1，平台一律按
+    controlled_versions 校验拒收 2005，issue #70）。
+    """
+    payload = json.loads((DATA / f"{table}.json").read_text(encoding="utf-8"))
+    return int(payload["version"])
 
 
 def mismatch(reported: object) -> str | None:
