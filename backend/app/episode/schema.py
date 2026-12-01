@@ -54,6 +54,8 @@ class EpisodeDetail(BaseModel):
     disclaimer: str
     # 删空通知文案（N1b）：仅 gate.no_conclusion 时非空，前端不再镜像后端文案
     no_conclusion_notice: str | None = None
+    # 没听懂终态通知文案（PR-C）：仅 gate.not_understood 时非空，供历史重开补回通知卡
+    not_understood_notice: str | None = None
     # 补充失败通知文案：仅 gate.supplement_failed 时非空，当前结果仍是上一次
     # 已核验版本
     supplement_failed_notice: str | None = None

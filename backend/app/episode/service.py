@@ -47,6 +47,13 @@ logger = logging.getLogger(__name__)
 HEARTBEAT_SECONDS = 15
 REPLAY_WAIT_SECONDS = 60
 IDEMPOTENCY_WINDOW = timedelta(minutes=30)
+# PR-C：平台判 not_understood 且不发问时，后端兑底追问最多两轮，额度照记
+NOT_UNDERSTOOD_FALLBACK_ROUNDS = 2
+# 未听懂终态不算一次完成的问诊（PR-C 裁决）：不进近 90 天统计与档案列表。
+# 口径按 gate.not_understood 标记；no_conclusion 是有价值的合法出口，不排除
+NOT_UNDERSTOOD_TERMINAL = (
+    func.coalesce(func.jsonb_extract_path_text(Episode.gate, "not_understood"), "false") != "true"
+)
 # 平台类错误：流内放行兜底结果而不是 error 事件（docs/api.md 12 节）
 PLATFORM_ERROR_CODES = {
     int(ErrorCode.AGENTARTS_UNAVAILABLE),
@@ -537,7 +544,7 @@ async def _replay(
                 "purpose": pending.get("purpose"),
                 "text": pending.get("text"),
                 "can_skip": bool(pending.get("can_skip", True)),
-                "not_understood": False,
+                "not_understood": bool(pending.get("not_understood", False)),
             },
         )
         return
@@ -724,7 +731,53 @@ async def _dispatch_v2(
         return
 
     if status == "not_understood":
-        # 没听懂且无问可发：温和结束，不吐分诊模板
+        # 没听懂且无问可发：先兑底追问再温和结束（PR-C）。固定一问最多两轮、
+        # 诚实计入 ask 台账；两轮用尽、额度耗尽或用户已停止补问才落终态。
+        state = dict(episode.clarify_state or {})
+        raw_asks = state.get("not_understood_asks")
+        fallback_rounds = (
+            raw_asks if isinstance(raw_asks, int) and not isinstance(raw_asks, bool) else 0
+        )
+        if (
+            fallback_rounds < NOT_UNDERSTOOD_FALLBACK_ROUNDS
+            and v2.asked_count(episode) < v2.ask_limit_for(episode)
+            and not state.get("skipped")
+        ):
+            question_id = v2.new_question_id(episode)
+            v2.register_question(
+                episode,
+                question_id,
+                "other",
+                compose.NOT_UNDERSTOOD_FALLBACK_QUESTION,
+                True,
+            )
+            state = dict(episode.clarify_state or {})
+            state["pending_question_id"] = question_id
+            state["pending"] = {
+                "question_id": question_id,
+                "purpose": "other",
+                "text": compose.NOT_UNDERSTOOD_FALLBACK_QUESTION,
+                "can_skip": True,
+                "not_understood": True,
+            }
+            state["not_understood_asks"] = fallback_rounds + 1
+            episode.clarify_state = state
+            episode.status = STATUS_CLARIFYING
+            await session.commit()
+            yield _stage(episode, "clarify", 40)
+            yield (
+                "question",
+                {
+                    "episode_id": episode.id,
+                    "question_id": question_id,
+                    "purpose": "other",
+                    "text": compose.NOT_UNDERSTOOD_FALLBACK_QUESTION,
+                    "can_skip": True,
+                    "not_understood": True,
+                },
+            )
+            return
+        # 兑底追问已用尽（或额度满/用户跳过）：温和结束，不吐分诊模板
         gate = dict(episode.gate or {})
         gate["not_understood"] = True
         episode.gate = gate
@@ -1338,7 +1391,7 @@ async def list_episodes(
     statuses: list[str],
     triages: list[str],
 ) -> dict[str, object]:
-    query = select(Episode).where(Episode.user_id == user_id)
+    query = select(Episode).where(Episode.user_id == user_id).where(NOT_UNDERSTOOD_TERMINAL)
     if statuses:
         query = query.where(Episode.status.in_(statuses))
     if triages:
@@ -1388,6 +1441,11 @@ async def episode_detail(session: AsyncSession, user_id: int, episode_id: int) -
         "clarify": clarify,
         "result": episode.result,
         "gate": _gate_public(episode.gate or {}),
+        # 没听懂终态通知文案：历史重开没有 notice 事件，前端用详情补回通知卡
+        # （机制对齐删空与补充失败通知）
+        "not_understood_notice": compose.NOT_UNDERSTOOD_NOTICE
+        if bool((episode.gate or {}).get("not_understood"))
+        else None,
         # 删空通知文案随详情下发（N1b）：前端不再镜像 compose 的文案
         "no_conclusion_notice": compose.NO_CONCLUSION_NOTICE
         if bool((episode.gate or {}).get("no_conclusion"))
@@ -1415,13 +1473,15 @@ async def delete_episode(session: AsyncSession, user_id: int, episode_id: int) -
 async def saved_triage_points(
     session: AsyncSession, user_id: int, since: datetime, limit: int
 ) -> list[dict[str, object]]:
-    """已保存问诊的档位序列（档案聚合用），时间倒序取最近的 limit 条。"""
+    """已保存问诊的档位序列（档案聚合用），时间倒序取最近的 limit 条。未听懂
+    终态不算完成的问诊，不进序列（PR-C）。"""
     rows = (
         (
             await session.execute(
                 select(Episode)
                 .where(Episode.user_id == user_id, Episode.status == STATUS_SAVED)
                 .where(Episode.created_at >= since)
+                .where(NOT_UNDERSTOOD_TERMINAL)
                 .order_by(Episode.created_at.desc())
                 .limit(limit)
             )
@@ -1444,6 +1504,7 @@ async def saved_episode_count(session: AsyncSession, user_id: int, since: dateti
         .select_from(Episode)
         .where(Episode.user_id == user_id, Episode.status == STATUS_SAVED)
         .where(Episode.created_at >= since)
+        .where(NOT_UNDERSTOOD_TERMINAL)
     )
     return int(await session.scalar(query) or 0)
 
@@ -1452,6 +1513,7 @@ async def latest_saved_triage(session: AsyncSession, user_id: int) -> str | None
     row = await session.scalar(
         select(Episode)
         .where(Episode.user_id == user_id, Episode.status == STATUS_SAVED)
+        .where(NOT_UNDERSTOOD_TERMINAL)
         .order_by(Episode.created_at.desc())
         .limit(1)
     )
@@ -1462,13 +1524,15 @@ async def latest_saved_triage(session: AsyncSession, user_id: int) -> str | None
 
 
 async def saved_symptom_texts(session: AsyncSession, user_id: int, since: datetime) -> list[str]:
-    """已保存问诊的 symptom 折算文本（档案聚合的关键词统计用）。"""
+    """已保存问诊的 symptom 折算文本（档案聚合的关键词统计用）。未听懂终态
+    没有归一化结果，也不进关键词统计（PR-C）。"""
     rows = (
         (
             await session.execute(
                 select(Episode.normalized)
                 .where(Episode.user_id == user_id, Episode.status == STATUS_SAVED)
                 .where(Episode.created_at >= since)
+                .where(NOT_UNDERSTOOD_TERMINAL)
             )
         )
         .scalars()

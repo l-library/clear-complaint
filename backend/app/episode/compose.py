@@ -62,6 +62,9 @@ EPISODE_RETENTION_DAYS = 30
 
 COVERAGE_NOTE = "资料库暂不覆盖你描述的这类表现，以下仅按紧急程度与就诊科室作参考，不包含病因判断。"
 NOT_UNDERSTOOD_NOTICE = "这次没太听懂你的描述。可以换句话再说一遍，比如哪里不舒服、什么时候开始的。"
+# 平台判 not_understood 又不发问时的后端兑底追问（PR-C）：固定一问，把
+# 模糊主诉补成可理解的描述；文案风格对齐单问澄清——对话式、不带医学术语
+NOT_UNDERSTOOD_FALLBACK_QUESTION = "能再多说一点吗：主要是哪里不舒服、大概什么时候开始的？"
 # 约束四（handoff/constraints.md）：闸门删空候选后不出档，只给下一步指引，
 # 不出现任何档位或科室字样，避免把无依据的判断包装成结论
 NO_CONCLUSION_NOTICE = (

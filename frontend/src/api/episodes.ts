@@ -88,6 +88,8 @@ export interface EpisodeDetail {
   } | null
   /** 删空通知文案：后端 compose 下发的单一事实源，仅 gate.no_conclusion 时非空 */
   no_conclusion_notice?: string | null
+  /** 没听懂终态通知文案：仅 gate.not_understood 时非空，历史重开时补回通知卡 */
+  not_understood_notice?: string | null
   /** 归档时是否已建提醒（api.md 5.7）：保存行只在它为 true 时提提醒 */
   reminder_created?: boolean
 }
