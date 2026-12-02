@@ -124,6 +124,24 @@
             <view v-if="!store.accountOpen" class="context-column">
               <view class="context-heading"><text>纠偏与评估</text></view>
               <QEpisodeReview :detail="store.detail" :pending="pending" />
+              <button
+                class="evaluation-trigger"
+                role="button"
+                tabindex="0"
+                :aria-expanded="evaluationOpen"
+                aria-controls="system-evaluation-panel"
+                @keydown="activateButton"
+                @click="evaluationOpen = !evaluationOpen"
+              >
+                <view class="evaluation-trigger-copy">
+                  <QIcon name="shield" />
+                  <view>
+                    <text class="evaluation-trigger-title">系统评估</text>
+                    <text class="evaluation-trigger-subtitle">离线实验指标，与同病例 V1 表述对比</text>
+                  </view>
+                </view>
+                <text class="evaluation-trigger-action">{{ evaluationOpen ? '收起' : '展开' }}</text>
+              </button>
             </view>
           </view>
         </view>
@@ -135,6 +153,7 @@
     </template>
     <view v-if="store.accountOpen" class="account-overlay" @click="store.accountOpen = false"><view class="context-column account-dialog" role="dialog" aria-modal="true" aria-label="账户信息" @click.stop @keydown="handleDialogKey"><button role="button" tabindex="0" @keydown="activateButton" class="icon-button account-close" aria-label="关闭账户信息" @click="store.accountOpen = false"><QIcon name="close" /></button><QAccountPanel /></view></view>
     <QMessageTransition ref="messageTransition" @complete="finishTransfer" />
+    <QSystemEvaluation :open="evaluationOpen" @close="evaluationOpen = false" />
   </view>
 </template>
 
@@ -150,6 +169,7 @@ import QHealthPlans from '@/components/QLivePlans.vue'
 import QDailyReport from '@/components/QDailyReport.vue'
 import QAccountPanel from '@/components/QAccountPanel.vue'
 import QEpisodeReview from '@/components/QEpisodeReview.vue'
+import QSystemEvaluation from '@/components/QSystemEvaluation.vue'
 import QConsultationFlow from '@/components/QConsultationFlow.vue'
 import QMessageTransition from '@/components/QMessageTransition.vue'
 import { useLiveWorkspaceStore, type WorkspaceTab } from '@/stores/liveWorkspace'
@@ -162,6 +182,7 @@ const sidebarExpanded = ref(false)
 const entryComposer = ref<InstanceType<typeof QComposer> | null>(null)
 const replyComposer = ref<InstanceType<typeof QComposer> | null>(null)
 const historyOpen = ref(false)
+const evaluationOpen = ref(false)
 const messageScrollTop = ref(0)
 const messageCount = computed(() => messages.value.length)
 const isFollowUp = computed(() => Boolean(store.followUpReminder))
@@ -315,7 +336,10 @@ watch(() => store.accountOpen, async (open) => {
 onMounted(() => { void store.initialize() })
 
 watch(draft, () => { if (draft.value.trim()) error.value = '' })
-watch(activeTab, (tab) => { if (screen.value === 'workspace' && !transferring.value) navigate(tab) })
+watch(activeTab, (tab) => {
+  if (tab !== 'chat') evaluationOpen.value = false
+  if (screen.value === 'workspace' && !transferring.value) navigate(tab)
+})
 watch(() => activeConversation.value?.id, () => { if (screen.value === 'workspace' && activeTab.value === 'chat' && !transferring.value && !store.followUpReminder) navigate('chat') })
 watch([messageCount, pending, activeTab, () => activeConversation.value?.id], async () => {
   await nextTick()
@@ -486,6 +510,15 @@ watch([messageCount, pending, activeTab, () => activeConversation.value?.id], as
 .account-overlay { position: fixed; z-index: 100; inset: 0; display: flex; justify-content: flex-end; padding: 24px; box-sizing: border-box; background: rgba(27, 33, 28, .13); }
 .context-heading { position: sticky; top: 0; z-index: 2; display: flex; padding: 17px 18px 9px; background: rgba(250,253,248,.85); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
 .context-heading text { display: block; padding: 9px 13px; min-height: 44px; box-sizing: border-box; border-radius: 24px; background: rgba(255,255,255,.8); color: #293c31; box-shadow: inset 0 1px 0 #fff; font-size: 13px; line-height: 1.5; }
+.evaluation-trigger { display: flex; width: calc(100% - 36px); min-height: 58px; align-items: center; justify-content: space-between; gap: 12px; margin: 0 18px 18px; padding: 12px 16px; border: 1px solid var(--glass-stroke, #e4e4df); border-radius: 16px; background: rgba(255, 255, 255, .62); color: var(--ink); text-align: left; }
+.evaluation-trigger:hover { background: rgba(255, 255, 255, .9); }
+.evaluation-trigger-copy { display: flex; min-width: 0; align-items: center; gap: 10px; }
+.evaluation-trigger-copy .q-icon { width: 22px; height: 22px; flex: 0 0 22px; }
+.evaluation-trigger-title,
+.evaluation-trigger-subtitle { display: block; }
+.evaluation-trigger-title { font-size: 14px; font-weight: 600; line-height: 1.4; }
+.evaluation-trigger-subtitle { margin-top: 3px; color: var(--muted); font-size: 10px; line-height: 1.45; }
+.evaluation-trigger-action { flex: 0 0 auto; color: var(--accent); font-size: 12px; }
 .account-dialog { width: min(430px, 100%); height: 100%; align-self: stretch; }
 .account-close { position: sticky; z-index: 5; top: 8px; margin: 8px 8px 0 auto; width: 40px; height: 40px; }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {

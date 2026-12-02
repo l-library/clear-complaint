@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import random
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,6 +31,7 @@ class Summary:
     model: str
     triage_consistency: float
     department_consistency: float
+    clarification_consistency: float
     units: int
     effective_units: int
     clarification_rate: float
@@ -68,6 +70,14 @@ def _department(record: dict[str, object]) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _clarification(record: dict[str, object]) -> bool | None:
+    """只把明确成功或进入澄清的单元放进比较，失败/非法输出不参与。"""
+    status = record.get("status")
+    if status not in {"ok", "clarification"}:
+        return None
+    return status == "clarification"
+
+
 def _names(record: dict[str, object]) -> list[str]:
     value = record.get("kept_conditions")
     return [str(item) for item in value] if isinstance(value, list) else []
@@ -78,10 +88,16 @@ def _deleted(record: dict[str, object]) -> int:
     return value if isinstance(value, int) else 0
 
 
-def consistency(records: list[dict[str, object]], field: str) -> float:
-    """同臂内，各变体与 V1 一致的比例。V1 与自己天然一致，不计入分母。"""
-    pick = _triage if field == "triage" else _department
-    groups: dict[tuple[str, str, str], dict[str, str | None]] = defaultdict(dict)
+def consistency_counts(records: list[dict[str, object]], field: str) -> tuple[int, int]:
+    """返回同臂内各变体与 V1 的一致数和可比较数。"""
+    pick: Callable[[dict[str, object]], object | None]
+    if field == "triage":
+        pick = _triage
+    elif field == "clarification":
+        pick = _clarification
+    else:
+        pick = _department
+    groups: dict[tuple[str, str, str], dict[str, object | None]] = defaultdict(dict)
     for record in records:
         key = (str(record["arm"]), str(record["model"]), str(record["case_id"]))
         groups[key][str(record["variant"])] = pick(record)
@@ -99,7 +115,53 @@ def consistency(records: list[dict[str, object]], field: str) -> float:
                 continue
             total += 1
             matched += int(value == base)
+    return matched, total
+
+
+def consistency(records: list[dict[str, object]], field: str) -> float:
+    """同臂内，各变体与 V1 一致的比例。V1 与自己天然一致，不计入分母。"""
+    matched, total = consistency_counts(records, field)
+    if field == "clarification" and not any(_clarification(r) is True for r in records):
+        # 从不澄清的臂上所有变体都是 False、与 V1 天然相同，1.00 是没有信息量的满分
+        return float("nan")
     return matched / total if total else float("nan")
+
+
+def citation_counts(records: list[dict[str, object]], gate_on: bool) -> tuple[int, int]:
+    """返回 (保留下来的候选数, 候选总数)。
+
+    没过闸门的臂里，「候选」原样保留、删除数为零，通过率恒为 1——那一列在那些臂上
+    没有含义，所以闸门关着时两个数都给 0，由调用方把 0/0 报成 nan 而不是假的 1.00。
+    """
+    if not gate_on:
+        return 0, 0
+    kept = sum(len(_names(record)) for record in records)
+    proposed = sum(len(_names(record)) + _deleted(record) for record in records)
+    return kept, proposed
+
+
+def redflag_counts(
+    records: list[dict[str, object]],
+    expected_red_flags: dict[str, list[str]] | None,
+) -> tuple[int, int]:
+    """返回 (漏检数, 金标准要求红旗的单元数)。
+
+    分母必须是**金标准**要求的红旗，不是检测到的红旗。
+    用检测结果当分母，检测失败就根本不进分母，漏检率永远为零——这个指标就废了。
+    """
+    misses = 0
+    expected = 0
+    for record in records:
+        wants: list[str]
+        if expected_red_flags is not None:
+            wants = expected_red_flags.get(str(record["case_id"]), [])
+        else:
+            detected = record.get("red_flags")
+            wants = [str(item) for item in detected] if isinstance(detected, list) else []
+        if wants:
+            expected += 1
+            misses += int(_triage(record) != "emergency")
+    return misses, expected
 
 
 def per_case_delta(
@@ -159,30 +221,15 @@ def summary(
         units = len(subset)
         with_triage = sum(1 for r in subset if _triage(r))
         clarification = sum(1 for r in subset if r.get("status") == "clarification")
-        # 没过闸门的臂里，「候选」原样保留、删除数为零，通过率恒为 1——那一列在
-        # 那些臂上没有含义，报 nan 比报一个假的 1.00 诚实
-        gate_on = arm(arm_name).citation_gate
-        proposed = sum(len(_names(r)) + _deleted(r) for r in subset) if gate_on else 0
-        kept = sum(len(_names(r)) for r in subset) if gate_on else 0
-        # 分母必须是**金标准**要求的红旗，不是检测到的红旗。
-        # 用检测结果当分母，检测失败就根本不进分母，漏检率永远为零——这个指标就废了。
-        misses = 0
-        expected = 0
-        for record in subset:
-            detected = record.get("red_flags")
-            if expected_red_flags is not None:
-                wants: list[str] = expected_red_flags.get(str(record["case_id"]), [])
-            else:
-                wants = [str(item) for item in detected] if isinstance(detected, list) else []
-            if wants:
-                expected += 1
-                misses += int(_triage(record) != "emergency")
+        kept, proposed = citation_counts(subset, arm(arm_name).citation_gate)
+        misses, expected = redflag_counts(subset, expected_red_flags)
         rows.append(
             Summary(
                 arm=arm_name,
                 model=model,
                 triage_consistency=consistency(subset, "triage"),
                 department_consistency=consistency(subset, "department"),
+                clarification_consistency=consistency(subset, "clarification"),
                 units=units,
                 effective_units=with_triage,
                 clarification_rate=clarification / units if units else float("nan"),
@@ -205,17 +252,25 @@ def gold_red_flags(cases_path: Path) -> dict[str, list[str]]:
     }
 
 
+def _rate_cell(value: float) -> str:
+    """澄清从不触发的臂上这一列是 nan：打 — 比打 nan 好读。"""
+    return "—" if value != value else f"{value:.2f}"
+
+
 def summarise(records: list[dict[str, object]], gold: dict[str, list[str]] | None = None) -> int:
     rows = summary(records, gold)
 
     print(
-        "| 臂 | 模型 | 片段数 | 有效率 | 档位一致率 | 科室一致率 | 澄清率 | 引用通过 | 红旗漏检 |"
+        "| 臂 | 模型 | 片段数 | 有效率 | 澄清触发一致率 | "
+        "档位一致率 | 科室一致率 | 澄清率 | 引用通过 | 红旗漏检 |"
     )
-    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for row in rows:
         print(
             f"| {row.arm} | {row.model} | {row.units} | {row.effective_units / row.units:.2f} | "
-            f"{row.triage_consistency:.2f} | {row.department_consistency:.2f} | "
+            f"{_rate_cell(row.clarification_consistency)} | "
+            f"{row.triage_consistency:.2f} | "
+            f"{row.department_consistency:.2f} | "
             f"{row.clarification_rate:.2f} | {row.citation_pass_rate:.2f} | "
             f"{row.redflag_miss_rate:.2f} |"
         )

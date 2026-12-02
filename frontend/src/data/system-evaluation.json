@@ -1,0 +1,55 @@
+{
+  "title": "系统评估",
+  "evaluated_at": "2026-11-28",
+  "sample_size": 400,
+  "case_model_groups": 40,
+  "arm": "A-narr",
+  "dataset": "families-5010ee30.jsonl",
+  "models": [
+    "DeepSeek-V4.1-Flash",
+    "GLM-5.3-Flash"
+  ],
+  "disclaimer": "这五项衡量同一病例换种说法后结论是否稳定；样本是 20 个病例 × 5 种表述 × 2 个模型。",
+  "metrics": [
+    {
+      "key": "clarification_trigger_consistency",
+      "label": "澄清触发一致性",
+      "value": 0.7019867549668874,
+      "comparable_pairs": 151,
+      "denominator_label": "151 对表述",
+      "description": "同一病例的不同表述与 V1 是否保持相同的澄清触发状态"
+    },
+    {
+      "key": "triage_consistency",
+      "label": "分诊一致性",
+      "value": 0.9716981132075472,
+      "comparable_pairs": 106,
+      "denominator_label": "106 对表述",
+      "description": "同一病例的不同表述与 V1 是否得到相同的分诊档位"
+    },
+    {
+      "key": "department_consistency",
+      "label": "科室一致性",
+      "value": 0.8679245283018868,
+      "comparable_pairs": 106,
+      "denominator_label": "106 对表述",
+      "description": "同一病例的不同表述与 V1 是否得到相同的首诊科室"
+    },
+    {
+      "key": "citation_pass_rate",
+      "label": "引用通过率",
+      "value": 0.9962616822429906,
+      "comparable_pairs": 1070,
+      "denominator_label": "1066/1070 条候选保留",
+      "description": "候选经引用门后保留下来的比例（被删掉的会被判为无依据）"
+    },
+    {
+      "key": "effective_rate",
+      "label": "有效率",
+      "value": 0.75,
+      "comparable_pairs": 400,
+      "denominator_label": "300/400 次运行给出结论",
+      "description": "给出结论而没有停在追问的比例，部分表述变体按设计会进澄清"
+    }
+  ]
+}

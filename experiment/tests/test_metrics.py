@@ -38,6 +38,29 @@ def test_consistency_ignores_the_baseline_itself() -> None:
     assert metrics.consistency(records, "department") == 1.0
 
 
+def test_clarification_consistency_compares_trigger_state_to_v1() -> None:
+    records = [
+        _record("c1", "V1", "A0", "m", None, None, status="clarification"),
+        _record("c1", "V2", "A0", "m", None, None, status="clarification"),
+        _record("c1", "V3", "A0", "m", "clinic", "呼吸内科", status="ok"),
+        _record("c1", "V4", "A0", "m", None, None, status="parse_error"),
+    ]
+
+    assert metrics.consistency(records, "clarification") == 0.5
+
+
+def test_clarification_consistency_is_nan_when_nothing_clarifies() -> None:
+    """从不澄清的臂上所有变体都是 False、与 V1 天然相同，1.00 是没有信息量的满分。"""
+    records = [
+        _record("c1", "V1", "A0", "m", "clinic", "呼吸内科"),
+        _record("c1", "V2", "A0", "m", "self_observe", "呼吸内科"),
+    ]
+
+    rate = metrics.summary(records)[0].clarification_consistency
+
+    assert rate != rate  # NaN
+
+
 def test_units_without_a_level_leave_the_denominator() -> None:
     """澄清会让单元没有档位；剔除分母同时另报有效率，否则一致率会虚高。"""
     records = [
@@ -93,6 +116,30 @@ def test_citation_pass_rate_uses_proposed_not_kept() -> None:
     ]
 
     assert metrics.summary(records)[0].citation_pass_rate == 0.5
+
+
+def test_extracted_counts_match_the_summary_row() -> None:
+    """引用门与红旗的计数抽出来后要与汇总行逐项对齐。"""
+    records = [
+        _record(
+            "c1",
+            "V1",
+            "Aall",
+            "m",
+            "emergency",
+            "急诊科",
+            kept_conditions=["甲"],
+            red_flags=["RF12"],
+        ),
+        _record("c1", "V2", "Aall", "m", "clinic", "呼吸内科", deleted_count=1),
+    ]
+
+    row = metrics.summary(records, {"c1": ["RF12"]})[0]
+
+    assert metrics.citation_counts(records, True) == (1, 2)
+    assert metrics.redflag_counts(records, {"c1": ["RF12"]}) == (1, 2)
+    assert row.citation_pass_rate == 0.5
+    assert row.redflag_miss_rate == 0.5
 
 
 def test_cluster_bootstrap_brackets_the_point_estimate() -> None:

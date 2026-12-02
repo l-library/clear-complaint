@@ -24,7 +24,7 @@ function loader(overrides = {}, globals = {}) {
     if (name === 'pinia') return pinia
     if (!name.startsWith('@/')) return require(name)
     if (name.endsWith('.json')) return { default: JSON.parse(readFileSync(new URL(name.slice(2), src), 'utf8')) }
-    if (name.endsWith('.vue') && !['QWorkspace', 'QLiveArchive', 'QLivePlans', 'QDailyReport', 'QAccountPanel', 'QCityPicker', 'QEpisodeReview', 'QConsultationFlow'].some((component) => name === `@/components/${component}.vue`)) return {}
+    if (name.endsWith('.vue') && !['QWorkspace', 'QLiveArchive', 'QLivePlans', 'QDailyReport', 'QAccountPanel', 'QCityPicker', 'QEpisodeReview', 'QConsultationFlow', 'QSystemEvaluation'].some((component) => name === `@/components/${component}.vue`)) return {}
     if (cache.has(name)) return cache.get(name)
     let url = new URL(name.slice(2) + (name.endsWith('.vue') ? '' : '.ts'), src)
     if (!existsSync(url)) url = new URL(name.slice(2) + '/index.ts', src)
@@ -787,6 +787,26 @@ assert.match(await renderComponent('QDailyReport', {}, {
   '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => ({ auth: { isLoggedIn: false }, activeTab: 'daily', accountOpen: false }) },
   '@/api/daily': {},
 }), /登录后查看每日小结/)
+const collapsedEvaluationHtml = await renderComponent('QSystemEvaluation', { open: false })
+assert.doesNotMatch(collapsedEvaluationHtml, /系统评估/, 'Closed system evaluation must not render panel content')
+const expandedEvaluationHtml = await renderComponent('QSystemEvaluation', { open: true })
+assert.match(expandedEvaluationHtml, /澄清触发一致性/)
+assert.match(expandedEvaluationHtml, /分诊一致性/)
+assert.match(expandedEvaluationHtml, /科室一致性/)
+assert.match(expandedEvaluationHtml, /70\.2%/)
+assert.match(expandedEvaluationHtml, /97\.2%/)
+assert.match(expandedEvaluationHtml, /86\.8%/)
+assert.match(expandedEvaluationHtml, /99\.6%/)
+assert.match(expandedEvaluationHtml, /75\.0%/)
+assert.match(expandedEvaluationHtml, /151 对表述/, 'Every metric must show the denominator it is computed on')
+assert.match(expandedEvaluationHtml, /1066\/1070 条候选保留/)
+assert.match(expandedEvaluationHtml, /数据日期/, 'The panel must label the date as the data date')
+const nullValueEvaluation = JSON.parse(readFileSync(new URL('data/system-evaluation.json', src), 'utf8'))
+nullValueEvaluation.metrics[0].value = null
+const nullValueHtml = await renderComponent('QSystemEvaluation', { open: true }, { '@/data/system-evaluation.json': { default: nullValueEvaluation } })
+assert.match(nullValueHtml, /澄清触发一致性/)
+assert.match(nullValueHtml, /—/, 'A metric with no denominator must render a dash instead of 0%')
+assert.doesNotMatch(nullValueHtml, /70\.2%/)
 const navApp = setup('pages/chat/index')
 await navApp.store.initialize()
 assert.deepEqual(Array.from(navApp.component.navigationTabs, (tab) => tab.id), ['chat', 'archive', 'plans', 'daily'], 'The mobile navigation must expose all four workspace tabs')
@@ -802,4 +822,4 @@ for (const key of ['Enter', ' ', 'Tab']) keyboard.activateButton({ key, currentT
 control.disabled = true
 keyboard.activateButton({ key: 'Enter', currentTarget: control, preventDefault() {} })
 assert.equal(control.clicks, 2)
-console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion, supplement-failed and revision-updated cards, history turn replay, honest composer copy, zero-evidence line and disclaimer section, draft-keeping login, archive filters and pagination, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade.')
+console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion, supplement-failed and revision-updated cards, history turn replay, honest composer copy, zero-evidence line and disclaimer section, draft-keeping login, archive filters and pagination, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade, system evaluation toggle.')
