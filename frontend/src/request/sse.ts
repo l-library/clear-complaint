@@ -27,6 +27,8 @@ async function streamH5(options: StreamOptions, onEvent: (event: SseEvent) => vo
   const timer = setTimeout(() => controller.abort(), options.timeout ?? 65000)
   const process = processor(onEvent), decode = createUtf8Decoder()
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+  // 标记「服务端已正常读完」：自然结束的流不需要 abort，否则浏览器会把正常关闭记成 net::ERR_ABORTED
+  let ended = false
   try {
     const response = await fetch(`${getApiBaseUrl()}${options.path}`, {
       method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', Authorization: `Bearer ${getAccessToken()}`, ...options.header },
@@ -38,14 +40,19 @@ async function streamH5(options: StreamOptions, onEvent: (event: SseEvent) => vo
     while (!process.finished()) {
       const { value, done } = await reader.read()
       if (value) process.consume(decode(value))
-      if (done) { process.consume(decode(new Uint8Array(), true)); break }
+      if (done) { ended = true; process.consume(decode(new Uint8Array(), true)); break }
     }
     process.finish()
   } catch (cause) {
     if (cause instanceof ApiError) throw cause
     if (cause instanceof Error && cause.name === 'AbortError') throw new ApiError(-1, '问诊连接超时，请恢复记录或重试。')
     throw cause instanceof Error ? cause : new ApiError(-1, '暂时无法连接，请稍后重试。')
-  } finally { clearTimeout(timer); if (reader) { try { await reader.cancel() } catch { /* The response may already be closed. */ } } controller.abort() }
+  } finally {
+    clearTimeout(timer)
+    if (reader) { try { await reader.cancel() } catch { /* The response may already be closed. */ } }
+    // 超时与问题早退（没自然读完）仍要 abort，把底层连接断掉
+    if (!ended) controller.abort()
+  }
 }
 // #endif
 // #ifndef H5
@@ -54,7 +61,8 @@ function streamUni(options: StreamOptions, onEvent: (event: SseEvent) => void): 
   let settled = false, received = false
   let task: { abort(): void; onChunkReceived?: (callback: (event: { data: ArrayBuffer }) => void) => void } | undefined
   return new Promise((resolve, reject) => {
-    const finish = (error?: unknown) => { if (settled) return; settled = true; task?.abort(); if (error) reject(error); else resolve() }
+    // naturalEnd：服务端自己结束了响应，此时 abort 只会把正常关闭变成错误日志
+    const finish = (error?: unknown, naturalEnd = false) => { if (settled) return; settled = true; if (!naturalEnd) task?.abort(); if (error) reject(error); else resolve() }
     const consume = (text: string) => { try { process.consume(text); if (process.finished()) { process.finish(); finish() } } catch (cause) { finish(cause) } }
     task = uni.request({
       url: `${getApiBaseUrl()}${options.path}`, method: 'POST', data: options.data, timeout: options.timeout ?? 65000,
@@ -65,7 +73,7 @@ function streamUni(options: StreamOptions, onEvent: (event: SseEvent) => void): 
         const text = typeof response.data === 'string' ? response.data : response.data instanceof ArrayBuffer ? decode(new Uint8Array(response.data), true) : JSON.stringify(response.data)
         if (response.statusCode < 200 || response.statusCode >= 300) { finish(responseError(response.statusCode, text)); return }
         if (!received) consume(text)
-        if (!settled) { try { process.consume(decode(new Uint8Array(), true)); process.finish(); finish() } catch (cause) { finish(cause) } }
+        if (!settled) { try { process.consume(decode(new Uint8Array(), true)); process.finish(); finish(undefined, true) } catch (cause) { finish(cause) } }
       },
       fail: () => finish(new ApiError(-1, '暂时无法连接，请稍后重试。')),
     }) as unknown as typeof task

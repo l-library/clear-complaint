@@ -31,6 +31,11 @@
     <view v-if="workspace.notice?.kind === 'supplement_failed'" class="live-card" role="status">
       <text class="live-preserve">{{ workspace.notice.text }}</text>
     </view>
+    <!-- 契约 #5：修订成功下发 result_updated 瞬态提示；不重开历史、只属于本轮补充 -->
+    <view v-if="workspace.notice?.kind === 'result_updated'" class="live-card" role="status">
+      <text class="live-subtitle">建议已更新</text>
+      <text class="live-preserve">{{ workspace.notice.text }}</text>
+    </view>
     <view v-if="workspace.result" class="live-card result-card">
       <text v-if="workspace.result.degraded || workspace.detail?.gate?.fallback" class="live-notice" role="status">智能生成未完成，当前提供保守的就医建议。</text>
       <!-- N4 叙述层（docs/narrative-layer.md）：平台生成、后端断言后已校验的沟通原文，作为主声部置于表单段上方；

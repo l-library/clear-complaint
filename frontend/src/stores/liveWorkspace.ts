@@ -7,9 +7,14 @@ import { createIdempotencyKey } from '@/request/idempotency'
 import {
   createEpisodeStream, clarifyEpisodeStream, retryEpisodeStream,
   getEpisode, listEpisodes, type AnswerAction, type EpisodeDetail, type EpisodeSummary,
-  type EpisodeStreamEvent, type PendingQuestion, type SafetyPayload,
+  type EpisodeStreamEvent, type EpisodeTurn, type PendingQuestion, type SafetyPayload,
 } from '@/api/episodes'
 
+
+// 回答在对话里的可见文案唯一来源：answer 用用户原文，不知道/跳过各有固定说法，都不转成「没有」
+function answerCopy(action: AnswerAction, text: string) {
+  return action === 'answer' ? text.trim() : action === 'unknown' ? '我不清楚' : '已跳过此问'
+}
 
 export type WorkspaceTab = 'chat' | 'archive' | 'plans' | 'daily'
 
@@ -104,6 +109,8 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
     try { await task } finally { if (initialization === task) initialization = null }
   }
   function message(cause: unknown) { return cause instanceof Error ? cause.message : '请求失败，请重试。' }
+  // 修订成功的提示只是本次会话的瞬态反馈：详情里没有对应字段，重开历史或再拉详情都不应复现
+  function clearTransientNotice() { if (notice.value?.kind === 'result_updated') notice.value = null }
   function applyDetail(value: EpisodeDetail) {
     detail.value = value; episodeId.value = value.episode.id
     // N4：叙述随当前修订走（docs/narrative-layer.md 第 5 节）——详情是单一事实源，
@@ -152,7 +159,16 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
       if (run !== generation) return false
       followUpReminder.value = null; followUpResponse.value = null
       messages.value = []; addMessage('user', value.episode.complaint_text)
-      applyDetail(value); openWorkspace()
+      // 契约 #7：详情带回问诊轮次，按顺序重放追问与回答，重开历史不再只剩首句描述；
+      // 老 stub/老数据没有 turns 时保持现状
+      if (Array.isArray(value.turns)) {
+        value.turns.forEach((turn: EpisodeTurn) => {
+          if (turn.question) addMessage('assistant', turn.question)
+          const text = answerCopy(turn.action, turn.text ?? '')
+          if (text) addMessage('user', text)
+        })
+      }
+      clearTransientNotice(); applyDetail(value); openWorkspace()
       return true
     } catch (cause) { if (run === generation) error.value = message(cause); return false }
     finally { if (run === generation) pending.value = false }
@@ -160,6 +176,8 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   async function runStream(action: (onEvent: (event: EpisodeStreamEvent) => void) => Promise<void>) {
     const run = ++generation
     pending.value = true; error.value = ''; stage.value = '正在连接服务…'
+    // 新一轮的 notice 由本轮事件重新给出，上一轮的修订提示不能留到这一轮
+    clearTransientNotice()
     try {
       await auth.ensureFreshSession()
       if (run !== generation) return
@@ -238,7 +256,7 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
       error.value = '请写下回答，或选择不知道。'; return
     }
     // 契约第 3 节：对话里显示「我不清楚」「已跳过此问」，都不转成「没有」
-    addMessage('user', action === 'answer' ? (text ?? answerText.value).trim() : action === 'unknown' ? '我不清楚' : '已跳过此问')
+    addMessage('user', answerCopy(action, text ?? answerText.value))
     const id = episodeId.value
     const questionId = question.question_id
     pendingQuestion.value = null

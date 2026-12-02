@@ -44,6 +44,14 @@ export interface PendingQuestion {
 
 export type AnswerAction = 'answer' | 'unknown' | 'skip'
 
+/** 详情带回来的问诊轮次，用于重开历史时按顺序重放对话（无 turns 的老数据照旧只显示首句描述） */
+export interface EpisodeTurn {
+  kind: 'clarify' | 'supplement'
+  question: string | null
+  action: AnswerAction
+  text: string
+}
+
 /** 危机处置载荷：固定文案与求助渠道，无分诊段落（issue #23 第 6 节） */
 export interface SafetyPayload {
   kind: 'crisis'
@@ -66,6 +74,8 @@ export interface EpisodeDetail {
     revision?: number
   }
   result: EpisodeResult | null
+  /** 问诊轮次：后端按时间顺序下发，前端据此重放历史对话 */
+  turns?: EpisodeTurn[]
   clarify: {
     asked_count: number
     limit: number
