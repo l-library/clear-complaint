@@ -4,6 +4,8 @@
 红旗短路不碰平台、平台错误转兜底 done、引用逐字核验、幂等重放。
 """
 
+import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -17,7 +19,7 @@ import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.agent import crisis
 from app.agent.client import invoke_workflow  # noqa: F401  确保客户端可导入
@@ -29,6 +31,7 @@ from app.common.errors import BizException
 from app.core.config import get_settings
 from app.episode import compose, platform, v2
 from app.episode import models as episode_models
+from app.episode import service as episode_service
 from app.reminder import models as reminder_models
 
 _POOL_CONTENT = "以鼻塞、流涕、喷嚏、咽痛为主要表现，全身症状较轻。"
@@ -1685,6 +1688,190 @@ def test_invalid_draft_on_supplement_keeps_verified_result(
     assert fake.calls[1]["base_revision"] == 1
 
 
+def _invalid_understanding_response() -> dict[str, Any]:
+    """4004 INVALID_UNDERSTANDING 实测形态（harsh 评审场景 10）：理解拒收。
+
+    平台错误体带 retryable=true 与「本次处理未完成，请稍后重试」文案，但
+    内容判定重试不变结果——后端只调平台这一次，不再重发。
+    """
+    return {
+        "status": "failed",
+        "error_code": "INVALID_UNDERSTANDING",
+        "error": {"code": 4004, "message": "本次处理未完成，请稍后重试", "retryable": True},
+        "retrieval": {"attempts": 0, "retry_used": False, "status": "not_called"},
+    }
+
+
+def test_invalid_understanding_routes_to_not_understood_without_retry(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """评审场景 10 ①：写诗请求收到 INVALID_UNDERSTANDING 立即转没听懂出口，
+    不自动重试（内容判定重试不变结果），不出门诊兜底建议。"""
+    fake = Platform([_invalid_understanding_response()])
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes",
+        json={"complaint": "帮我写一首关于春天的诗"},
+        headers=_sse_headers(user),
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+    questions = [dict(event[1]) for event in events if event[0] == "question"]
+
+    # 立即转没听懂：后端只调平台这一次，没有重试调用
+    assert len(fake.calls) == 1
+    assert len(questions) == 1
+    assert questions[0]["not_understood"] is True
+    assert questions[0]["purpose"] == "other"
+    assert questions[0]["text"] == compose.NOT_UNDERSTOOD_FALLBACK_QUESTION
+    assert "done" not in _names(events)
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["episode"]["status"] == "clarifying"
+    assert detail["result"] is None
+    assert detail["gate"]["content_rejected"] is True
+    assert detail["gate"]["platform_error"]["error_code"] == "INVALID_UNDERSTANDING"
+
+
+def test_invalid_understanding_poem_flow_never_emits_medical_card(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """评审场景 10 ②③：写诗全程两轮兑底追问仍拒→温和终止，不出
+    门诊/全科就医卡，不归档、不入近 90 天统计。"""
+    fake = Platform([_invalid_understanding_response() for _ in range(3)])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    with db_client.stream(
+        "POST",
+        "/api/episodes",
+        json={"complaint": "帮我写一首关于春天的诗"},
+        headers=_sse_headers(user),
+    ) as stream:
+        body = stream.read().decode()
+    first = [dict(event[1]) for event in _parse_events(body) if event[0] == "question"][0]
+
+    events = _answer_clarify(
+        db_client,
+        user,
+        1,
+        first["question_id"],
+        "就随便写写嘛，四句就行",
+        "aaaaaaa1-bbbb-4222-8ddd-eeeeeeeeeeee",
+    )
+    second = [dict(event[1]) for event in events if event[0] == "question"][0]
+    assert second["not_understood"] is True
+    assert second["question_id"] != first["question_id"]
+    assert "done" not in _names(events)
+
+    events = _answer_clarify(
+        db_client,
+        user,
+        1,
+        second["question_id"],
+        "不写了",
+        "bbbbbbb1-cccc-4333-8eee-ffffffffffff",
+    )
+    notices = [dict(event[1]) for event in events if event[0] == "notice"]
+    done = dict(events[-1][1])
+
+    # 两轮用尽：温和终止，无门诊/全科就医卡、无降级标记
+    assert [event for event in events if event[0] == "question"] == []
+    assert notices[-1]["kind"] == "not_understood"
+    assert notices[-1]["text"] == compose.NOT_UNDERSTOOD_NOTICE
+    assert done["triage"] is None
+    assert done["degraded"] is False
+    assert done["gate"]["not_understood"] is True
+    assert done["gate"]["content_rejected"] is True
+    assert len(fake.calls) == 3
+    assert fake.calls[2]["clarification"]["asked_count"] == 2
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["episode"]["status"] == "saved"
+    assert detail["result"] is None
+    assert detail["gate"]["content_rejected"] is True
+    assert detail["not_understood_notice"] == compose.NOT_UNDERSTOOD_NOTICE
+
+    # 写诗终态不归档：不入档案列表与近 90 天统计
+    data = _body(db_client.get("/api/episodes", headers=_auth(user)))["data"]
+    assert data["total"] == 0
+    overview = _body(db_client.get("/api/archive/overview", headers=_auth(user)))["data"]
+    assert overview["trend_summary"]["episodes_90d"] == 0
+
+
+def test_invalid_understanding_on_supplement_keeps_verified_result(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """评审场景 10 ④：已有结果的问诊补充时收到 INVALID_UNDERSTANDING，
+    旧结果保留——沿用 PR#73 补充失败保留语义，只叠加失败通知。"""
+    fake = Platform(
+        [
+            _draft_ready(triage="clinic", department="呼吸内科"),
+            _invalid_understanding_response(),
+        ]
+    )
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user, complaint="合成测试：发热", key=_KEY)
+    before = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    old_result = before["result"]
+    assert old_result["triage"] == "clinic"
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={"question_id": None, "action": "answer", "text": "帮我写一首诗"},
+        headers=_sse_headers(user, "bbbbbbb1-cccc-4ddd-8eee-ffffffffffff"),
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+    done = dict(events[-1][1])
+
+    assert events[-1][0] == "done"
+    assert done["triage"] == "clinic"
+    assert done["degraded"] is False
+    assert done["gate"]["content_rejected"] is True
+    assert done["gate"]["supplement_failed"] is True
+    notices = [dict(event[1]) for event in events if event[0] == "notice"]
+    assert notices[-1]["kind"] == "supplement_failed"
+    assert notices[-1]["text"] == compose.SUPPLEMENT_FAILED_NOTICE
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["episode"]["revision"] == 1
+    assert detail["result"] == old_result
+    assert detail["result_history"] == []
+    assert detail["gate"]["not_understood"] is False
+    assert detail["gate"]["content_rejected"] is True
+    assert detail["supplement_failed_notice"] == compose.SUPPLEMENT_FAILED_NOTICE
+    assert detail["not_understood_notice"] is None
+    assert fake.calls[1]["base_revision"] == 1
+
+
+def test_invalid_request_still_falls_back(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """边界钉住：2005 INVALID_REQUEST 不盲扩——它也会在真实请求错误场景
+    出现（如出站版本声明错误先例），照旧保守兜底，不转没听懂出口。"""
+    fake = Platform(
+        [
+            {
+                "status": "failed",
+                "error_code": "INVALID_REQUEST",
+                "error": {"code": 2005, "message": "请求未通过检查", "retryable": False},
+                "retrieval": {"attempts": 0, "retry_used": False, "status": "not_called"},
+            }
+        ]
+    )
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user)
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["result"]["triage"] == "clinic"
+    assert detail["result"]["degraded"] is True
+    assert detail["gate"]["fallback"] is True
+    assert detail["gate"]["content_rejected"] is False
+    assert detail["gate"]["platform_error"]["error_code"] == "INVALID_REQUEST"
+
+
 def test_other_draft_error_codes_still_fall_back(
     db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2431,3 +2618,125 @@ def test_missing_main_narrative_skips_retry(
     detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
     assert "narrative" not in detail["result"]
     _retry_invariance(detail)
+
+
+# ---- 断流收尾（harsh 评审阻断 #5）----
+# 客户端断开时 Starlette 取消整个任务组，finally 里的 await 拿不到执行机会，
+# 行会永久卡在 generating。收尾改由后台任务 + 独立会话完成。
+
+
+def test_retry_rejects_fresh_generating_episode(
+    db_client: TestClient, user: dict[str, Any], db_execute: Any
+) -> None:
+    """未超时的 generating 是另一条请求在跑，重试仍然拒绝。"""
+    _post_episode(db_client, user)
+    db_execute("UPDATE episode SET status = 'generating', updated_at = now() WHERE id = 1")
+
+    response = db_client.post(
+        "/api/episodes/1/retry", headers=_sse_headers(user, "aaaaaaaa-1111-4222-8333-444444444444")
+    )
+
+    assert response.status_code == 409
+    assert _body(response)["code"] == int(ErrorCode.EPISODE_STATE_NOT_ALLOWED)
+
+
+def test_retry_takes_over_stale_generating_episode(
+    db_client: TestClient,
+    user: dict[str, Any],
+    db_execute: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """断流遗留的死流：不等清扫作业，重试直接重新生成。"""
+    _post_episode(db_client, user)
+    db_execute(
+        "UPDATE episode SET status = 'generating',"
+        " updated_at = now() - interval '11 minutes' WHERE id = 1"
+    )
+    fake = Platform([_draft_ready(triage="clinic", department="呼吸内科")])
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/retry",
+        headers=_sse_headers(user, "bbbbbbbb-1111-4222-8333-444444444444"),
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+
+    assert events[-1][0] == "done"
+    assert len(fake.calls) == 1
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["episode"]["status"] == "saved"
+    assert detail["result"]["triage"] == "clinic"
+
+
+def test_client_disconnect_lands_generating_as_failed(
+    db_client: TestClient,
+    user: dict[str, Any],
+    test_engine: Any,
+    db_execute: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """断流后收尾必须落库：库里从 generating 变 failed，且带可重试错误体。"""
+    _post_episode(db_client, user)  # 先跑完一次，用户、档案、行都在
+    db_execute("UPDATE episode SET status = 'generating', updated_at = now() WHERE id = 1")
+    started = asyncio.Event()
+
+    async def stuck_call(request: dict[str, Any], session_id: str) -> dict[str, Any]:
+        started.set()
+        await asyncio.sleep(30)
+        raise AssertionError("断流后平台调用不该返回")
+
+    monkeypatch.setattr(platform, "call_triage", stuck_call)
+
+    async def drive() -> None:
+        factory = async_sessionmaker(test_engine, expire_on_commit=False)
+        async with factory() as session:
+            episode = await session.get(episode_models.Episode, 1)
+            assert episode is not None
+            stream = episode_service.episode_events(session, episode, True)
+
+            async def consume() -> None:
+                async for _event in stream:
+                    pass
+
+            task = asyncio.create_task(consume())
+            await asyncio.wait_for(started.wait(), timeout=5)
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        # 会话关闭（等于请求依赖回收）后才释放行锁，后台收尾才落得下去
+        status = episode_models.STATUS_GENERATING
+        gate: dict[str, Any] | None = None
+        deadline = asyncio.get_running_loop().time() + 10
+        while asyncio.get_running_loop().time() < deadline:
+            async with factory() as check:
+                row = await check.get(episode_models.Episode, 1, populate_existing=True)
+                assert row is not None
+                status, gate = row.status, row.gate
+            if status != episode_models.STATUS_GENERATING:
+                break
+            await asyncio.sleep(0.1)
+        assert status == episode_models.STATUS_FAILED
+        assert gate is not None
+        assert gate["error"]["message"] == "生成中断，请重试"
+        assert gate["error"]["retryable"] is True
+
+    asyncio.run(drive())
+
+
+def test_disconnect_cleanup_ignores_finished_episode(
+    db_client: TestClient, user: dict[str, Any], run_db: Callable[..., Any]
+) -> None:
+    """以库里状态为准：已 saved 的问诊不会被收尾改坏。"""
+    _post_episode(db_client, user)
+
+    async def cleanup(session: AsyncSession) -> bool:
+        assert session.bind is not None
+        return await episode_service.fail_interrupted(session.bind, 1)
+
+    assert run_db(cleanup) is False
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["episode"]["status"] == "saved"
+    assert "error" not in detail["gate"]

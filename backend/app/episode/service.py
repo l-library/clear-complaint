@@ -18,7 +18,7 @@ from uuid import UUID
 from fastapi import Depends
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.account.models import Profile
 from app.agent import crisis, doc_titles, frozen, narrative, narrative_client, redflag
@@ -47,6 +47,11 @@ logger = logging.getLogger(__name__)
 HEARTBEAT_SECONDS = 15
 REPLAY_WAIT_SECONDS = 60
 IDEMPOTENCY_WINDOW = timedelta(minutes=30)
+# 断流遗留的 generating 多久算死掉：正常生成实测 15–30 秒，10 分钟留足余量。
+# 客户端断开时由 fail_interrupted 当场收尾，这个阈值只兜进程重启这类收尾也丢的情况。
+GENERATING_STALE_SECONDS = 600
+# 收尾任务持引用：create_task 的返回值没人接会被 GC 掉，任务集合在完成时自清
+_INTERRUPTED_TASKS: set[asyncio.Task[bool]] = set()
 # PR-C：平台判 not_understood 且不发问时，后端兑底追问最多两轮，额度照记
 NOT_UNDERSTOOD_FALLBACK_ROUNDS = 2
 # 未听懂终态不算一次完成的问诊（PR-C 裁决）：不进近 90 天统计与档案列表。
@@ -337,7 +342,9 @@ async def retry_episode(
     session: AsyncSession, user_id: int, episode_id: int, key: str
 ) -> tuple[Episode, bool]:
     episode = await _load_owned(session, user_id, episode_id)
-    if episode.status != STATUS_FAILED:
+    # 断流遗留的 generating 按失败处理：用户重开时看到的是一条死流，不该等到
+    # 清扫作业才给出重试出口。未超时的 generating 是另一条请求在跑，仍拒绝。
+    if episode.status != STATUS_FAILED and not _stale_generating(episode):
         raise BizException(ErrorCode.EPISODE_STATE_NOT_ALLOWED)
 
     fingerprint = _fingerprint({"retry": True})
@@ -501,12 +508,51 @@ async def episode_events(
             session, episode, int(ErrorCode.INTERNAL_ERROR), "服务异常", retryable=True
         )
     finally:
-        if episode.status == STATUS_GENERATING:
-            episode.status = STATUS_FAILED
-            try:
-                await session.commit()
-            except Exception:  # noqa: BLE001 - 断流收尾尽力而为
-                await session.rollback()
+        if session.bind is not None:
+            task = asyncio.create_task(fail_interrupted(session.bind, episode.id))
+            _INTERRUPTED_TASKS.add(task)
+            task.add_done_callback(_INTERRUPTED_TASKS.discard)
+            # shield：取消继续向上传播，落库在后台任务里跑完
+            await asyncio.shield(task)
+
+
+async def fail_interrupted(bind: AsyncEngine | AsyncConnection, episode_id: int) -> bool:
+    """把悬空的 generating 落成 failed，返回是否真的改了状态。
+
+    客户端断开时 Starlette 取消整个任务组，`finally` 里的任何 await 都直接
+    抛 CancelledError——调用方会话的 commit 拿不到执行机会，行就永久卡在
+    generating（重开只有旧结果，提交/重试/恢复全 409）。所以收尾另开一个
+    会话，由后台任务跑完，取消照旧向上传播。
+
+    以库里状态为准：正常完成的问诊已落 saved，这里什么都不做。
+    """
+    maker = async_sessionmaker(bind, expire_on_commit=False)
+    async with maker() as session:
+        episode = await session.get(Episode, episode_id)
+        if episode is None or episode.status != STATUS_GENERATING:
+            return False
+        episode.status = STATUS_FAILED
+        gate = dict(episode.gate or {})
+        gate["error"] = interrupted_error()
+        episode.gate = gate
+        await session.commit()
+        return True
+
+
+def _stale_generating(episode: Episode) -> bool:
+    """这条 generating 是否已是死流（断流收尾也丢了、只等清扫）。"""
+    return episode.status == STATUS_GENERATING and episode.updated_at < (
+        now_shanghai() - timedelta(seconds=GENERATING_STALE_SECONDS)
+    )
+
+
+def interrupted_error() -> dict[str, object]:
+    """断流收尾记在 gate 上的错误体（与 _fail 同构，恢复时给前端可重试出口）。"""
+    return {
+        "code": int(ErrorCode.AGENTARTS_TIMEOUT),
+        "message": "生成中断，请重试",
+        "retryable": True,
+    }
 
 
 async def _fail(
@@ -787,14 +833,24 @@ async def _dispatch_v2(
         gate["retrieval"] = retrieval
     if platform_error:
         gate["platform_error"] = platform_error
-    if platform_error is not None and platform_error.get("error_code") == "INVALID_DRAFT":
-        # 用户裁决（审计问题 2）：4004 INVALID_DRAFT 是内容判定（输入不是
-        # 医疗主诉），不是服务故障——按没听懂出口处理，不出门诊兜底建议。
-        # 只认 INVALID_DRAFT：EMPTY_MODEL_OUTPUT / INVALID_RETRIEVAL_OUTPUT
-        # 等其它 4004 变体是生成故障，传输层 4001–4003 不经此分支，照旧兜底。
+    if platform_error is not None and platform_error.get("error_code") in {
+        "INVALID_DRAFT",
+        "INVALID_UNDERSTANDING",
+    }:
+        # 用户裁决（审计问题 2）：4004 INVALID_DRAFT 与 INVALID_UNDERSTANDING
+        # 都是内容判定（输入不是医疗主诉），不是服务故障——按没听懂出口处理，
+        # 不出门诊兜底建议；内容判定重试不变结果，本层只调平台这一次，不再
+        # 重发。只认这两个码：EMPTY_MODEL_OUTPUT / INVALID_RETRIEVAL_OUTPUT
+        # 等其它 4004 变体是生成故障；2005 INVALID_REQUEST 也会在真实请求
+        # 错误场景出现（如出站版本声明错误先例），照旧兜底；传输层 4001–4003
+        # 不经此分支，照旧兜底。
         gate["content_rejected"] = True
         episode.gate = gate
-        logger.warning("平台内容拒收 INVALID_DRAFT episode_id=%s 转没听懂出口", episode.id)
+        logger.warning(
+            "平台内容拒收 %s episode_id=%s 转没听懂出口",
+            platform_error.get("error_code"),
+            episode.id,
+        )
         async for event in _not_understood(session, episode):
             yield event
         return
