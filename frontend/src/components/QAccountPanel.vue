@@ -31,7 +31,6 @@
           <view><label class="live-label" for="profile-height">身高（cm）</label><input id="profile-height" v-model="measurements.height_cm" class="live-input" type="digit" :disabled="busy || !measurementsLoaded" placeholder="选填" /></view>
           <view><label class="live-label" for="profile-weight">体重（kg）</label><input id="profile-weight" v-model="measurements.weight_kg" class="live-input" type="digit" :disabled="busy || !measurementsLoaded" placeholder="选填" /></view>
         </view>
-        <text v-if="hasSavedMeasurements" class="live-full live-muted">身高和体重留空时保留原记录。</text>
         <view class="live-full"><text class="live-label">既往情况</text><picker :range="factLabels" :value="form.conditionState" @change="form.conditionState = Number($event.detail.value)"><view class="live-select">{{ factLabels[form.conditionState] }}</view></picker><input v-if="form.conditionState === 2" v-model="form.conditions" class="live-input fact-input" aria-label="既往情况，使用逗号分隔" placeholder="使用逗号分隔" /></view>
         <view class="live-full"><text class="live-label">过敏情况</text><picker :range="factLabels" :value="form.allergyState" @change="form.allergyState = Number($event.detail.value)"><view class="live-select">{{ factLabels[form.allergyState] }}</view></picker><input v-if="form.allergyState === 2" v-model="form.allergies" class="live-input fact-input" aria-label="过敏情况，使用逗号分隔" placeholder="使用逗号分隔" /></view>
         <view class="live-full"><label class="live-label" for="condition-note">既往情况备注（选填）</label><textarea id="condition-note" v-model="form.condition_note" class="live-textarea" maxlength="1000" /></view>
@@ -75,7 +74,7 @@ const workspace = useLiveWorkspaceStore()
 const modes = [{ id: 'login', title: '登录' }, { id: 'register', title: '注册' }]
 const mode = ref('login'), phone = ref(''), password = ref('')
 const editor = useProfileDraftStore()
-const { form, measurements, savedMeasurements, measurementsLoaded, busy, error, notice, editing } = storeToRefs(editor)
+const { form, measurements, measurementsLoaded, busy, error, notice, editing } = storeToRefs(editor)
 const privacy = ref<PrivacyMeta | null>(null), consent = ref<ConsentRecord | null>(null)
 // 隐私政策读取失败单独占位，不灌进共享的 error（那是档案保存的报错位）
 const privacyError = ref('')
@@ -83,8 +82,6 @@ const privacyAccepted = ref(false), sensitiveAccepted = ref(false), dangerOpen =
 const sexes: Sex[] = ['male', 'female', 'undisclosed'], sexLabels = ['男', '女', '不便透露'], factLabels = ['未告知', '明确没有', '填写已知情况']
 const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
 const sexIndex = computed(() => sexes.indexOf(form.value.sex as Sex))
-// 「留空保留原记录」只在确有原记录时成立，首次建档的空白表单不该出现这句
-const hasSavedMeasurements = computed(() => measurementsLoaded.value && Boolean(savedMeasurements.value.height_cm || savedMeasurements.value.weight_kg))
 watch(() => workspace.patientProfile, (profile) => editor.hydrate(profile), { immediate: true })
 watch(() => auth.user?.id, () => { password.value = ''; consent.value = null; downloadUrl.value = ''; confirmation.value = ''; notice.value = ''; editing.value = false; void loadConsent(); void loadMeasurements() })
 async function loadConsent() { const owner = auth.user?.id; if (auth.isLoggedIn) { try { const record = await getConsentRecord(); if (owner === auth.user?.id) consent.value = record } catch (cause) { if (owner === auth.user?.id) error.value = cause instanceof Error ? cause.message : '隐私记录读取失败' } } }

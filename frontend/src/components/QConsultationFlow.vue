@@ -37,17 +37,14 @@
       <text class="live-preserve">{{ workspace.notice.text }}</text>
     </view>
     <view v-if="workspace.result" class="live-card result-card">
-      <text v-if="workspace.result.degraded || workspace.detail?.gate?.fallback" class="live-notice" role="status">智能生成未完成，当前提供保守的就医建议。</text>
       <!-- N4 叙述层（docs/narrative-layer.md）：平台生成、后端断言后已校验的沟通原文，作为主声部置于表单段上方；
-           标签与已核验的结构化节区分，缺席时整个元素不渲染，表单照常 -->
-      <view v-if="workspace.narrative" class="narrative-block"><text class="narrative-tag">沟通说明</text><text class="narrative">{{ workspace.narrative }}</text></view>
+           缺席时整个元素不渲染，表单照常 -->
+      <view v-if="workspace.narrative" class="narrative-block"><text class="narrative">{{ workspace.narrative }}</text></view>
       <view class="live-row"><text class="live-subtitle">就医建议</text><text class="triage-badge" :class="{ emergency: workspace.result.triage === 'emergency' }">{{ workspace.result.triage_label }}</text></view>
       <text class="urgency">{{ workspace.result.urgency_note }}</text>
       <view class="result-section"><text class="live-label">建议科室</text><text>{{ workspace.result.department_primary }}<text v-if="workspace.result.department_secondary"> / {{ workspace.result.department_secondary }}</text></text></view>
-      <view class="result-section" :class="{ empty: !hasEvidence }"><text class="live-label">可能相关情况与依据</text><template v-if="workspace.result.conditions.length"><view v-for="condition in workspace.result.conditions" :key="condition.name" class="condition"><text>{{ condition.name }}</text><text v-if="!condition.evidence.length" class="live-muted condition-unverified">这次没有核验到可引用的资料依据。</text><view v-for="(evidence, index) in condition.evidence" :key="index" class="evidence"><text class="live-preserve">{{ evidence.quote }}</text><text class="live-muted">{{ evidence.doc_title }}</text></view></view></template><text v-else-if="workspace.notice?.kind === 'out_of_coverage'" class="live-notice" role="status">{{ workspace.notice.text }}</text><text v-else class="live-muted">这次没有核验到可引用的资料依据。</text></view>
-      <view v-for="section in prepSections" :key="section.key" class="result-section"><text class="live-label">{{ section.title }}</text><text v-for="(item, index) in workspace.result.prep[section.key]" :key="index" class="prep-item">{{ item }}</text><text v-if="!workspace.result.prep[section.key].length" class="live-muted">暂无额外准备项</text></view>
-      <text v-if="workspace.result.triage !== 'emergency'" class="live-muted">按建议就诊前会收到提醒；时间可在健康计划里查看和调整。</text>
-      <text class="live-muted">继续补充新的情况会更新这份建议；想换个问题，点左侧“新建问诊”。</text>
+      <view class="result-section"><text class="live-label">可能相关情况与依据</text><template v-if="workspace.result.conditions.length"><view v-for="condition in workspace.result.conditions" :key="condition.name" class="condition"><text>{{ condition.name }}</text><view v-for="(evidence, index) in condition.evidence" :key="index" class="evidence"><text class="live-preserve">{{ evidence.quote }}</text><text class="live-muted">{{ evidence.doc_title }}</text></view></view></template><text v-else-if="workspace.notice?.kind === 'out_of_coverage'" class="live-notice" role="status">{{ workspace.notice.text }}</text></view>
+      <view v-for="section in prepSections" :key="section.key" class="result-section"><text class="live-label">{{ section.title }}</text><text v-for="(item, index) in workspace.result.prep[section.key]" :key="index" class="prep-item">{{ item }}</text></view>
     </view>
     <view v-if="workspace.notice && workspace.notice.kind === 'not_understood' && !workspace.result" class="live-card">
       <text class="live-subtitle">这次没太听懂你的描述</text>
@@ -63,11 +60,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
 import { activateButton } from '@/components/buttonKeyboard'
 import { useLiveWorkspaceStore } from '@/stores/liveWorkspace'
 const workspace = useLiveWorkspaceStore()
-const hasEvidence = computed(() => Boolean(workspace.result?.conditions.some((condition) => condition.evidence.length)))
 const followUpQuestions = [
   { field: 'relieved', text: '症状是否缓解？', options: [{ value: 'yes', text: '已缓解' }, { value: 'no', text: '未缓解' }, { value: 'worse', text: '加重' }] },
   { field: 'visited', text: '是否已经就诊？', options: [{ value: 'yes', text: '是' }, { value: 'no', text: '否' }] },
@@ -90,13 +85,9 @@ const prepSections = [{ key: 'bring', title: '就医携带' }, { key: 'describe'
 .triage-badge.emergency { background: #fff0ed; color: #aa3d31; }
 .urgency { display: block; margin: 10px 0 20px; font-size: 14px; }
 .narrative-block { margin: 0 0 22px; padding: 14px 16px; border-left: 3px solid #d9e5ff; border-radius: 0 14px 14px 0; background: #f7faff; }
-.narrative-tag { display: block; margin-bottom: 8px; color: #2463eb; font-size: 11px; letter-spacing: 2px; }
 .narrative { display: block; font-size: 16px; line-height: 2; white-space: pre-wrap; overflow-wrap: anywhere; }
 .result-section { margin: 24px 0; padding-left: 12px; border-left: 2px solid #e4e4df; }
-.result-section::before { content: '已核验'; display: block; width: max-content; margin-bottom: 7px; padding: 1px 8px; border-radius: 10px; background: #f0f5ff; color: #2463eb; font-size: 10px; line-height: 1.7; }
-.result-section.empty::before { display: none; }
 .condition { margin-top: 13px; }
-.condition-unverified { margin-top: 7px; }
 .evidence { margin: 10px 0; padding: 12px 14px; border-left: 2px solid #d9e5ff; background: #fafbff; font-size: 13px; line-height: 1.9; }
 .evidence .live-muted { margin-top: 7px; }
 .prep-item { display: block; margin-top: 7px; font-size: 14px; }
