@@ -124,6 +124,7 @@
             <view v-if="!store.accountOpen" class="context-column">
               <view class="context-heading"><text>纠偏与评估</text></view>
               <QEpisodeReview :detail="store.detail" :pending="pending" />
+              <QSystemEvaluation />
             </view>
           </view>
         </view>
@@ -150,6 +151,7 @@ import QHealthPlans from '@/components/QLivePlans.vue'
 import QDailyReport from '@/components/QDailyReport.vue'
 import QAccountPanel from '@/components/QAccountPanel.vue'
 import QEpisodeReview from '@/components/QEpisodeReview.vue'
+import QSystemEvaluation from '@/components/QSystemEvaluation.vue'
 import QConsultationFlow from '@/components/QConsultationFlow.vue'
 import QMessageTransition from '@/components/QMessageTransition.vue'
 import { useLiveWorkspaceStore, type WorkspaceTab } from '@/stores/liveWorkspace'

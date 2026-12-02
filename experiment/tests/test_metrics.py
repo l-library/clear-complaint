@@ -38,6 +38,17 @@ def test_consistency_ignores_the_baseline_itself() -> None:
     assert metrics.consistency(records, "department") == 1.0
 
 
+def test_clarification_consistency_compares_trigger_state_to_v1() -> None:
+    records = [
+        _record("c1", "V1", "A0", "m", None, None, status="clarification"),
+        _record("c1", "V2", "A0", "m", None, None, status="clarification"),
+        _record("c1", "V3", "A0", "m", "clinic", "呼吸内科", status="ok"),
+        _record("c1", "V4", "A0", "m", None, None, status="parse_error"),
+    ]
+
+    assert metrics.consistency(records, "clarification") == 0.5
+
+
 def test_units_without_a_level_leave_the_denominator() -> None:
     """澄清会让单元没有档位；剔除分母同时另报有效率，否则一致率会虚高。"""
     records = [

@@ -30,6 +30,7 @@ class Summary:
     model: str
     triage_consistency: float
     department_consistency: float
+    clarification_consistency: float
     units: int
     effective_units: int
     clarification_rate: float
@@ -68,6 +69,14 @@ def _department(record: dict[str, object]) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _clarification(record: dict[str, object]) -> bool | None:
+    """只把明确成功或进入澄清的单元放进比较，失败/非法输出不参与。"""
+    status = record.get("status")
+    if status not in {"ok", "clarification"}:
+        return None
+    return status == "clarification"
+
+
 def _names(record: dict[str, object]) -> list[str]:
     value = record.get("kept_conditions")
     return [str(item) for item in value] if isinstance(value, list) else []
@@ -78,10 +87,12 @@ def _deleted(record: dict[str, object]) -> int:
     return value if isinstance(value, int) else 0
 
 
-def consistency(records: list[dict[str, object]], field: str) -> float:
-    """同臂内，各变体与 V1 一致的比例。V1 与自己天然一致，不计入分母。"""
-    pick = _triage if field == "triage" else _department
-    groups: dict[tuple[str, str, str], dict[str, str | None]] = defaultdict(dict)
+def consistency_counts(
+    records: list[dict[str, object]], field: str
+) -> tuple[int, int]:
+    """返回同臂内各变体与 V1 的一致数和可比较数。"""
+    pick = _triage if field == "triage" else _clarification if field == "clarification" else _department
+    groups: dict[tuple[str, str, str], dict[str, object | None]] = defaultdict(dict)
     for record in records:
         key = (str(record["arm"]), str(record["model"]), str(record["case_id"]))
         groups[key][str(record["variant"])] = pick(record)
@@ -99,6 +110,12 @@ def consistency(records: list[dict[str, object]], field: str) -> float:
                 continue
             total += 1
             matched += int(value == base)
+    return matched, total
+
+
+def consistency(records: list[dict[str, object]], field: str) -> float:
+    """同臂内，各变体与 V1 一致的比例。V1 与自己天然一致，不计入分母。"""
+    matched, total = consistency_counts(records, field)
     return matched / total if total else float("nan")
 
 
@@ -183,6 +200,7 @@ def summary(
                 model=model,
                 triage_consistency=consistency(subset, "triage"),
                 department_consistency=consistency(subset, "department"),
+                clarification_consistency=consistency(subset, "clarification"),
                 units=units,
                 effective_units=with_triage,
                 clarification_rate=clarification / units if units else float("nan"),
@@ -209,13 +227,13 @@ def summarise(records: list[dict[str, object]], gold: dict[str, list[str]] | Non
     rows = summary(records, gold)
 
     print(
-        "| 臂 | 模型 | 片段数 | 有效率 | 档位一致率 | 科室一致率 | 澄清率 | 引用通过 | 红旗漏检 |"
-    )
-    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+        "| 臂 | 模型 | 片段数 | 有效率 | 澄清触发一致率 | 档位一致率 | 科室一致率 | 澄清率 | 引用通过 | 红旗漏检 |"
+        )
+    print("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for row in rows:
         print(
             f"| {row.arm} | {row.model} | {row.units} | {row.effective_units / row.units:.2f} | "
-            f"{row.triage_consistency:.2f} | {row.department_consistency:.2f} | "
+            f"{row.clarification_consistency:.2f} | {row.triage_consistency:.2f} | {row.department_consistency:.2f} | "
             f"{row.clarification_rate:.2f} | {row.citation_pass_rate:.2f} | "
             f"{row.redflag_miss_rate:.2f} |"
         )

@@ -24,7 +24,7 @@ function loader(overrides = {}, globals = {}) {
     if (name === 'pinia') return pinia
     if (!name.startsWith('@/')) return require(name)
     if (name.endsWith('.json')) return { default: JSON.parse(readFileSync(new URL(name.slice(2), src), 'utf8')) }
-    if (name.endsWith('.vue') && !['QWorkspace', 'QLiveArchive', 'QLivePlans', 'QDailyReport', 'QAccountPanel', 'QCityPicker', 'QEpisodeReview', 'QConsultationFlow'].some((component) => name === `@/components/${component}.vue`)) return {}
+    if (name.endsWith('.vue') && !['QWorkspace', 'QLiveArchive', 'QLivePlans', 'QDailyReport', 'QAccountPanel', 'QCityPicker', 'QEpisodeReview', 'QConsultationFlow', 'QSystemEvaluation'].some((component) => name === `@/components/${component}.vue`)) return {}
     if (cache.has(name)) return cache.get(name)
     let url = new URL(name.slice(2) + (name.endsWith('.vue') ? '' : '.ts'), src)
     if (!existsSync(url)) url = new URL(name.slice(2) + '/index.ts', src)
@@ -775,7 +775,16 @@ dailyScope.stop()
 assert.match(await renderComponent('QDailyReport', {}, {
   '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => ({ auth: { isLoggedIn: false }, activeTab: 'daily', accountOpen: false }) },
   '@/api/daily': {},
-}), /登录后查看每日小结/)
+}), /登录后查看今天的小结/)
+const evaluationModules = loader()
+const evaluationComponent = evaluationModules('@/components/QSystemEvaluation.vue').default.setup({}, { expose() {} })
+assert.equal(evaluationComponent.expanded.value, false, 'System evaluation starts collapsed')
+assert.equal(evaluationComponent.evaluation.metrics.length, 3, 'System evaluation exposes three offline metrics')
+evaluationComponent.toggle()
+assert.equal(evaluationComponent.expanded.value, true, 'System evaluation can be expanded')
+const collapsedEvaluationHtml = await renderComponent('QSystemEvaluation')
+assert.match(collapsedEvaluationHtml, /系统评估/)
+assert.doesNotMatch(collapsedEvaluationHtml, /澄清触发一致性/, 'Collapsed system evaluation must not render metric rows')
 const navApp = setup('pages/chat/index')
 await navApp.store.initialize()
 assert.deepEqual(Array.from(navApp.component.navigationTabs, (tab) => tab.id), ['chat', 'archive', 'plans', 'daily'], 'The mobile navigation must expose all four workspace tabs')
@@ -791,4 +800,4 @@ for (const key of ['Enter', ' ', 'Tab']) keyboard.activateButton({ key, currentT
 control.disabled = true
 keyboard.activateButton({ key: 'Enter', currentTarget: control, preventDefault() {} })
 assert.equal(control.clicks, 2)
-console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion, supplement-failed and revision-updated cards, history turn replay, honest composer copy, zero-evidence line and disclaimer section, draft-keeping login, archive filters and pagination, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade.')
+console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion, supplement-failed and revision-updated cards, history turn replay, honest composer copy, zero-evidence line and disclaimer section, draft-keeping login, archive filters and pagination, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade, system evaluation toggle.')
