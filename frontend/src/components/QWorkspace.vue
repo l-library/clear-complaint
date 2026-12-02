@@ -579,7 +579,8 @@ button:active { transform: scale(.97); }
   .archive-link { display: none; }
   .small-primary { min-height: 36px; padding: 0 14px; font-size: 12px; line-height: 36px; }
   .icon-button { width: 34px; height: 36px; }
-  .landing-main { padding-top: 8vh; padding-bottom: 110px; }
+  /* 110px 是桌面页脚留白；手机上页脚只有一行合规入口，收起后三份文档链接才落在首屏内 */
+  .landing-main { padding-top: 8vh; padding-bottom: 70px; }
   .hero-mark { margin-bottom: 20px; }
   .landing-title { padding: 0 20px; font-size: clamp(30px, 8.6vw, 38px); line-height: 1.3; letter-spacing: .01em; }
   .intro-copy, .intro-detail { width: calc(100% - 64px); font-size: 14px; }
