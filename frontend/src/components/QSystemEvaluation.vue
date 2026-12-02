@@ -25,8 +25,8 @@
         <text>{{ evaluation.evaluated_at }}</text>
       </view>
       <text class="evaluation-sample">A-narr 实验臂 · {{ evaluation.sample_size }} 次运行</text>
-      <view v-for="metric in evaluation.metrics" :key="metric.key" class="evaluation-metric">
-        <view class="evaluation-metric-head">
+      <view class="evaluation-metrics">
+        <view v-for="metric in evaluation.metrics" :key="metric.key" class="evaluation-metric">
           <text class="evaluation-metric-label">{{ metric.label }}</text>
           <text class="evaluation-metric-value">{{ formatPercent(metric.value) }}</text>
         </view>
@@ -67,10 +67,10 @@ function formatPercent(value: number | null) {
 .evaluation-panel { margin-top: 10px; padding: 18px; border: 1px solid var(--glass-stroke, #e4e4df); border-radius: 16px; background: rgba(255, 255, 255, .7); }
 .evaluation-meta { display: flex; justify-content: space-between; gap: 10px; color: #70706a; font-size: 10px; }
 .evaluation-sample { display: block; margin-top: 5px; color: #70706a; font-size: 10px; }
-.evaluation-metric { margin-top: 12px; padding-top: 12px; border-top: 1px dashed #dce3dc; }
-.evaluation-metric-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.evaluation-metric-label { font-size: 13px; font-weight: 500; }
-.evaluation-metric-value { color: #2463eb; font-size: 22px; font-variant-numeric: tabular-nums; }
+.evaluation-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+.evaluation-metric { min-width: 0; padding: 10px 8px; border: 1px solid #dce3dc; border-radius: 10px; background: rgba(255, 255, 255, .55); }
+.evaluation-metric-label { display: block; min-height: 28px; font-size: 10px; line-height: 1.45; }
+.evaluation-metric-value { display: block; margin-top: 5px; color: #2463eb; font-size: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .evaluation-disclaimer { display: block; margin-top: 17px; padding-top: 13px; border-top: 1px dashed #dce3dc; color: #70706a; font-size: 10px; line-height: 1.7; }
 @media (max-width: 760px) {
   .evaluation-toggle { min-height: 64px; }
