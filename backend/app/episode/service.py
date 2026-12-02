@@ -22,10 +22,20 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.account.models import Profile
-from app.agent import crisis, doc_titles, frozen, narrative, narrative_client, population, redflag
+from app.agent import (
+    crisis,
+    doc_titles,
+    frozen,
+    narrative,
+    narrative_client,
+    population,
+    redflag,
+    vitals,
+)
 from app.agent.citation import Condition as CitationCondition
 from app.agent.citation import verify as verify_citations
 from app.agent.vocab import resolve as vocab_resolve
+from app.archive.models import Vital
 from app.common.clock import SHANGHAI, format_shanghai, now_shanghai
 from app.common.codes import ErrorCode
 from app.common.errors import BizException
@@ -174,9 +184,53 @@ def _build_env(profile: Profile, city_code: str | None) -> dict[str, object] | N
     }
 
 
-def _initial_gate(hits: list[redflag.Hit]) -> dict[str, object]:
+async def _vital_hits(session: AsyncSession, user_id: int) -> list[vitals.VitalHit]:
+    """最近 30 天的体征读数交给本地数值规则。
+
+    查询本身也按窗口收窄，避免每类体征把整本档案拉回来；窗口的判定权仍在
+    vitals.evaluate，这里只是同口径的取数。
+    """
+    now = now_shanghai()
+    rows = (
+        (
+            await session.execute(
+                select(Vital).where(
+                    Vital.user_id == user_id,
+                    Vital.measured_at >= now - vitals.WINDOW,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    readings = [
+        vitals.Reading(
+            kind=row.kind,
+            measured_at=row.measured_at,
+            systolic=row.systolic,
+            diastolic=row.diastolic,
+            pulse=row.pulse,
+        )
+        for row in rows
+    ]
+    return vitals.evaluate(readings, now)
+
+
+def _vital_alert(hit: vitals.VitalHit) -> dict[str, object]:
+    """gate 里的可审计记录：规则 id、测量时间与触发值（导出原样带出）。"""
+    return {
+        "rule_id": hit.rule_id,
+        "name": hit.name,
+        "kind": hit.kind,
+        "measured_at": format_shanghai(hit.measured_at),
+        "values": hit.values,
+    }
+
+
+def _initial_gate(hits: list[redflag.Hit], vital_hits: list[vitals.VitalHit]) -> dict[str, object]:
     return {
         "red_flags": [{"rule_id": hit.rule_id, "name": hit.name} for hit in hits],
+        "vital_alerts": [_vital_alert(hit) for hit in vital_hits],
         "citations_verified": 0,
         "citations_dropped": 0,
         "clarify_rounds": 0,
@@ -222,6 +276,7 @@ async def create_episode(
 
     profile = await _require_profile(session, user_id)
     hits = redflag.detect(text)
+    vital_hits = await _vital_hits(session, user_id)
     crisis_hits = crisis.detect(text)
 
     episode = Episode(
@@ -236,17 +291,18 @@ async def create_episode(
         raw_answers=[],
         understanding=None,
         clarify_state={"asked_count": 0, "skipped": False, "questions": {}},
-        gate=_initial_gate(hits),
+        gate=_initial_gate(hits, vital_hits),
         expires_at=now_shanghai() + timedelta(days=compose.EPISODE_RETENTION_DAYS),
     )
-    if hits:
+    if hits or vital_hits:
+        # 数值体征与词面红旗同一个出口：结论当场定死，不调模型
         episode.status = STATUS_READY
         episode.result = compose.red_flag_result()
     elif crisis_hits:
         _apply_crisis(episode, crisis_hits)
     session.add(episode)
     await session.commit()
-    if hits or crisis_hits:
+    if hits or vital_hits or crisis_hits:
         await _archive_with_reminder(session, episode)
         await session.commit()
     await _register_idempotency(session, user_id, key, fingerprint, episode.id)
@@ -1367,7 +1423,9 @@ async def _broadcast(
 ) -> AsyncIterator[tuple[str, dict[str, object]]]:
     """把已落库结论按流播出：红旗短路与幂等重放共用。"""
     gate = episode.gate or {}
-    short_circuited = bool(gate.get("red_flags")) or bool(gate.get("crisis"))
+    short_circuited = (
+        bool(gate.get("red_flags")) or bool(gate.get("vital_alerts")) or bool(gate.get("crisis"))
+    )
     yield _stage(episode, "normalize", 10)
     if not short_circuited:
         yield _stage(episode, "retrieve", 30)
@@ -1606,6 +1664,8 @@ def _audit_public(episode: Episode) -> dict[str, str] | None:
 def _gate_public(gate: dict[str, object]) -> dict[str, object]:
     return {
         "red_flags": gate.get("red_flags", []),
+        # 数值体征命中：规则 id、测量时间与触发值，与 red_flags 并列可审计
+        "vital_alerts": gate.get("vital_alerts", []),
         "citations_verified": gate.get("citations_verified", 0),
         "citations_dropped": gate.get("citations_dropped", 0),
         "clarify_rounds": gate.get("clarify_rounds", 0),
