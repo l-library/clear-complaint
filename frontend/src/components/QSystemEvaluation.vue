@@ -30,8 +30,6 @@
           <text class="evaluation-metric-label">{{ metric.label }}</text>
           <text class="evaluation-metric-value">{{ formatPercent(metric.value) }}</text>
         </view>
-        <text class="evaluation-metric-description">{{ metric.description }}</text>
-        <text class="evaluation-metric-sample">可比较 {{ metric.comparable_pairs }} 组</text>
       </view>
       <text class="evaluation-disclaimer">{{ evaluation.disclaimer }}</text>
     </view>
@@ -69,11 +67,10 @@ function formatPercent(value: number | null) {
 .evaluation-panel { margin-top: 10px; padding: 18px; border: 1px solid var(--glass-stroke, #e4e4df); border-radius: 16px; background: rgba(255, 255, 255, .7); }
 .evaluation-meta { display: flex; justify-content: space-between; gap: 10px; color: #70706a; font-size: 10px; }
 .evaluation-sample { display: block; margin-top: 5px; color: #70706a; font-size: 10px; }
-.evaluation-metric { margin-top: 16px; padding-top: 14px; border-top: 1px dashed #dce3dc; }
+.evaluation-metric { margin-top: 12px; padding-top: 12px; border-top: 1px dashed #dce3dc; }
 .evaluation-metric-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .evaluation-metric-label { font-size: 13px; font-weight: 500; }
 .evaluation-metric-value { color: #2463eb; font-size: 22px; font-variant-numeric: tabular-nums; }
-.evaluation-metric-description, .evaluation-metric-sample { display: block; margin-top: 5px; color: #70706a; font-size: 10px; line-height: 1.6; }
 .evaluation-disclaimer { display: block; margin-top: 17px; padding-top: 13px; border-top: 1px dashed #dce3dc; color: #70706a; font-size: 10px; line-height: 1.7; }
 @media (max-width: 760px) {
   .evaluation-toggle { min-height: 64px; }
