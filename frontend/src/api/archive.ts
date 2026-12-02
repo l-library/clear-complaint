@@ -63,13 +63,15 @@ export interface ReminderResponseResult {
 
 export interface VitalRecord {
   id: number
-  kind: 'bp' | 'height' | 'weight'
+  kind: 'bp' | 'height' | 'weight' | 'temp' | 'spo2'
   measured_at: string
   systolic: number | null
   diastolic: number | null
   pulse: number | null
   height_cm: number | null
   weight_kg: number | null
+  temperature_c: number | null
+  spo2: number | null
 }
 
 export function getArchiveOverview(): Promise<ArchiveOverview> {
