@@ -1194,18 +1194,23 @@ async def _apply_draft(
             if gate_result.kept:
                 # 人群适配（审计问题 8）：成人档案下儿科剂量引文不进结论。
                 # 只丢引文，不改写；候选全丢时该候选自然淘汰。
-                if population.mismatched_population(
-                    condition.quote, episode.profile_snapshot or {}
-                ):
+                snapshot = episode.profile_snapshot or {}
+                if population.mismatched_population(condition.quote, snapshot):
                     dropped += 1
                     continue
                 verified += 1
+                section = _section_display(
+                    str(item.get("doc_title", "")), str(item.get("section", ""))
+                )
+                # 分片边界是检索器切的，section 可能是别的段落的残片：成人档案下
+                # 展示「6 月龄每次 50000IU…」和展示儿科引文同罪。引文本身核验过，
+                # 只把这段前言留空，不丢整条证据。
+                if section is not None and population.mismatched_population(section, snapshot):
+                    section = None
                 evidence.append(
                     {
                         "doc_title": doc_titles.display_name(str(item.get("doc_title", ""))),
-                        "section": _section_display(
-                            str(item.get("doc_title", "")), str(item.get("section", ""))
-                        ),
+                        "section": section,
                         # 核验用原文（上面 verify_citations 已逐字比对），落库存展示值
                         "quote": _quote_display(str(item.get("quote", ""))),
                     }

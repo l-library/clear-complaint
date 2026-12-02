@@ -2835,6 +2835,47 @@ def test_pediatric_dosage_evidence_is_dropped_for_adult(
     assert detail["gate"]["citations_dropped"] == 1
 
 
+def test_pediatric_section_fragment_is_hidden_for_adult(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """分片前言是儿科剂量时留空 section，引文本身照常保留（审计问题 8，真栈复现）。"""
+    condition = {
+        "name": "登革热",
+        "evidence": [
+            {
+                "evidence_idx": 0,
+                "doc_title": "麻疹等传染病诊疗方案（2024年版）",
+                "section": "6 月龄每次 50000IU，对于维生素 A 缺乏的有眼部症状的儿",
+                "quote": "其临床特征为突起发热、全身疼痛、皮疹、出血及白细胞减少等",
+            }
+        ],
+    }
+    fake = Platform(
+        [
+            _pool_draft(
+                [condition],
+                "6 月龄每次 50000IU，对于维生素 A 缺乏的有眼部症状的儿。"
+                "其临床特征为突起发热、全身疼痛、皮疹、出血及白细胞减少等。",
+            )
+        ]
+    )
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes",
+        json={"complaint": "发烧两天，身上起疹子"},
+        headers=_sse_headers(user),
+    ) as stream:
+        stream.read()
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    evidence = detail["result"]["conditions"][0]["evidence"]
+    assert len(evidence) == 1
+    assert evidence[0]["section"] is None
+    assert evidence[0]["doc_title"] == "麻疹等传染病诊疗方案（2024年版）"
+
+
 def test_all_evidence_dropped_by_population_falls_to_no_conclusion(
     db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
