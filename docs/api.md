@@ -275,6 +275,14 @@
   "result_history": [],
   "gate": {},
   "qa_turns": [],
+  "turns": [
+    {
+      "kind": "clarify",
+      "question": "这次不舒服持续多久了？",
+      "action": "answer",
+      "text": "三天了"
+    }
+  ],
   "profile_snapshot": {},
   "vitals_snapshot": {},
   "disclaimer": "清诉不构成诊断，最终判断以医生为准。"
@@ -287,6 +295,7 @@
 - `profile_snapshot` 与 `vitals_snapshot` 是生成时的事实快照，之后修改档案不影响它。
 - `env` 在取不到环境信息时为 `null`。
 - `qa_turns` 为该问诊的受限问答记录，按时间正序，结构见 2.14；只读。
+- `turns` 是对话流：按时间正序的追问回答与结果后补充，`kind` 为 `clarify`/`supplement`（`question_id=null` 的补充即 `supplement`），`question` 为当时的追问原文（结果后补充取不到原文时为 `null`），`action` 为 `answer`/`unknown`/`skip`，`text` 为回答原文。它与 2.14 的 `qa_turns` 不是同一套记录，只用于历史重开回显。
 - `no_conclusion_notice` 只在 `gate.no_conclusion=true` 时为删空通知文案（与流式 `notice` 事件同文），否则为 `null`；前端据此渲染，不再镜像后端文案。
 - `reminder_created` 表示归档时是否已建提醒（见 5.7），急诊档与无提醒出口为 `false`。
 
@@ -325,7 +334,7 @@ SSE `question` 事件（详情 `clarify.pending` 同构）：
 - 初始生成周期上限 10 问，每个结果修订周期 5 问；到上限不硬停，工作流按现有信息收尾
 - `POST /api/episodes/{id}/skip-clarify` 表示整体停止补问，与单题 `action=skip` 不同
 
-**修订**：结果生成后继续补充（`question_id=null`）沿用同一 `episode_id`，结果按修订版本演进——`episode.revision` 首版为 0，每接受一版 +1；被取代的旧结果保留在 `result_history`（最近三版）供回看。`saved_at` 不随修订重置，提醒按 episode 与 pending 状态去重，且门诊提醒按上海时区同日合并、复评提醒每问诊一张；幂等指纹包含本次原话，迟到旧结果按 `base_revision` 拒收。
+**修订**：结果生成后继续补充（`question_id=null`）沿用同一 `episode_id`，结果按修订版本演进——`episode.revision` 首版为 1，每接受一版 +1；被取代的旧结果保留在 `result_history`（最近三版）供回看。`saved_at` 不随修订重置，提醒按 episode 与 pending 状态去重，且门诊提醒按上海时区同日合并、复评提醒每问诊一张；幂等指纹包含本次原话，迟到旧结果按 `base_revision` 拒收。
 
 **状态与出口**（工作流 status → 用户可见）：
 
@@ -512,7 +521,7 @@ SSE `question` 事件（详情 `clarify.pending` 同构）：
 
 响应为分页结构，`records` 为 `EpisodeSummary` 数组，按 `created_at` 倒序。
 
-用途：档案历史列表传 `status=saved`；问诊 tab 的"继续上次"传 `status=clarifying,generating&size=3`（完成即归档，`ready` 不再是持久状态）。
+用途：档案历史列表与问诊 tab 的完整列表都不传 `status`——默认不过滤状态，后端只排除未听懂终态，`episodes_90d` 与它同一口径；问诊 tab 的"继续上次"传 `status=clarifying,generating&size=3`（完成即归档，`ready` 不再是持久状态）。
 
 ### 5.6 `GET /api/episodes/{id}` 问诊详情
 
@@ -613,7 +622,7 @@ SSE `question` 事件（详情 `clarify.pending` 同构）：
 | `question` | `{ episode_id, round, round_limit, missing_fields, questions }` | 需要追问时下发，之后流结束 |
 | `citation` | `{ episode_id, items }` | 引用池，元素为 `{doc_title, section, quote}` |
 | `result_section` | `{ episode_id, section, payload }` | `section` ∈ `triage`/`department`/`conditions`/`prep`/`disclaimer`，叙述存在时另有 `narrative` 段（置于表单段之前，`payload` 为叙述原文，缺失时不发） |
-| `done` | `{ episode_id, triage, conditions_count, gate, degraded, reminder_created }` | 正常结束；`reminder_created` 见 5.7 |
+| `done` | `{ episode_id, triage, conditions_count, gate, degraded, reminder_created, revision }` | 正常结束；`reminder_created` 见 5.7，`revision` 为当前修订号（首版即 1）。结果后补充成功（`revision >= 2`）时 `done` 之前另有一条 `notice`，`kind` 为 `result_updated`，文案不重复档位与科室 |
 | `error` | `{ episode_id, code, message, retryable }` | 失败结束，`code` 见第 12 节 |
 | `heartbeat` | `{ ts }` | 空闲每 15 秒发送一次 |
 
@@ -774,6 +783,8 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 }
 ```
 
+`episodes_90d` 为近 90 天内、非「未听懂终态」的全部问诊数，不按状态过滤，与 `GET /api/episodes` 默认视图逐行一致；`latest_triage` 仍只取已保存（`saved`）的问诊档位。
+
 `bmi` 在缺少身高或体重时为 `null`，由服务端计算，保留 1 位小数。
 
 ### 9.2 `GET /api/archive/trend`
@@ -915,7 +926,7 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 | 4002 | 504 | 平台超时 | 是 |
 | 4003 | 503 | 平台限流或额度不足 | 是（延后） |
 | 4004 | 502 | 草稿结构不合规 | 是 |
-| 5001 | 404 | 当日还没有日报 | 是（先调 `POST /api/daily/generate`） |
+| 5001 | 200 | 当日还没有日报（业务空态） | 是（先调 `POST /api/daily/generate`） |
 | 5002 | 409 | 当日设备记录不足，暂不生成小结 | 否（等真实数据接入） |
 | 5003 | 409 | 当日小结待人工核实 | 否 |
 | 5004 | 400 | 日报输入未通过平台校验 | 否（确定性失败） |
@@ -1093,4 +1104,4 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 | `review_required` | 5003 | 409 | 待人工核实，暂停活动任务，不替代既有急诊处理 |
 | `invalid_input` | 5004 | 400 | 输入未通过平台校验，不落库，确定性失败不重试 |
 
-两个接口共用这张表；读不到报告返回 5001（HTTP 404）。5002/5003 用 409 而不是 200：请求本身合法，是当前状态（设备记录不足、待人工核实）不足以给出小结，且这两种状态下没有可展示的正文，前端按 `code` 取本地文案。
+两个接口共用这张表；读不到报告返回 5001（HTTP 200 + 信封 code 5001，业务空态不是资源缺失）。5002/5003 用 409 而不是 200：请求本身合法，是当前状态（设备记录不足、待人工核实）不足以给出小结，且这两种状态下没有可展示的正文，前端按 `code` 取本地文案。
