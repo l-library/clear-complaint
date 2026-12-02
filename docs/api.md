@@ -274,7 +274,6 @@
   "result": {},
   "result_history": [],
   "gate": {},
-  "qa_turns": [],
   "turns": [
     {
       "kind": "clarify",
@@ -284,7 +283,6 @@
     }
   ],
   "profile_snapshot": {},
-  "vitals_snapshot": {},
   "audit": {
     "platform_request_id": "ep9001-3f9c1a2b7d4e",
     "workflow_version": "2026-12-02.mainflow-io.6.issue85.1"
@@ -296,10 +294,9 @@
 - `clarify` 在 `status=clarifying` 时为待答单问对象（结构见 2.12），否则为 `null`。
 - `result` 在 `saved` 时存在；`result_history` 是被修订取代的旧版本（最近三版），`episode.revision` 为当前修订号（首版结果即 1）。
 - `normalized` 与 `self_attribution` 是工作流理解输出的回填：`symptom` 为列表，其余为文本或 `null`；不再有后端预提取。
-- `profile_snapshot` 与 `vitals_snapshot` 是生成时的事实快照，之后修改档案不影响它。
+- `profile_snapshot` 是生成时的事实快照，之后修改档案不影响它。
 - `env` 在取不到环境信息时为 `null`。
-- `qa_turns` 为该问诊的受限问答记录，按时间正序，结构见 2.14；只读。
-- `turns` 是对话流：按时间正序的追问回答与结果后补充，`kind` 为 `clarify`/`supplement`（`question_id=null` 的补充即 `supplement`），`question` 为当时的追问原文（结果后补充取不到原文时为 `null`），`action` 为 `answer`/`unknown`/`skip`，`text` 为回答原文。它与 2.14 的 `qa_turns` 不是同一套记录，只用于历史重开回显。
+- `turns` 是对话流：按时间正序的追问回答与结果后补充，`kind` 为 `clarify`/`supplement`（`question_id=null` 的补充即 `supplement`），`question` 为当时的追问原文（结果后补充取不到原文时为 `null`），`action` 为 `answer`/`unknown`/`skip`，`text` 为回答原文，只用于历史重开回显。
 - `no_conclusion_notice` 只在 `gate.no_conclusion=true` 时为删空通知文案（与流式 `notice` 事件同文），否则为 `null`；前端据此渲染，不再镜像后端文案。
 - `reminder_created` 表示归档时是否已建提醒（见 5.7），急诊档与无提醒出口为 `false`。
 - `audit` 是平台回显的 `request_id` 与 `workflow_version`，仅供排查与复核（按 `platform_request_id` 定位平台侧运行记录、核对当时的工作流版本），前端不渲染；没有调过平台的问诊与加该字段之前的老数据为 `null`。
@@ -950,7 +947,7 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 | 引用必须逐字核验 | 未通过的条目不出现在 `result.conditions`，在约束详情里作为 `removed_conditions` 出现 |
 | 兜底必须有档位 | 4001/4002/4004 时 `result.triage` 为 `clinic`，科室为全科医学科；例外：4004 中 `INVALID_DRAFT` / `INVALID_UNDERSTANDING`（内容拒收）转没听懂出口，不出门诊兜底，有旧结果时保留旧结果 |
 | 未保存问诊保留 30 天 | `expires_at = created_at + 30 天`，到期后 `GET` 返回 2004 |
-| 体征不参与定档 | 体征只进入 `vitals_snapshot` 与上下文文本，不改变 `triage` |
+| 体征不参与定档 | 体征不进分诊请求（request.v2 字段表无体征），不改变 `triage` |
 | 模型摘要不落库 | `profile` 与档案页的摘要文本由服务端模板拼装 |
 | 随访两层 | 第一层规则表给档位与文案；第二层只给 `watch_for`/`prepare_idx`/`next_question`，不含档位、时间窗、药名与剂量 |
 | 受限问答不重新检索 | 只读该问诊已核验的引用；越界归 `out_of_scope`，红旗转新问诊 |

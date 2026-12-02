@@ -46,7 +46,6 @@ class Episode(Base):
     self_attribution: Mapped[str | None] = mapped_column(String(500), default=None)
     env: Mapped[dict[str, object] | None] = mapped_column(JSONB, default=None)
     profile_snapshot: Mapped[dict[str, object] | None] = mapped_column(JSONB, default=None)
-    vitals_snapshot: Mapped[dict[str, object] | None] = mapped_column(JSONB, default=None)
     # 本轮证据池：output_list 原样落库，引用下标以它为准
     # output_list 原样落库：列表保序，引用下标以它为准
     evidence_pool: Mapped[list[dict[str, object]] | None] = mapped_column(JSONB, default=None)

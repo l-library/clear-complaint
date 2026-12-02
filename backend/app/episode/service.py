@@ -1770,9 +1770,7 @@ async def episode_detail(session: AsyncSession, user_id: int, episode_id: int) -
         "reminder_created": _reminder_created(episode.gate or {}),
         # 对话流（审计问题 7）：追问回答与结果后补充的往返，供历史重开回显
         "turns": _turns(episode),
-        "qa_turns": [],
         "profile_snapshot": episode.profile_snapshot or {},
-        "vitals_snapshot": episode.vitals_snapshot or {},
         "result_history": episode.result_history or [],
         # 平台审计值：仅供排查与复核，前端不渲染
         "audit": _audit_public(episode),
