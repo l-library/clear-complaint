@@ -285,6 +285,10 @@
   ],
   "profile_snapshot": {},
   "vitals_snapshot": {},
+  "audit": {
+    "platform_request_id": "ep9001-3f9c1a2b7d4e",
+    "workflow_version": "2026-12-02.mainflow-io.6.issue85.1"
+  },
   "disclaimer": "清诉不构成诊断，最终判断以医生为准。"
 }
 ```
@@ -298,6 +302,7 @@
 - `turns` 是对话流：按时间正序的追问回答与结果后补充，`kind` 为 `clarify`/`supplement`（`question_id=null` 的补充即 `supplement`），`question` 为当时的追问原文（结果后补充取不到原文时为 `null`），`action` 为 `answer`/`unknown`/`skip`，`text` 为回答原文。它与 2.14 的 `qa_turns` 不是同一套记录，只用于历史重开回显。
 - `no_conclusion_notice` 只在 `gate.no_conclusion=true` 时为删空通知文案（与流式 `notice` 事件同文），否则为 `null`；前端据此渲染，不再镜像后端文案。
 - `reminder_created` 表示归档时是否已建提醒（见 5.7），急诊档与无提醒出口为 `false`。
+- `audit` 是平台回显的 `request_id` 与 `workflow_version`，仅供排查与复核（按 `platform_request_id` 定位平台侧运行记录、核对当时的工作流版本），前端不渲染；没有调过平台的问诊与加该字段之前的老数据为 `null`。
 
 ### 2.12 单问协议与回答（io.6 / request.v2）
 

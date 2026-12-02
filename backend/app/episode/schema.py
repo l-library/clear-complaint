@@ -78,6 +78,9 @@ class EpisodeDetail(BaseModel):
     supplement_failed_notice: str | None = None
     # 归档时是否已建提醒（api.md 5.7）：保存行只在它为 true 时提提醒
     reminder_created: bool = False
+    # 平台审计值：平台回显的 request_id 与 workflow_version，仅供排查与复核，
+    # 前端不渲染；没有调过平台的问诊与老数据为 null
+    audit: dict[str, str] | None = None
 
 
 class PageData(BaseModel):

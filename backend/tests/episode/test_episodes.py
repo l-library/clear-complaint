@@ -971,6 +971,36 @@ def test_detail_hides_other_users_and_expired(
     assert re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$", expires)
 
 
+def test_detail_carries_platform_audit(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """把平台回显的 request_id 与 workflow_version 落库，详情可复核。"""
+    fake = Platform([_draft_ready()])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user)
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["audit"] == {
+        "platform_request_id": fake.calls[0]["request_id"],
+        "workflow_version": "2026-11-26.mainflow-io.6",
+    }
+    # 审计面不混入公开 gate
+    assert "platform" not in detail["gate"]
+
+
+def test_detail_audit_is_null_without_platform_call(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """红旗短路不调平台：没有回显可记，audit 为 null（同加审计前的老数据）。"""
+    fake = Platform([_draft_ready()])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user, complaint="胸口疼，没有缓解，出汗")
+
+    assert fake.calls == []
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["audit"] is None
+
+
 def test_expired_episode_is_404(
     db_client: TestClient,
     user: dict[str, Any],
@@ -1967,6 +1997,33 @@ def test_stale_revision_result_is_discarded(
     detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
     assert detail["episode"]["revision"] == 1
     assert detail["result"]["triage"] == "clinic"
+
+
+def test_late_result_does_not_overwrite_audit(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """审计只记通过迟到守卫的那一版：被丢弃的迟到结果不得覆盖审计值。"""
+    late = _draft_ready(triage="self_observe", department="全科医学科")
+    late["base_revision"] = 0
+    fake = Platform([_draft_ready(triage="clinic", department="呼吸内科"), late])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user, complaint="合成测试：发热", key=_KEY)
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={"question_id": None, "action": "answer", "text": "补充：咳嗽加重"},
+        headers=_sse_headers(user, "ccccccc2-dddd-4eee-8fff-bbbbbbbbbbbb"),
+    ) as stream:
+        stream.read()
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["audit"] == {
+        "platform_request_id": fake.calls[0]["request_id"],
+        "workflow_version": "2026-11-26.mainflow-io.6",
+    }
+    # 迟到结果确实来了，只是被丢弃
+    assert fake.calls[1]["request_id"] != fake.calls[0]["request_id"]
 
 
 def test_supplement_failure_keeps_verified_result(
