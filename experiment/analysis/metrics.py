@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import random
+from collections.abc import Callable
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -89,6 +90,7 @@ def _deleted(record: dict[str, object]) -> int:
 
 def consistency_counts(records: list[dict[str, object]], field: str) -> tuple[int, int]:
     """返回同臂内各变体与 V1 的一致数和可比较数。"""
+    pick: Callable[[dict[str, object]], object | None]
     if field == "triage":
         pick = _triage
     elif field == "clarification":
