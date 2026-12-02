@@ -9,7 +9,7 @@
       <view v-if="mode === 'register'">
         <checkbox-group @change="privacyAccepted = $event.detail.value.includes('privacy')"><label class="live-check"><checkbox value="privacy" :checked="privacyAccepted" /><text>我已阅读并同意隐私政策</text></label></checkbox-group>
         <checkbox-group @change="sensitiveAccepted = $event.detail.value.includes('sensitive')"><label class="live-check"><checkbox value="sensitive" :checked="sensitiveAccepted" /><text>我同意为健康服务处理我提交的敏感个人信息</text></label></checkbox-group>
-        <view class="policy-links"><button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="openPolicy('privacy')">隐私说明</button><button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="openPolicy('sensitive')">敏感信息说明</button></view>
+        <view class="policy-links"><button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="openPolicy('privacy')">隐私说明</button><button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="openPolicy('sensitive')">敏感信息说明</button><button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="openPolicy('disclaimer')">免责声明</button></view>
         <view v-if="privacyError" class="live-card privacy-error" role="alert">
           <text class="live-subtitle">隐私政策没能加载，注册前需要你同意条款</text>
           <text class="live-muted">检查网络后再试，或换用移动网络。</text>

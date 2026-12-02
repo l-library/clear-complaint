@@ -39,7 +39,14 @@
           </button>
         </view>
       </view>
-      <view class="landing-footer"><text>清诉</text></view>
+      <view class="landing-footer">
+        <text>清诉</text>
+        <view class="landing-compliance">
+          <button role="button" tabindex="0" @keydown="activateButton" class="landing-compliance-link" @click="openPolicy('privacy')">隐私说明</button>
+          <button role="button" tabindex="0" @keydown="activateButton" class="landing-compliance-link" @click="openPolicy('sensitive')">敏感信息说明</button>
+          <button role="button" tabindex="0" @keydown="activateButton" class="landing-compliance-link" @click="openPolicy('disclaimer')">免责声明</button>
+        </view>
+      </view>
     </template>
 
     <template v-else>
@@ -315,6 +322,10 @@ function showProfile() {
   store.accountOpen = true
 }
 
+function openPolicy(section: 'privacy' | 'sensitive' | 'disclaimer') {
+  uni.navigateTo({ url: `/pages/privacy/index?section=${section}` })
+}
+
 function handleDialogKey(event: KeyboardEvent) {
   // #ifdef H5
   if (event.key === 'Escape') { store.accountOpen = false; event.preventDefault() }
@@ -400,7 +411,10 @@ watch([messageCount, pending, activeTab, () => activeConversation.value?.id], as
 .landing-daily-detail { margin-top: 5px; color: var(--muted); font-size: clamp(11px, calc(14 * var(--u)), 14px); line-height: 1.7; }
 .landing-daily-action { display: flex; align-items: center; flex-shrink: 0; gap: 6px; color: var(--accent); font-size: clamp(11px, calc(14 * var(--u)), 14px); line-height: 1.5; }
 .landing-daily-action .q-icon { width: 16px; height: 16px; }
-.landing-footer { position: absolute; right: 5.8vw; bottom: 28px; left: 5.8vw; display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+.landing-footer { position: absolute; right: 5.8vw; bottom: 28px; left: 5.8vw; display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 11px; color: var(--muted); }
+.landing-compliance { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 12px; }
+.landing-compliance-link { margin: 0; padding: 0; min-height: 0; background: transparent; color: inherit; font-size: inherit; line-height: 1.6; }
+.landing-compliance-link:hover { color: var(--ink); }
 .workspace-shell { display: flex; }
 .sidebar { position: fixed; z-index: 30; inset: 0 auto 0 0; width: max(60px, 4.65vw); display: flex; flex-direction: column; align-items: center; border-right: 1px solid var(--line); background: #fdfdf7; box-sizing: border-box; transition: width .22s ease, box-shadow .22s ease; }
 .sidebar-expanded { width: 248px; align-items: stretch; box-shadow: 20px 0 45px #1b1b1808; }
@@ -572,7 +586,8 @@ button:active { transform: scale(.97); }
   .composer-footnote { font-size: 10px; }
   .landing-daily-card { gap: 12px; padding: 14px 16px; }
   .landing-daily-action { gap: 3px; }
-  .landing-footer { left: 22px; right: 22px; bottom: 22px; font-size: 10px; }
+  .landing-footer { left: 22px; right: 22px; bottom: calc(22px + env(safe-area-inset-bottom)); font-size: 10px; }
+  .landing-compliance { gap: 4px 9px; }
   .sidebar { display: none; }
   .chat-mobile-toolbar { display: flex; height: 60px; align-items: center; justify-content: space-between; gap: 10px; padding: 0 20px; }
   .chat-mobile-toolbar > view { display: flex; gap: 4px; }
