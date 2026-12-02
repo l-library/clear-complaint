@@ -775,7 +775,7 @@ dailyScope.stop()
 assert.match(await renderComponent('QDailyReport', {}, {
   '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => ({ auth: { isLoggedIn: false }, activeTab: 'daily', accountOpen: false }) },
   '@/api/daily': {},
-}), /登录后查看今天的小结/)
+}), /登录后查看每日小结/)
 const collapsedEvaluationHtml = await renderComponent('QSystemEvaluation', { open: false })
 assert.doesNotMatch(collapsedEvaluationHtml, /系统评估/, 'Closed system evaluation must not render panel content')
 const expandedEvaluationHtml = await renderComponent('QSystemEvaluation', { open: true })
