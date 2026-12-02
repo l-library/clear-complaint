@@ -11,7 +11,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from datetime import datetime, timedelta
 from typing import Annotated
 from uuid import UUID
@@ -736,6 +736,9 @@ async def _dispatch_v2(
         async for event in _broadcast(episode):
             yield event
         return
+
+    # 审计留痕：只记通过迟到守卫的这一版，被丢弃的迟到结果不覆盖它
+    _record_platform_audit(episode, result)
 
     # 理解输出回填：understanding 原样存，normalized 折成公开字段名供展示
     understanding = result.get("understanding")
@@ -1561,6 +1564,45 @@ def _reminder_created(gate: dict[str, object]) -> bool:
     return bool(gate.get("reminder_created", False))
 
 
+def _platform_audit(result: Mapping[str, object]) -> dict[str, str] | None:
+    """平台回显的运行标识：工作流版本，加上我们发出去、平台原样带回的 request_id。
+
+    用途只有事后复核——按 request_id 定位平台侧运行记录，核对当时跑的是哪个
+    工作流版本。不参与门控判定，也不进 _gate_public 的公开面（前端不渲染）。
+    任一项缺失或不是非空字符串就不算一次可复核的调用，返回 None。
+    """
+    request_id = result.get("request_id")
+    workflow_version = result.get("workflow_version")
+    if not isinstance(request_id, str) or not request_id:
+        return None
+    if not isinstance(workflow_version, str) or not workflow_version:
+        return None
+    return {"platform_request_id": request_id, "workflow_version": workflow_version}
+
+
+def _record_platform_audit(episode: Episode, result: Mapping[str, object]) -> None:
+    """把本次调用的审计值落在 gate.platform。"""
+    audit = _platform_audit(result)
+    if audit is None:
+        return
+    gate = dict(episode.gate or {})
+    gate["platform"] = audit
+    # JSONB 原地改不会被 SQLAlchemy 侦测，必须整赋回去
+    episode.gate = gate
+
+
+def _audit_public(episode: Episode) -> dict[str, str] | None:
+    """详情下发的审计值：不调平台的路径与加审计之前的记录都没有该键，为 null。"""
+    stored = (episode.gate or {}).get("platform")
+    if not isinstance(stored, dict):
+        return None
+    request_id = stored.get("platform_request_id")
+    workflow_version = stored.get("workflow_version")
+    if not isinstance(request_id, str) or not isinstance(workflow_version, str):
+        return None
+    return {"platform_request_id": request_id, "workflow_version": workflow_version}
+
+
 def _gate_public(gate: dict[str, object]) -> dict[str, object]:
     return {
         "red_flags": gate.get("red_flags", []),
@@ -1732,6 +1774,8 @@ async def episode_detail(session: AsyncSession, user_id: int, episode_id: int) -
         "profile_snapshot": episode.profile_snapshot or {},
         "vitals_snapshot": episode.vitals_snapshot or {},
         "result_history": episode.result_history or [],
+        # 平台审计值：仅供排查与复核，前端不渲染
+        "audit": _audit_public(episode),
         "disclaimer": compose.DISCLAIMER,
     }
 

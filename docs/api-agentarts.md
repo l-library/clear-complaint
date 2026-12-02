@@ -358,6 +358,8 @@ async def invoke_workflow(
 
 校验失败（缺 `schema_version`、未知顶层字段等）时，最早失败出口会摘取并回显合法的 `request_id`（Triage/Profile/Followup 状态 `failed`，Daily 状态 `invalid_input`，错误码均为 `INVALID_REQUEST`）。此前该场景回显空串、后端按「请求关联不匹配」处理并吞掉真实原因；io.5／.2 起后端可直接把 `INVALID_REQUEST` 透传到日志。畸形 JSON、Daily 重复键导致的歧义、缺失或超长 ID 仍允许回显空 `request_id`，后端的关联校验须继续保留空值分支。
 
+每次调用的 `request_id` 与 `workflow_version` 回显都落在 `episode.gate.platform`，详情接口以 `audit` 字段下发（`platform_request_id` + `workflow_version`），仅供排查与复核——按它定位平台侧运行记录、核对当时的工作流版本；前端不渲染，没有调过平台的老数据为 `null`。
+
 | 内部字段 | 后端处理／公开字段 |
 | --- | --- |
 | `draft.triage` | 仅 `emergency/clinic/self_observe`；最终规则和闸门确认后写入 `Result.triage`，不直接透传 |
