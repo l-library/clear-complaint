@@ -4,8 +4,8 @@
     id="system-evaluation-panel"
     class="evaluation-panel"
     role="region"
+    tabindex="-1"
     aria-labelledby="system-evaluation-title"
-    @keydown="handlePanelKey"
   >
     <view class="evaluation-panel-head">
       <text id="system-evaluation-title" class="evaluation-panel-title">系统评估</text>
@@ -32,15 +32,55 @@
 
 <script setup lang="ts">
 import evaluation from '@/data/system-evaluation.json'
+import { nextTick, onBeforeUnmount, watch } from 'vue'
 
-defineProps<{ open: boolean }>()
+const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 
-function handlePanelKey(event: KeyboardEvent) {
-  // #ifdef H5
-  if (event.key === 'Escape') { emit('close'); event.preventDefault() }
-  // #endif
+// #ifdef H5
+function panelElement() {
+  return document.getElementById('system-evaluation-panel')
 }
+
+function handleWindowKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') { emit('close'); event.preventDefault() }
+}
+
+function handleOutsidePointer(event: MouseEvent) {
+  const target = event.target
+  if (!(target instanceof Node)) return
+  const element = target instanceof Element ? target : target.parentElement
+  if (panelElement()?.contains(target) || element?.closest('[aria-controls="system-evaluation-panel"]')) return
+  emit('close')
+}
+
+function detachWindowListeners() {
+  window.removeEventListener('keydown', handleWindowKeydown)
+  window.removeEventListener('mousedown', handleOutsidePointer)
+}
+
+function attachWindowListeners() {
+  window.addEventListener('keydown', handleWindowKeydown)
+  window.addEventListener('mousedown', handleOutsidePointer)
+}
+// #endif
+
+watch(() => props.open, async (open) => {
+  // #ifdef H5
+  detachWindowListeners()
+  if (open) {
+    attachWindowListeners()
+    await nextTick()
+    panelElement()?.focus()
+  }
+  // #endif
+})
+
+onBeforeUnmount(() => {
+  // #ifdef H5
+  detachWindowListeners()
+  // #endif
+})
 
 function formatPercent(value: number | null) {
   return typeof value === 'number' && Number.isFinite(value)
