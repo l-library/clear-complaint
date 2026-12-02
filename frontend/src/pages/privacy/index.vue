@@ -15,6 +15,7 @@
         <text class="policy-heading">服务边界</text><text class="policy-copy">清诉帮你整理和核对健康信息，但每次问诊的整理结果都不构成诊断，最终判断以医生为准。就医建议、分诊档位和就诊科室只供参考，不能替代当面问诊。</text>
         <text class="policy-heading">设备数据的使用范围</text><text class="policy-copy">清诉可以整理手表等设备记录的步数、睡眠等指标。单日设备变化不能用来判断病情好转或恶化，如有不适请以自己的感受和医生意见为准。</text>
         <text class="policy-heading">覆盖范围与引用用途</text><text class="policy-copy">清诉的资料库暂不覆盖全部症状表现；未覆盖时会说明，并只按紧急程度与就诊科室提供参考，不包含病因判断。</text>
+        <text class="policy-heading">服务主体与联系信息</text><text class="policy-copy">本说明由清诉项目组维护，尚未对外提供服务；运营主体与联系方式将在正式上线前补入。上线前请不要在服务中填写真实健康信息。</text>
       </template>
       <template v-else>
         <text class="policy-heading">我们处理的信息</text><text class="policy-copy">注册和登录使用手机号与密码；账户档案可包含称呼、出生日期、性别、城市、既往情况和过敏信息。你使用健康服务时，还会提交症状描述、问诊回答、体征、用药记录及提醒设置。</text>
