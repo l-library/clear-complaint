@@ -23,7 +23,8 @@ from app.account.export import purge_expired_exports
 from app.archive.models import Medication, MedicationPlan
 from app.common.clock import now_shanghai
 from app.db.session import SessionLocal
-from app.episode.models import STATUS_SAVED, Episode
+from app.episode.models import STATUS_FAILED, STATUS_GENERATING, STATUS_SAVED, Episode
+from app.episode.service import GENERATING_STALE_SECONDS, interrupted_error
 from app.reminder import models as reminder_models
 
 logger = logging.getLogger(__name__)
@@ -120,6 +121,31 @@ async def mark_overdue_missed(session: AsyncSession, now: datetime) -> int:
     return count
 
 
+async def fail_stale_generating(session: AsyncSession, now: datetime) -> int:
+    """断流兜底的第二道防线：收尾任务也没跑成（进程重启、后台作业被砍）时，
+    超时的 generating 视为失败，用户才能重试。10 分钟远大于正常生成。"""
+    stale = (
+        (
+            await session.execute(
+                select(Episode).where(
+                    Episode.status == STATUS_GENERATING,
+                    Episode.updated_at < now - timedelta(seconds=GENERATING_STALE_SECONDS),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for episode in stale:
+        episode.status = STATUS_FAILED
+        gate = dict(episode.gate or {})
+        gate["error"] = interrupted_error()
+        episode.gate = gate
+    if stale:
+        await session.commit()
+    return len(stale)
+
+
 async def purge_expired_episodes(session: AsyncSession, now: datetime) -> int:
     """未保存问诊到期物理删除（30 天保留期由 expires_at 判定）。"""
     ids = (
@@ -142,6 +168,7 @@ async def run_tick(session: AsyncSession) -> None:
     await generate_medication_reminders(session, now.date())
     await expire_short_term_medications(session, now.date())
     await mark_overdue_missed(session, now)
+    await fail_stale_generating(session, now)
     await purge_expired_episodes(session, now)
     # 导出目录未配置时跳过该作业，不影响其他清理
     with contextlib.suppress(Exception):

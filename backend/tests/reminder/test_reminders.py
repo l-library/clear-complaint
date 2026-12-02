@@ -13,9 +13,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.common.clock import SHANGHAI, now_shanghai
 from app.core.config import get_settings
 from app.episode import platform as episode_platform
+from app.episode.models import Episode
 from app.reminder import models as reminder_models
 from app.reminder import platform, service
-from app.scheduler import generate_medication_reminders, purge_expired_episodes
+from app.scheduler import (
+    fail_stale_generating,
+    generate_medication_reminders,
+    purge_expired_episodes,
+)
 
 if TYPE_CHECKING:
     RunDb = Callable[[Callable[[AsyncSession], Awaitable[object]]], object]
@@ -524,6 +529,51 @@ def test_purge_deletes_expired_unsaved_episodes(
 
     detail = db_client.get("/api/episodes/1", headers=_auth(user))
     assert detail.status_code == 404
+
+
+def test_stale_generating_episode_is_swept_to_failed(
+    db_client: TestClient,
+    user: dict[str, Any],
+    run_db: RunDb,
+    db_execute: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """断流收尾也没跑成（进程重启/后台作业被砍）时，清扫是第二道防线。"""
+    _create_episode(db_client, user, monkeypatch, "self_observe")
+    db_execute(
+        "UPDATE episode SET status = 'generating',"
+        " updated_at = now() - interval '11 minutes' WHERE id = 1"
+    )
+
+    async def sweep(session: AsyncSession) -> int:
+        return await fail_stale_generating(session, now_shanghai())
+
+    assert run_db(sweep) == 1
+
+    async def read_gate(session: AsyncSession) -> dict[str, Any]:
+        episode = await session.get(Episode, 1)
+        assert episode is not None and episode.status == "failed"
+        return dict(episode.gate or {})
+
+    gate = cast("dict[str, Any]", run_db(read_gate))
+    assert cast("dict[str, Any]", gate["error"])["message"] == "生成中断，请重试"
+
+
+def test_fresh_generating_episode_is_not_swept(
+    db_client: TestClient,
+    user: dict[str, Any],
+    run_db: RunDb,
+    db_execute: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """还在正常生成窗口内的行不能动，否则会打断另一条在跑的请求。"""
+    _create_episode(db_client, user, monkeypatch, "self_observe")
+    db_execute("UPDATE episode SET status = 'generating', updated_at = now() WHERE id = 1")
+
+    async def sweep(session: AsyncSession) -> int:
+        return await fail_stale_generating(session, now_shanghai())
+
+    assert run_db(sweep) == 0
 
 
 def test_reminders_require_auth(db_client: TestClient) -> None:

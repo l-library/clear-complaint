@@ -400,7 +400,7 @@ async def invoke_workflow(
 | `failed` 且 `EMPTY_COMPLAINT/2001` 或 `COMPLAINT_TOO_LONG/2002` | 按公开参数错误处理；不进入模型 |
 | `failed` 且 `EPISODE_STATE_NOT_ALLOWED/2005` | 拒绝当前状态下的生成，不将已完成问诊强行改成 `generating` |
 | `failed` 且 `EMPTY_MODEL_OUTPUT/4004` | 模型未返回正文，保留本轮证据和失败信息，按既有重试／兜底规则处理 |
-| `failed` 且 `INVALID_RETRIEVAL_OUTPUT/4004` 或 `INVALID_DRAFT/4004` | 本轮检索输出或草稿未通过校验，按生成失败处理；不展示被拒绝原文。本方处置：`INVALID_DRAFT` 是内容拒收而非服务故障，转没听懂出口（温和追问两轮后结束，不出门诊兜底）；`INVALID_RETRIEVAL_OUTPUT` 照旧兜底 |
+| `failed` 且 `INVALID_RETRIEVAL_OUTPUT/4004` 或 `INVALID_DRAFT/4004` | 本轮检索输出或草稿未通过校验，按生成失败处理；不展示被拒绝原文。本方处置：`INVALID_DRAFT` 是内容拒收而非服务故障，转没听懂出口（温和追问两轮后结束，不出门诊兜底）；`INVALID_RETRIEVAL_OUTPUT` 照旧兜底。`INVALID_UNDERSTANDING/4004`（理解拒收，如非医疗输入）同 `INVALID_DRAFT` 转没听懂出口，不重发平台调用 |
 | HTTP 错误、平台节点异常、超时或断流，没有完整内部结果 | 由后端客户端识别并按第 12 节的 4001/4002/4003 等处理；不能依赖工作流在失联时返回兜底 |
 
 `NO_RETRIEVAL_EVIDENCE` 可以伴随 `error=null`，因此不能只检查 `error` 或平台 HTTP 200。`needs_backend_fallback` 为 false 的请求错误先修正调用；有效生成链失败才按业务规则组装保守结果。

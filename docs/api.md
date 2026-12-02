@@ -334,7 +334,7 @@ SSE `question` 事件（详情 `clarify.pending` 同构）：
 | 完整版 | 现有分诊卡 + 引用核验，不变 |
 | 覆盖范围版 | `gate.out_of_coverage=true`、`notice` 事件带边界声明、`conditions` 整节空；`self_observe` 一律抬到 `clinic`，`emergency` 保留 |
 | 没听懂 | `not_understood=true` 时 `question` 事件为温和澄清；无问可发时 `notice` 事件温和结束，不吐分诊模板 |
-| 内容拒收（INVALID_DRAFT） | 非医疗输入的平台内容拒收同样走没听懂出口：`gate.content_rejected=true`，追问一轮、两轮后温和结束，不出门诊兜底；已有结果的补充遇此错保留旧结果 |
+| 内容拒收（INVALID_DRAFT / INVALID_UNDERSTANDING） | 非医疗输入的平台内容拒收同样走没听懂出口：`gate.content_rejected=true`，追问一轮、两轮后温和结束，不出门诊兜底；已有结果的补充遇此错保留旧结果 |
 | 空检索 / 平台故障 | 兜底 + `degraded` 标记（io.5 语义不变），`gate.retrieval` 带检索诊断；传输层故障仍走此行，不因内容拒收语义改变 |
 | 危机文本 | `safety` 事件带固定应对与求助渠道，无分诊段落；后端确定性识别、不调工作流 |
 
@@ -498,6 +498,8 @@ SSE `question` 事件（详情 `clarify.pending` 同构）：
 
 仅 `failed` 状态可用，请求头同上，无请求体。复用原主诉与归一化字段，不新建问诊。错误：2005。
 
+`generating` 超过 10 分钟视为断流遗留（`GENERATING_STALE_SECONDS`），`retry` 直接接管这条行重新生成；未超时的 `generating` 说明另一条请求还在跑，仍返回 2005。
+
 ### 5.5 `GET /api/episodes` 问诊列表
 
 查询参数：
@@ -631,6 +633,7 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 - 一次流必须以 `done` 或 `error` 结束，不能静默关闭。
 - 生成超过 60 秒以 `error`（4002）结束；`retryable` 为 `true`。
 - 事件不缓存、不重放。断线后前端调 `GET /api/episodes/{id}` 取整包，`status=generating` 时轮询，间隔 3 秒，上限 60 秒。
+- 客户端断开会取消整条流，收尾由后台任务在独立会话里落库：`generating` 落成 `failed` 并记 `gate.error`（4002，`retryable: true`），用户重开或重试都有出口。收尾任务没跑成（进程重启等）时，定时任务把超过 10 分钟的 `generating` 一并落成 `failed`。
 - 流建立前的鉴权与参数错误用普通 JSON 信封返回，状态码 400/401/409，不进入 SSE。
 
 前端约束（`src/request/`）：
@@ -917,7 +920,7 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 | 5003 | 409 | 当日小结待人工核实 | 否 |
 | 5004 | 400 | 日报输入未通过平台校验 | 否（确定性失败） |
 
-平台类错误（4001–4004）在问诊接口里也表现为放行兜底结果：HTTP 仍返回 200 的流，流内以 `done`（含 `degraded=true`）结束，同时在 `stage` 文案里说明已采用保守建议；只有在流建立之前就失败时才直接返回错误信封。例外：`INVALID_DRAFT`（4004）是平台对非医疗输入的内容拒收，不是服务故障，转没听懂出口（`gate.content_rejected=true`，温和追问两轮后结束），不出门诊兜底；`EMPTY_MODEL_OUTPUT`、`INVALID_RETRIEVAL_OUTPUT` 等其它 4004 变体仍是生成故障，照旧兜底。
+平台类错误（4001–4004）在问诊接口里也表现为放行兜底结果：HTTP 仍返回 200 的流，流内以 `done`（含 `degraded=true`）结束，同时在 `stage` 文案里说明已采用保守建议；只有在流建立之前就失败时才直接返回错误信封。例外：`INVALID_DRAFT` 与 `INVALID_UNDERSTANDING`（均 4004）是平台对非医疗输入的内容拒收，不是服务故障，转没听懂出口（`gate.content_rejected=true`，温和追问两轮后结束），不出门诊兜底；`EMPTY_MODEL_OUTPUT`、`INVALID_RETRIEVAL_OUTPUT` 等其它 4004 变体仍是生成故障，`INVALID_REQUEST/2005` 可能是真实请求错误（如出站版本声明错误先例），照旧兜底。
 
 ## 13. 状态与业务规则摘要
 
@@ -929,7 +932,7 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 | 红旗优先于澄清 | 命中红旗时流内直接出 `stage` 与结果，不下发 `question` |
 | 澄清轮次上限 5，每轮 ≤5 问 | 第 5 轮后 `clarify` 返回 2003，或流内直接进入生成 |
 | 引用必须逐字核验 | 未通过的条目不出现在 `result.conditions`，在约束详情里作为 `removed_conditions` 出现 |
-| 兜底必须有档位 | 4001/4002/4004 时 `result.triage` 为 `clinic`，科室为全科医学科；例外：4004 中 `INVALID_DRAFT`（内容拒收）转没听懂出口，不出门诊兜底，有旧结果时保留旧结果 |
+| 兜底必须有档位 | 4001/4002/4004 时 `result.triage` 为 `clinic`，科室为全科医学科；例外：4004 中 `INVALID_DRAFT` / `INVALID_UNDERSTANDING`（内容拒收）转没听懂出口，不出门诊兜底，有旧结果时保留旧结果 |
 | 未保存问诊保留 30 天 | `expires_at = created_at + 30 天`，到期后 `GET` 返回 2004 |
 | 体征不参与定档 | 体征只进入 `vitals_snapshot` 与上下文文本，不改变 `triage` |
 | 模型摘要不落库 | `profile` 与档案页的摘要文本由服务端模板拼装 |
