@@ -518,7 +518,7 @@ async def overview(session: AsyncSession, user_id: int) -> dict[str, object]:
             "latest_bp": latest_bp,
         },
         "trend_summary": {
-            "episodes_90d": await episode_service.saved_episode_count(session, user_id, since_90d),
+            "episodes_90d": await episode_service.episode_count(session, user_id, since_90d),
             "latest_triage": await episode_service.latest_saved_triage(session, user_id),
         },
         "pending": await reminder_service.pending_counts(session, user_id),

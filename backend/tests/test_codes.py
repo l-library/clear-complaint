@@ -15,7 +15,8 @@ def test_every_code_has_message_and_http_status() -> None:
     assert set(_MESSAGES) == set(ErrorCode)
     assert set(_HTTP_STATUS) == set(ErrorCode)
     for code in ErrorCode:
-        assert 400 <= _HTTP_STATUS[code] < 600
+        # 5001 是业务空态，映射 200；其余错误码都在 4xx/5xx
+        assert 200 <= _HTTP_STATUS[code] < 600
         assert _MESSAGES[code]
 
 

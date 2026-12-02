@@ -149,7 +149,9 @@ _HTTP_STATUS: dict[ErrorCode, int] = {
     ErrorCode.AGENTARTS_TIMEOUT: 504,
     ErrorCode.AGENTARTS_THROTTLED: 503,
     ErrorCode.AGENTARTS_DRAFT_INVALID: 502,
-    ErrorCode.DAILY_REPORT_NOT_FOUND: 404,
+    # 5001 是业务空态（当日还没生成日报），不是资源缺失：HTTP 200 + 信封 code，
+    # 前端按 code 渲染「还没有日报」卡片（审计问题 14）
+    ErrorCode.DAILY_REPORT_NOT_FOUND: 200,
     ErrorCode.DAILY_DATA_INSUFFICIENT: 409,
     ErrorCode.DAILY_REVIEW_REQUIRED: 409,
     ErrorCode.DAILY_INVALID_INPUT: 400,
