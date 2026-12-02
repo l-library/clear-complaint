@@ -130,13 +130,14 @@
                 tabindex="0"
                 :aria-expanded="evaluationOpen"
                 aria-controls="system-evaluation-panel"
+                @keydown="activateButton"
                 @click="evaluationOpen = !evaluationOpen"
               >
                 <view class="evaluation-trigger-copy">
                   <QIcon name="shield" />
                   <view>
                     <text class="evaluation-trigger-title">系统评估</text>
-                    <text class="evaluation-trigger-subtitle">离线实验指标，不代表单次问诊准确率</text>
+                    <text class="evaluation-trigger-subtitle">离线实验指标，与同病例 V1 表述对比</text>
                   </view>
                 </view>
                 <text class="evaluation-trigger-action">{{ evaluationOpen ? '收起' : '展开' }}</text>
