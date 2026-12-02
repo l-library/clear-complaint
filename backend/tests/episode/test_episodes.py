@@ -1001,6 +1001,26 @@ def test_detail_audit_is_null_without_platform_call(
     assert detail["audit"] is None
 
 
+def test_detail_has_no_vitals_snapshot_or_qa_turns(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """vitals_snapshot 建列至今无写入点、qa_turns 恒空：两者已从详情契约删除。"""
+    fake = Platform([_draft_ready()])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user)
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert "vitals_snapshot" not in detail
+    assert "qa_turns" not in detail
+    # 取代 qa_turns 的对话流与保留的回看/审计字段仍在
+    assert detail["turns"] == []
+    assert detail["episode"]["revision"] == 1
+    assert detail["audit"] == {
+        "platform_request_id": fake.calls[0]["request_id"],
+        "workflow_version": "2026-11-26.mainflow-io.6",
+    }
+
+
 def test_expired_episode_is_404(
     db_client: TestClient,
     user: dict[str, Any],

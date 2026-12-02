@@ -228,7 +228,6 @@ async def _collect(session: AsyncSession, user: User) -> dict[str, Any]:
                 "self_attribution": row.self_attribution,
                 "env": row.env,
                 "profile_snapshot": row.profile_snapshot,
-                "vitals_snapshot": row.vitals_snapshot,
                 "evidence_pool": row.evidence_pool,
                 "result": row.result,
                 "gate": row.gate,

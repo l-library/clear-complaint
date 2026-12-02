@@ -43,8 +43,7 @@ class EpisodeOut(BaseModel):
 class EpisodeTurn(BaseModel):
     """对话流一条（审计问题 7）：追问回答或结果后补充。
 
-    `question` 是当时的追问原文，结果后补充为 `null`；与 2.14 的 `qa_turns`
-    是两套记录，不可互换。
+    `question` 是当时的追问原文，结果后补充为 `null`。
     """
 
     kind: Literal["clarify", "supplement"]
@@ -61,11 +60,9 @@ class EpisodeDetail(BaseModel):
     clarify: dict[str, object] | None
     result: dict[str, object] | None
     gate: dict[str, object] | None
-    qa_turns: list[dict[str, object]]
     # 对话流（审计问题 7）：回答台账还原的追问/补充记录，按时间正序
     turns: list[EpisodeTurn] = []
     profile_snapshot: dict[str, object]
-    vitals_snapshot: dict[str, object]
     # 结果修订历史（issue #23）：保留最近三版供回看
     result_history: list[dict[str, object]] = []
     disclaimer: str
