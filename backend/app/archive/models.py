@@ -25,7 +25,7 @@ from app.db.base import Base
 
 
 class Vital(Base):
-    """一次测量。height / weight / bp 三类，各用各的列，其余为 null。"""
+    """一次测量。height / weight / bp / temp / spo2 五类，各用各的列，其余为 null。"""
 
     __tablename__ = "vital"
 
@@ -38,6 +38,8 @@ class Vital(Base):
     systolic: Mapped[int | None] = mapped_column(Integer, default=None)
     diastolic: Mapped[int | None] = mapped_column(Integer, default=None)
     pulse: Mapped[int | None] = mapped_column(Integer, default=None)
+    temperature_c: Mapped[float | None] = mapped_column(Numeric(3, 1), default=None)
+    spo2: Mapped[int | None] = mapped_column(Integer, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

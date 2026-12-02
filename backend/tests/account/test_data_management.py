@@ -43,12 +43,13 @@ def _seed_profile_and_vitals(db_client: TestClient, data: dict[str, Any]) -> Non
         headers=_auth(data),
     )
     assert response.status_code == 200
-    response = db_client.post(
-        "/api/vitals",
-        json={"kind": "weight", "measured_at": "2026-11-20 08:00:00+08:00", "weight_kg": 70},
-        headers=_auth(data),
-    )
-    assert response.status_code == 200
+    for payload in (
+        {"kind": "weight", "measured_at": "2026-11-20 08:00:00+08:00", "weight_kg": 70},
+        {"kind": "temp", "measured_at": "2026-11-20 08:05:00+08:00", "temperature_c": 38.5},
+        {"kind": "spo2", "measured_at": "2026-11-20 08:06:00+08:00", "spo2": 95},
+    ):
+        response = db_client.post("/api/vitals", json=payload, headers=_auth(data))
+        assert response.status_code == 200
 
 
 def _seed_episode(
@@ -114,7 +115,10 @@ def test_export_builds_and_downloads_once(
     assert payload["profile"]["name"] == "张三"
     assert len(payload["episodes"]) == 1
     assert payload["episodes"][0]["complaint_text"] == "流涕三天了"
-    assert len(payload["vitals"]) == 1
+    assert len(payload["vitals"]) == 3
+    exported = {row["kind"]: row for row in payload["vitals"]}
+    assert exported["temp"]["temperature_c"] == 38.5
+    assert exported["spo2"]["spo2"] == 95
     assert "qa_turns" in payload
     csv_text = archive.read("episodes.csv").decode()
     assert "流涕三天了" in csv_text
@@ -160,7 +164,7 @@ def test_clear_data_keeps_account(
     cleared = _body(response)["data"]["cleared"]
 
     assert cleared["episodes"] == 1
-    assert cleared["vitals"] == 1
+    assert cleared["vitals"] == 3
     assert cleared["medications"] == 0
     assert cleared["reminders"] == 1
 

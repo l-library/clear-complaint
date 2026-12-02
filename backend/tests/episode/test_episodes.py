@@ -332,6 +332,36 @@ def test_vital_red_flag_short_circuits_without_platform(
     assert detail["gate"]["vital_alerts"][0]["rule_id"] == "NUM-BP-180-110"
 
 
+def test_temperature_red_flag_short_circuits_without_platform(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = Platform([_draft_ready()])
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    created = db_client.post(
+        "/api/vitals",
+        json={"kind": "temp", "measured_at": _measured(days_ago=1), "temperature_c": 39.8},
+        headers=_auth(user),
+    )
+    assert created.status_code == 200, created.text
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes",
+        json={"complaint": "这两天有点乏力和咽痛"},
+        headers=_sse_headers(user),
+    ) as stream:
+        events = _parse_events(stream.read().decode())
+
+    assert fake.calls == []  # 体温命中数值规则，同样不调平台
+    done = dict(events[-1][1])
+    assert done["triage"] == "emergency"
+    assert done["gate"]["red_flags"] == []
+    alerts = done["gate"]["vital_alerts"]
+    assert [row["rule_id"] for row in alerts] == ["NUM-TEMP-395"]
+    assert alerts[0]["values"] == {"temperature_c": 39.8}
+
+
 def test_stale_vital_does_not_change_triage(
     db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:

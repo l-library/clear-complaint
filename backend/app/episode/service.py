@@ -210,6 +210,8 @@ async def _vital_hits(session: AsyncSession, user_id: int) -> list[vitals.VitalH
             systolic=row.systolic,
             diastolic=row.diastolic,
             pulse=row.pulse,
+            temperature_c=(float(row.temperature_c) if row.temperature_c is not None else None),
+            spo2=row.spo2,
         )
         for row in rows
     ]

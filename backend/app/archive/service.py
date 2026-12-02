@@ -24,17 +24,27 @@ from app.reminder import service as reminder_service
 
 _TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
-VITAL_KINDS = ("height", "weight", "bp")
+VITAL_KINDS = ("height", "weight", "bp", "temp", "spo2")
 MEDICATION_KINDS = ("long_term", "short_term")
 MEDICATION_STATUSES = ("active", "stopped")
 
 # docs/api.md 7.2 的数值范围；None 表示该 kind 下此列选填
-_VITAL_FIELDS: dict[str, dict[str, tuple[int, int] | None]] = {
+_VITAL_FIELDS: dict[str, dict[str, tuple[float, float] | None]] = {
     "height": {"height_cm": (50, 250)},
     "weight": {"weight_kg": (2, 300)},
     "bp": {"systolic": (60, 260), "diastolic": (30, 160), "pulse": (30, 220)},
+    "temp": {"temperature_c": (34.0, 43.0)},
+    "spo2": {"spo2": (50, 100)},
 }
-_VALUE_COLUMNS = ("height_cm", "weight_kg", "systolic", "diastolic", "pulse")
+_VALUE_COLUMNS = (
+    "height_cm",
+    "weight_kg",
+    "systolic",
+    "diastolic",
+    "pulse",
+    "temperature_c",
+    "spo2",
+)
 
 
 def _parse_date(raw: str, field: str) -> date:
@@ -56,10 +66,21 @@ def _parse_measured_at(raw: str) -> datetime:
     return moment
 
 
-def _check_vital_values(kind: str, values: Mapping[str, object]) -> dict[str, object]:
-    """按 kind 校验对应列；kind 用不到的列一律置 null。"""
+def _check_vital_values(
+    kind: str, values: Mapping[str, object], fields: set[str]
+) -> dict[str, object]:
+    """按 kind 校验对应列；kind 用不到的列一律置 null。
+
+    fields 是请求里真正出现过的键：kind 与字段不搭配时拒，而不是静默丢掉，
+    否则 kind=temp 带 systolic 会看起来成功但什么都没存。
+    """
     if kind not in VITAL_KINDS:
-        raise BizException(ErrorCode.VITAL_OUT_OF_RANGE, "kind 须为 height/weight/bp")
+        raise BizException(ErrorCode.VITAL_OUT_OF_RANGE, "kind 须为 height/weight/bp/temp/spo2")
+    unexpected = sorted(set(fields) & (set(_VALUE_COLUMNS) - set(_VITAL_FIELDS[kind])))
+    if unexpected:
+        raise BizException(
+            ErrorCode.VITAL_OUT_OF_RANGE, f"kind={kind} 不接受 {', '.join(unexpected)}"
+        )
     cleaned: dict[str, object] = {column: None for column in _VALUE_COLUMNS}
     for field, limits in _VITAL_FIELDS[kind].items():
         value = values.get(field)
@@ -95,6 +116,8 @@ def _vital_out(vital: Vital) -> dict[str, object]:
         "systolic": vital.systolic,
         "diastolic": vital.diastolic,
         "pulse": vital.pulse,
+        "temperature_c": num(vital.temperature_c),
+        "spo2": vital.spo2,
         "created_at": format_shanghai(vital.created_at),
     }
 
@@ -112,8 +135,9 @@ async def create_vital(
     kind: str,
     measured_at: str,
     values: Mapping[str, object],
+    fields: set[str],
 ) -> dict[str, object]:
-    cleaned = _check_vital_values(kind, values)
+    cleaned = _check_vital_values(kind, values, fields)
     moment = _parse_measured_at(measured_at)
     if kind == "height":
         # 身高单值语义：旧身高删掉只留最新一条（api.md 7.2）
@@ -162,13 +186,15 @@ async def update_vital(
         "systolic": vital.systolic,
         "diastolic": vital.diastolic,
         "pulse": vital.pulse,
+        "temperature_c": vital.temperature_c,
+        "spo2": vital.spo2,
     }
     for field in _VALUE_COLUMNS:
         if field in fields:
             merged[field] = values.get(field)
     if "measured_at" in fields and values.get("measured_at") is not None:
         vital.measured_at = _parse_measured_at(str(values["measured_at"]))
-    cleaned = _check_vital_values(vital.kind, merged)
+    cleaned = _check_vital_values(vital.kind, merged, fields)
     for column, value in cleaned.items():
         setattr(vital, column, value)
     await session.commit()
@@ -488,6 +514,8 @@ async def overview(session: AsyncSession, user_id: int) -> dict[str, object]:
     height = await _latest_vital(session, user_id, "height")
     weight = await _latest_vital(session, user_id, "weight")
     bp = await _latest_vital(session, user_id, "bp")
+    temp = await _latest_vital(session, user_id, "temp")
+    spo2 = await _latest_vital(session, user_id, "spo2")
     since_90d = now_shanghai() - timedelta(days=90)
 
     latest_bp = None
@@ -497,6 +525,18 @@ async def overview(session: AsyncSession, user_id: int) -> dict[str, object]:
             "systolic": bp.systolic,
             "diastolic": bp.diastolic,
             "pulse": bp.pulse,
+        }
+    latest_temp = None
+    if temp is not None and temp.temperature_c is not None:
+        latest_temp = {
+            "measured_at": format_shanghai(temp.measured_at),
+            "temperature_c": float(temp.temperature_c),
+        }
+    latest_spo2 = None
+    if spo2 is not None:
+        latest_spo2 = {
+            "measured_at": format_shanghai(spo2.measured_at),
+            "spo2": spo2.spo2,
         }
     return {
         "profile": profile.model_dump() if profile is not None else None,
@@ -516,6 +556,8 @@ async def overview(session: AsyncSession, user_id: int) -> dict[str, object]:
                 weight.weight_kg if weight is not None else None,
             ),
             "latest_bp": latest_bp,
+            "latest_temp": latest_temp,
+            "latest_spo2": latest_spo2,
         },
         "trend_summary": {
             "episodes_90d": await episode_service.episode_count(session, user_id, since_90d),
@@ -574,6 +616,43 @@ async def trend(session: AsyncSession, user_id: int, days: int, limit: int) -> d
         for row in sorted(bp_rows, key=lambda item: item.measured_at)
     ]
 
+    temp_rows = (
+        (
+            await session.execute(
+                select(Vital)
+                .where(Vital.user_id == user_id, Vital.kind == "temp")
+                .where(Vital.measured_at >= since)
+                .order_by(Vital.measured_at.desc())
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    temperature_points = [
+        {"at": format_shanghai(row.measured_at), "temperature_c": float(row.temperature_c)}
+        for row in sorted(temp_rows, key=lambda item: item.measured_at)
+        if row.temperature_c is not None
+    ]
+
+    spo2_rows = (
+        (
+            await session.execute(
+                select(Vital)
+                .where(Vital.user_id == user_id, Vital.kind == "spo2")
+                .where(Vital.measured_at >= since)
+                .order_by(Vital.measured_at.desc())
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    spo2_points = [
+        {"at": format_shanghai(row.measured_at), "spo2": row.spo2}
+        for row in sorted(spo2_rows, key=lambda item: item.measured_at)
+    ]
+
     # 关键词：symptom 目前存的是归一化后的整句折算文本（字段级抽取未落地），
     # 可统计的受控症状词面取自归一化映射表的临床词侧（流涕、腹泻、胸痛……）。
     # 抽取落地后 symptom 变成词条列表，这条统计自然收敛为逐词计数。
@@ -592,6 +671,8 @@ async def trend(session: AsyncSession, user_id: int, days: int, limit: int) -> d
         "triage_points": triage_rows,
         "weight_points": weight_points,
         "bp_points": bp_points,
+        "temperature_points": temperature_points,
+        "spo2_points": spo2_points,
         "symptom_keywords": [
             {"term": term, "count": count} for term, count in counter.most_common(5)
         ],

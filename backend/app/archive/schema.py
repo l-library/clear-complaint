@@ -1,6 +1,6 @@
 """档案域的请求与响应模型，字段照 docs/api.md 第 2.4–2.6、7、8 节。"""
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class VitalOut(BaseModel):
@@ -12,10 +12,15 @@ class VitalOut(BaseModel):
     systolic: int | None
     diastolic: int | None
     pulse: int | None
+    temperature_c: float | None
+    spo2: int | None
     created_at: str
 
 
 class VitalRequest(BaseModel):
+    # kind 与字段的搭配由服务层按 kind 校验；这里先拒掉表外的键
+    model_config = ConfigDict(extra="forbid")
+
     kind: str
     measured_at: str
     height_cm: float | None = None
@@ -23,15 +28,21 @@ class VitalRequest(BaseModel):
     systolic: int | None = None
     diastolic: int | None = None
     pulse: int | None = None
+    temperature_c: float | None = None
+    spo2: int | None = None
 
 
 class VitalUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     measured_at: str | None = None
     height_cm: float | None = None
     weight_kg: float | None = None
     systolic: int | None = None
     diastolic: int | None = None
     pulse: int | None = None
+    temperature_c: float | None = None
+    spo2: int | None = None
 
 
 class VitalPage(BaseModel):
@@ -116,4 +127,6 @@ class ArchiveTrend(BaseModel):
     triage_points: list[dict[str, object]]
     weight_points: list[dict[str, object]]
     bp_points: list[dict[str, object]]
+    temperature_points: list[dict[str, object]]
+    spo2_points: list[dict[str, object]]
     symptom_keywords: list[dict[str, object]]
