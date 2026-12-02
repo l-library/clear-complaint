@@ -269,9 +269,10 @@ def test_data_insufficient_returns_its_own_code(
 def test_get_without_report_returns_the_not_found_code(
     db_client: TestClient, user: dict[str, Any]
 ) -> None:
+    """业务空态不是资源缺失：HTTP 200 + 信封 5001（审计问题 14）。"""
     response = _get(db_client, user, PAST.isoformat())
 
-    assert response.status_code == 404
+    assert response.status_code == 200
     body = _body(response)
     assert body["code"] == 5001
     assert body["data"] is None
