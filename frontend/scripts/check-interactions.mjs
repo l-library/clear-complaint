@@ -119,14 +119,22 @@ assert.equal(events.length, 2)
 assert.equal(events[0].data.text, '合成中文🗣️')
 assert.equal(events[1].data.episode_id, 71)
 assert.throws(() => parseModule.createSseParser(() => {}).push('event: done\ndata: invalid\n\n'), /格式/)
+// 契约 #8：自然读完的流不再 abort（无条件 abort 会让正常关闭在 DevTools 里变成 net::ERR_ABORTED），超时与问题早退仍 abort
+const sseSource = readFileSync(new URL('request/sse.ts', src), 'utf8')
+assert.match(sseSource, /if \(done\) \{ ended = true;/, 'A naturally finished read marks the stream as server-ended')
+assert.match(sseSource, /if \(!ended\) controller\.abort\(\)/, 'Only a stream that did not read to the end gets aborted')
+assert.match(sseSource, /finish\(undefined, true\)/, 'The mini program branch does not abort a response that completed on its own')
 const profile = { name: 'SYNTHETIC USER', birth_date: '2000-01-01', sex: 'undisclosed', city_code: null, age_years: 26, required_missing: [], conditions: null, allergies: null }
-const detail = { episode: { id: 71, status: 'clarifying', created_at: '2026-11-22 10:00:00', complaint_text: 'SYNTHETIC UI TEST', saved_at: null, expires_at: '2026-11-23 10:00:00', revision: 0 }, clarify: { asked_count: 1, limit: 10, skipped: false, pending: { question_id: 'q1', purpose: 'duration', text: 'SYNTHETIC QUESTION', can_skip: true } }, result: { triage: 'clinic', triage_label: '门诊', urgency_note: 'SYNTHETIC ONLY', department_primary: 'SYNTHETIC', department_secondary: null, conditions: [], prep: { bring: [], describe: [], go_now: [] }, disclaimer: 'SYNTHETIC ONLY' }, reminder_created: true }
+// 契约 #7：详情带回问诊轮次（turns），重开历史据此按顺序重放对话
+const clarifyTurn = { kind: 'clarify', question: 'SYNTHETIC QUESTION', action: 'unknown', text: '' }
+const supplementTurn = { kind: 'supplement', question: null, action: 'answer', text: 'SYNTHETIC SUPPLEMENT' }
+const detail = { episode: { id: 71, status: 'clarifying', created_at: '2026-11-22 10:00:00', complaint_text: 'SYNTHETIC UI TEST', saved_at: null, expires_at: '2026-11-23 10:00:00', revision: 0 }, clarify: { asked_count: 1, limit: 10, skipped: false, pending: { question_id: 'q1', purpose: 'duration', text: 'SYNTHETIC QUESTION', can_skip: true } }, result: { triage: 'clinic', triage_label: '门诊', urgency_note: 'SYNTHETIC ONLY', department_primary: 'SYNTHETIC', department_secondary: null, conditions: [], prep: { bring: [], describe: [], go_now: [] }, disclaimer: 'SYNTHETIC ONLY' }, reminder_created: true, turns: [] }
 const clone = (value) => JSON.parse(JSON.stringify(value))
 const settle = async () => { for (let i = 0; i < 16; i += 1) { await Promise.resolve(); await vue.nextTick() } }
 // 与后端 compose.NO_CONCLUSION_NOTICE 逐字一致的合成载荷（两处合成响应共用）
 const noConclusionNotice = '这次没能核验出有依据的结论，不提供分诊档位与就诊科室。可以补充更多细节（哪里不舒服、什么时候开始、有没有伴随表现）再发起一次；症状明显加重时请直接前往医院就诊。'
 // 删空不出档（约束四）：已存档、无 result；详情下发删空文案与 reminder_created（后端 N1b）
-const noConclusionDetail = { ...clone(detail), result: null, clarify: null, no_conclusion_notice: noConclusionNotice, reminder_created: true, gate: { citations_verified: 0, citations_dropped: 1, degraded: false, no_conclusion: true }, episode: { ...clone(detail).episode, status: 'saved', saved_at: '2026-11-22 10:00:00' } }
+const noConclusionDetail = { ...clone(detail), result: null, clarify: null, no_conclusion_notice: noConclusionNotice, reminder_created: true, turns: [clarifyTurn], gate: { citations_verified: 0, citations_dropped: 1, degraded: false, no_conclusion: true }, episode: { ...clone(detail).episode, status: 'saved', saved_at: '2026-11-22 10:00:00' } }
 function setup(route = 'pages/index/index', options = {}) {
   const noConclusion = Boolean(options.noConclusion)
   const narrativeText = typeof options.narrative === 'string' ? options.narrative : null
@@ -139,11 +147,16 @@ function setup(route = 'pages/index/index', options = {}) {
   // 补充失败夹具（PR-C 修订失败）：result 保持上一版，gate.supplement_failed + 详情文案补回通知卡
   const supplementFailed = Boolean(options.supplementFailed)
   const supplementFailedNotice = 'SYNTHETIC SUPPLEMENT FAILED COPY'
+  // 修订成功（契约 #5）：notice result_updated 是瞬态的，详情里没有对应字段可还原
+  const resultUpdated = Boolean(options.resultUpdated)
+  const resultUpdatedNotice = 'SYNTHETIC RESULT UPDATED COPY'
   // N4 夹具形状来自 docs/api.md 5.11 / 5.6：叙述段先于表单段下发，详情的 result.narrative 键存在才有叙述
   let currentDetail = noConclusion ? noConclusionDetail : narrativeText
-    ? { ...clone(detail), clarify: null, episode: { ...clone(detail).episode, status: 'saved', saved_at: '2026-11-22 10:00:00', revision: 1 }, result: { ...clone(detail).result, narrative: narrativeText } }
+    ? { ...clone(detail), clarify: null, turns: [clarifyTurn, supplementTurn], episode: { ...clone(detail).episode, status: 'saved', saved_at: '2026-11-22 10:00:00', revision: 1 }, result: { ...clone(detail).result, narrative: narrativeText } }
     : options.supplementFailed
-    ? { ...clone(detail), clarify: null, episode: { ...clone(detail).episode, status: 'saved', saved_at: '2026-11-22 10:00:00', revision: 1 }, result: clone(detail).result, gate: { supplement_failed: true, degraded: false }, supplement_failed_notice: supplementFailedNotice }
+    ? { ...clone(detail), clarify: null, turns: [clarifyTurn], episode: { ...clone(detail).episode, status: 'saved', saved_at: '2026-11-22 10:00:00', revision: 1 }, result: clone(detail).result, gate: { supplement_failed: true, degraded: false }, supplement_failed_notice: supplementFailedNotice }
+    : resultUpdated
+    ? { ...clone(detail), clarify: null, turns: [clarifyTurn], episode: { ...clone(detail).episode, status: 'saved', saved_at: '2026-11-22 10:00:00', revision: 1 }, result: clone(detail).result }
     : options.notUnderstood
     ? { ...clone(detail), clarify: null, result: null, gate: { not_understood: true, degraded: false } }
     : detail
@@ -178,6 +191,12 @@ function setup(route = 'pages/index/index', options = {}) {
     getEpisode: () => delayedDetail ? new Promise((resolve) => { detailResolver = resolve }) : Promise.resolve(clone(currentDetail)),
     clarifyEpisodeStream: async (id, answer, event) => {
       answers.push({ id, answer })
+      if (resultUpdated) {
+        // 修订成功：后端发 notice result_updated，done 载荷带 revision
+        event({ event: 'notice', data: { episode_id: id, kind: 'result_updated', text: resultUpdatedNotice, revision: 1 } })
+        event({ event: 'done', data: { episode_id: id, triage: 'clinic', conditions_count: 0, revision: 1, gate: { degraded: false } } })
+        return
+      }
       if (supplementFailed) {
         // 补充流：平台这轮没给出新结论，后端发 supplement_failed 通知，result 保持上一版
         event({ event: 'notice', data: { episode_id: id, kind: 'supplement_failed', text: supplementFailedNotice } })
@@ -381,6 +400,7 @@ assert.equal(await closed.store.openConversation('71'), true)
 await settle()
 assert.equal(closed.store.notice.kind, 'no_conclusion', 'Reopening a saved no-conclusion episode must restore the notice from the detail-provided copy')
 assert.match(closed.store.noConclusionText, /不提供分诊档位与就诊科室/, 'The reopen path renders the copy the detail endpoint provides')
+assert.deepEqual(Array.from(closed.store.messages, (message) => `${message.role}:${message.content}`), ['user:SYNTHETIC UI TEST', 'assistant:SYNTHETIC QUESTION', 'user:我不清楚'], 'Reopening replays the complaint and the clarification turn from the detail payload, with the same visible answer copy as submission')
 closed.stop()
 // N4 叙述主声部：流内叙述段先于表单段渲染、缺席时表单照常、历史重开恢复、修订降级清除
 const narrativeText = 'SYNTHETIC NARRATIVE 从你描述的腹痛和腹泻半天看，这次更像常见的急性胃肠问题……'
@@ -402,6 +422,7 @@ assert.equal(narrativeApp.store.narrative, null)
 assert.equal(await narrativeApp.store.openConversation('71'), true)
 await settle()
 assert.equal(narrativeApp.store.narrative, narrativeText, 'Reopening an episode must restore the narrative from the detail payload')
+assert.deepEqual(Array.from(narrativeApp.store.messages, (message) => `${message.role}:${message.content}`), ['user:SYNTHETIC UI TEST', 'assistant:SYNTHETIC QUESTION', 'user:我不清楚', 'user:SYNTHETIC SUPPLEMENT'], 'Replay covers both turn kinds: a clarification question with its answer, and a supplement answer with no question')
 narrativeApp.dropNarrative()
 narrativeApp.store.draft = '补充：夜里又腹泻了两次'
 await narrativeApp.store.sendMessage()
@@ -429,12 +450,34 @@ assert.equal(supplementApp.store.notice, null)
 assert.equal(await supplementApp.store.openConversation('71'), true)
 await settle()
 assert.equal(supplementApp.store.notice.kind, 'supplement_failed', 'Reopening must restore the notice from the detail copy')
+assert.deepEqual(Array.from(supplementApp.store.messages, (message) => `${message.role}:${message.content}`), ['user:SYNTHETIC UI TEST', 'assistant:SYNTHETIC QUESTION', 'user:我不清楚'], 'Replaying turns must not resurrect a transient notice: the supplement-failed card still owns the slot')
 supplementApp.clearSupplement()
 supplementApp.store.newConversation()
 assert.equal(await supplementApp.store.openConversation('71'), true)
 await settle()
 assert.equal(supplementApp.store.notice, null, 'Opening an episode that is no longer supplement-failed must clear the stale card')
 supplementApp.stop()
+// 修订成功（契约 #5）：result_updated notice 带标题渲染，且只是本次会话的瞬态提示，重开历史不得复现
+const revised = setup('pages/chat/index', { resultUpdated: true })
+await revised.store.initialize()
+revised.store.draft = 'SYNTHETIC REVISION'
+revised.store.sendMessage()
+await settle()
+assert.ok(revised.store.result, 'The fixture episode already carries a verified result')
+revised.store.draft = '补充：夜里又腹泻了两次'
+revised.store.sendMessage()
+await settle()
+assert.equal(revised.store.notice.kind, 'result_updated', 'A successful revision must surface the backend notice kind')
+assert.equal(revised.store.notice.text, 'SYNTHETIC RESULT UPDATED COPY')
+const revisedHtml = await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => revised.store } })
+assert.match(revisedHtml, /建议已更新/, 'The revision notice renders its own title')
+assert.match(revisedHtml, /SYNTHETIC RESULT UPDATED COPY/, 'The revision notice renders the backend copy verbatim')
+assert.ok(revisedHtml.indexOf('SYNTHETIC RESULT UPDATED COPY') < revisedHtml.indexOf('就医建议'), 'The revision notice sits above the updated result card')
+revised.store.newConversation()
+assert.equal(await revised.store.openConversation('71'), true)
+await settle()
+assert.equal(revised.store.notice, null, 'Reopening the history must not replay the transient revision notice')
+revised.stop()
 const storeSource = readFileSync(new URL('stores/liveWorkspace.ts', src), 'utf8')
 assert.doesNotMatch(storeSource, /这次没能核验出/, 'The frontend must not mirror backend copy: the detail endpoint is the single source of the notice text')
 const workspaceSource = h5(readFileSync(new URL('components/QWorkspace.vue', src), 'utf8'))
@@ -453,7 +496,7 @@ const landingComposer = await renderComponent('QComposer', { modelValue: '' })
 assert.doesNotMatch(landingComposer, /隐私保护/, 'The landing composer no longer carries the ghost privacy affordance')
 assert.match(workspaceSource, /class="mobile-nav"[\s\S]*?aria-label="账户信息"/, 'Removing the compact privacy button must not orphan the mobile account entry')
 assert.doesNotMatch(workspaceSource, /medical-note|仅供健康信息整理|健康信息整理，不构成诊断|健康信息整理，不能替代医生诊断/, 'The landing identity disclaimers moved to the dedicated disclaimer page')
-assert.match(workspaceSource, /如有紧急情况，请立即联系当地急救服务。/, 'The emergency line stays always-on where it is today')
+assert.match(workspaceSource, /如有紧急情况，请立即联系当地急救服务。/, 'The emergency line stays, but only on the first screen where no message exists yet')
 const identityHtml = await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => ({ detail: null, result: clone(detail.result), pending: false, followUpReminder: null }) } })
 assert.doesNotMatch(identityHtml, /不构成诊断/, 'The identity disclaimer moved to the dedicated disclaimer page')
 assert.match(identityHtml, /可能相关情况与依据/, 'The evidence section heading stays even with zero conditions')
@@ -672,6 +715,7 @@ await daily.load()
 assert.equal(daily.state.value, 'review', 'A row without summary must not throw and falls back to the review state')
 assert.equal(daily.blocks.value.length, 0, 'review_required must not render activity or tomorrow items')
 assert.equal(daily.emptyState.value.title, '今天的小结需要人工核实，这不替代急诊处理')
+assert.doesNotMatch(daily.emptyState.value.detail, /急救/, 'The review title already carries the emergency pointer; the detail must not repeat it')
 assert.equal(daily.emptyState.value.action, null, 'review_required offers no generate action')
 assert.equal(daily.heading.value, '每日小结')
 dailyAction = async () => { throw new DailyApiError(5001, 'SYNTHETIC MESSAGE') }
@@ -702,6 +746,7 @@ assert.equal(daily.selectedDateLabel.value, '昨天')
 dailyAction = async () => ({ ...clone(dailyReport), report_date: daily.yesterday, summary: { ...dailyReport.summary, title: '今天的小结' } })
 await daily.load()
 assert.equal(daily.heading.value, '昨天的小结', 'Viewing yesterday swaps 今天 for 昨天 in the title only')
+assert.equal(daily.blocks.value[0].title, '昨天值得肯定的事', 'Section titles follow the selected date just like the heading')
 assert.equal(daily.greeting.value, 'SYNTHETIC GREETING', 'The greeting stays verbatim from the backend')
 dailyAction = async () => { throw new DailyApiError(5001, 'SYNTHETIC MESSAGE') }
 await daily.load()
@@ -730,7 +775,7 @@ dailyScope.stop()
 assert.match(await renderComponent('QDailyReport', {}, {
   '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => ({ auth: { isLoggedIn: false }, activeTab: 'daily', accountOpen: false }) },
   '@/api/daily': {},
-}), /登录后查看今天的小结/)
+}), /登录后查看每日小结/)
 const navApp = setup('pages/chat/index')
 await navApp.store.initialize()
 assert.deepEqual(Array.from(navApp.component.navigationTabs, (tab) => tab.id), ['chat', 'archive', 'plans', 'daily'], 'The mobile navigation must expose all four workspace tabs')
@@ -746,4 +791,4 @@ for (const key of ['Enter', ' ', 'Tab']) keyboard.activateButton({ key, currentT
 control.disabled = true
 keyboard.activateButton({ key: 'Enter', currentTarget: control, preventDefault() {} })
 assert.equal(control.clicks, 2)
-console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion and supplement-failed cards, honest composer copy, zero-evidence line and disclaimer section, draft-keeping login, archive filters and pagination, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade.')
+console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion, supplement-failed and revision-updated cards, history turn replay, honest composer copy, zero-evidence line and disclaimer section, draft-keeping login, archive filters and pagination, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade.')
