@@ -1,5 +1,7 @@
 """问诊域的请求与响应模型，字段与命名照 docs/api.md 第 2、5 节。"""
 
+from typing import Literal
+
 from pydantic import BaseModel
 
 
@@ -38,6 +40,19 @@ class EpisodeOut(BaseModel):
     revision: int = 0
 
 
+class EpisodeTurn(BaseModel):
+    """对话流一条（审计问题 7）：追问回答或结果后补充。
+
+    `question` 是当时的追问原文，结果后补充为 `null`；与 2.14 的 `qa_turns`
+    是两套记录，不可互换。
+    """
+
+    kind: Literal["clarify", "supplement"]
+    question: str | None
+    action: Literal["answer", "unknown", "skip"]
+    text: str
+
+
 class EpisodeDetail(BaseModel):
     episode: EpisodeOut
     normalized: dict[str, object]
@@ -47,6 +62,8 @@ class EpisodeDetail(BaseModel):
     result: dict[str, object] | None
     gate: dict[str, object] | None
     qa_turns: list[dict[str, object]]
+    # 对话流（审计问题 7）：回答台账还原的追问/补充记录，按时间正序
+    turns: list[EpisodeTurn] = []
     profile_snapshot: dict[str, object]
     vitals_snapshot: dict[str, object]
     # 结果修订历史（issue #23）：保留最近三版供回看

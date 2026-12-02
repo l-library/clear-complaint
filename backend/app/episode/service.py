@@ -9,6 +9,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import uuid
 from collections.abc import AsyncIterator
 from datetime import datetime, timedelta
@@ -16,12 +17,12 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends
-from sqlalchemy import func, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.account.models import Profile
-from app.agent import crisis, doc_titles, frozen, narrative, narrative_client, redflag
+from app.agent import crisis, doc_titles, frozen, narrative, narrative_client, population, redflag
 from app.agent.citation import Condition as CitationCondition
 from app.agent.citation import verify as verify_citations
 from app.agent.vocab import resolve as vocab_resolve
@@ -973,6 +974,15 @@ def _as_index(value: object) -> int:
 # section 前缀剥离用的分隔符：换行、空白（含全角空格）、·:：
 _SECTION_SEPARATORS = " \t\r\n\u3000\u00b7:\uff1a"
 
+# 目录页残片（审计问题 8）：目录行以两段点号编号开头或成对出现，正文标题
+# 不会长这样。例「2. 8 高血压患者的随访 2. 8. 3 随访的形式」。
+_TOC_LEADING = re.compile(r"^\d{1,3}\s*\.\s*\d{1,3}")
+_TOC_PAIR = re.compile(r"\d{1,3}\s*\.\s*\d{1,3}[\s\S]*\d{1,3}\s*\.\s*\d{1,3}")
+
+
+def _toc_fragment(section: str) -> bool:
+    return _TOC_LEADING.match(section) is not None or _TOC_PAIR.search(section) is not None
+
 
 def _section_display(doc_title: str, raw_section: str) -> str | None:
     """引用栏目去重（审计问题 4）：平台 section 常以文档名整行开头，
@@ -981,7 +991,8 @@ def _section_display(doc_title: str, raw_section: str) -> str | None:
     以 doc_title 原文或清洗后标题开头、且其后紧跟分隔符（换行/空白/
     ·:：）时剥掉前缀与残留分隔符；剥完为空返回 None——前端只显示
     doc_title。标题后紧跟正文（如「规范（2021年版）九、」）不算重复，
-    不剥；干净栏目原样返回。
+    不剥。目录页残片同样返回 None：串行目录进不了正文引用。干净栏目
+    原样返回。
     """
     section = doc_titles.scrub(raw_section)
     if not section:
@@ -991,8 +1002,38 @@ def _section_display(doc_title: str, raw_section: str) -> str | None:
             rest = section[len(prefix) :]
             stripped = rest.lstrip(_SECTION_SEPARATORS)
             if not rest or stripped != rest:
-                return stripped or None
+                section = stripped
+                break
+    if not section or _toc_fragment(section):
+        return None
     return section
+
+
+_QUOTE_WHITESPACE = re.compile(r"\s+")
+# PDF 折行噪声：CJK 字或数字之间的单空格。两侧都是数字时不合并（「10 2.」这种
+# 页码 + 编号的组合要留给下面的行首页码剥离，合并会把两段数字粘成一个假数字）
+_QUOTE_CJK_GAP = re.compile(
+    r"(?<=[\u3400-\u9fff\uf900-\ufaff]) (?=[\u3400-\u9fff\uf900-\ufaff0-9])"
+)
+_QUOTE_DIGIT_CJK_GAP = re.compile(r"(?<=[0-9]) (?=[\u3400-\u9fff\uf900-\ufaff])")
+# 行首裸页码：页码 + 空白 + 非数字（「3 潜伏期」），或页码 + 空白 + 点号编号
+# （「10 2.肺炭疽」）。数字后跟量词时是内容不是页码（「12 月龄」），不剥。
+_QUOTE_MEASURE_WORDS = "月岁天日周时秒分个次片克毫度升倍"
+_QUOTE_PAGE_PREFIX = re.compile(
+    rf"^\d{{1,3}}\s+(?=\d+\s*[.\uff0e\u3001]|[^\d{_QUOTE_MEASURE_WORDS}])"
+)
+
+
+def _quote_display(quote: str) -> str:
+    """引文展示值清洗（审计问题 8）：只删零信息噪声，不改写、不补字、不调词序。
+
+    引用核验用平台原文，落库的是这里的展示值；两者只差空白与行首页码。
+    剥页码在折行合并之前：「3 潜伏期」得先去掉「3 」，否则并成「3潜伏期」。
+    """
+    text = _QUOTE_WHITESPACE.sub(" ", quote).strip()
+    text = _QUOTE_PAGE_PREFIX.sub("", text)
+    text = _QUOTE_DIGIT_CJK_GAP.sub("", text)
+    return _QUOTE_CJK_GAP.sub("", text)
 
 
 def _optional_str(value: object) -> str | None:
@@ -1010,6 +1051,11 @@ def _int_or(value: object, default: int) -> int:
 def _mapping_list(value: object) -> list[dict[str, object]]:
     rows = value if isinstance(value, list) else []
     return [dict(row) for row in rows if isinstance(row, dict)]
+
+
+def _evidence_count(candidate: dict[str, object]) -> int:
+    evidence = candidate.get("evidence")
+    return len(evidence) if isinstance(evidence, list) else 0
 
 
 def _platform_removed(result: dict[str, object], draft: dict[str, object]) -> int:
@@ -1146,6 +1192,13 @@ async def _apply_draft(
             )
             gate_result = verify_citations([condition], pool)
             if gate_result.kept:
+                # 人群适配（审计问题 8）：成人档案下儿科剂量引文不进结论。
+                # 只丢引文，不改写；候选全丢时该候选自然淘汰。
+                if population.mismatched_population(
+                    condition.quote, episode.profile_snapshot or {}
+                ):
+                    dropped += 1
+                    continue
                 verified += 1
                 evidence.append(
                     {
@@ -1153,7 +1206,8 @@ async def _apply_draft(
                         "section": _section_display(
                             str(item.get("doc_title", "")), str(item.get("section", ""))
                         ),
-                        "quote": str(item.get("quote", "")),
+                        # 核验用原文（上面 verify_citations 已逐字比对），落库存展示值
+                        "quote": _quote_display(str(item.get("quote", ""))),
                     }
                 )
             else:
@@ -1162,6 +1216,10 @@ async def _apply_draft(
             kept.append({"name": term.name, "evidence": evidence})
         else:
             dropped += 1
+
+    # 候选排序（审计问题 9）：平台不发病例常见度，本端唯一自有量是本轮可核
+    # 证据条数；前端另有「不代表可能性大小」说明。稳定排序保证同输入顺序一致。
+    kept.sort(key=lambda candidate: (-_evidence_count(candidate), str(candidate["name"])))
 
     platform_removed = _platform_removed(result, draft)
     if not kept and (dropped or platform_removed):
@@ -1259,7 +1317,8 @@ async def _apply_draft(
             "fallback": False,
         }
     )
-    # 修订机制：首版结果 revision=0，此后每接受一版 +1，旧版本进回看历史
+    # 修订机制：首版结果即 revision=1（由 v2.supersede_result 按平台口径递增），
+    # 此后每接受一版 +1，旧版本进回看历史
     v2.supersede_result(episode, composed, gate)
     await _archive_with_reminder(session, episode)
     await session.commit()
@@ -1327,6 +1386,7 @@ async def _broadcast_tail(
                 "gate": _gate_public(gate),
                 "degraded": False,
                 "reminder_created": _reminder_created(gate),
+                "revision": int(episode.revision or 0),
             },
         )
         return
@@ -1348,6 +1408,7 @@ async def _broadcast_tail(
                 "gate": _gate_public(gate),
                 "degraded": False,
                 "reminder_created": _reminder_created(gate),
+                "revision": int(episode.revision or 0),
             },
         )
         return
@@ -1370,10 +1431,25 @@ async def _broadcast_tail(
                 "gate": _gate_public(gate),
                 "degraded": False,
                 "reminder_created": _reminder_created(gate),
+                "revision": int(episode.revision or 0),
             },
         )
         return
     result = episode.result or {}
+    # 修订通知（审计问题 6）：revision>=2 说明这一版是结果后补充修订出来的。
+    # 只在流里发，详情不带——否则每次重开历史都喊一次更新。补充失败与兜底
+    # 路径不发（旧结果照旧，见下方 supplement_failed）。
+    revision = int(episode.revision or 0)
+    if revision >= 2 and not bool(gate.get("supplement_failed")):
+        yield (
+            "notice",
+            {
+                "episode_id": episode.id,
+                "kind": "result_updated",
+                "text": compose.RESULT_UPDATED_NOTICE,
+                "revision": revision,
+            },
+        )
     if result.get("out_of_coverage"):
         yield (
             "notice",
@@ -1457,6 +1533,7 @@ async def _broadcast_tail(
             "gate": _gate_public(episode.gate or {}),
             "degraded": degraded,
             "reminder_created": _reminder_created(episode.gate or {}),
+            "revision": int(episode.revision or 0),
         },
     )
 
@@ -1510,6 +1587,15 @@ def _gate_public(gate: dict[str, object]) -> dict[str, object]:
 # ---- 读写端点 ----
 
 
+def _visible_episodes(query: Select[Episode], user_id: int) -> Select[Episode]:
+    """档案可见口径：本人 + 非未听懂终态。
+
+    列表与近 90 天计数共用同一条谓词，保证 overview 的 episodes_90d 与列表
+    默认视图逐行一致（审计问题 11）。
+    """
+    return query.where(Episode.user_id == user_id).where(NOT_UNDERSTOOD_TERMINAL)
+
+
 def _summary(episode: Episode) -> dict[str, object]:
     result = episode.result or {}
     triage = result.get("triage")
@@ -1534,7 +1620,7 @@ async def list_episodes(
     statuses: list[str],
     triages: list[str],
 ) -> dict[str, object]:
-    query = select(Episode).where(Episode.user_id == user_id).where(NOT_UNDERSTOOD_TERMINAL)
+    query = _visible_episodes(select(Episode), user_id)
     if statuses:
         query = query.where(Episode.status.in_(statuses))
     if triages:
@@ -1555,6 +1641,42 @@ async def list_episodes(
         "page": page,
         "size": size,
     }
+
+
+def _turns(episode: Episode) -> list[dict[str, object]]:
+    """对话流（审计问题 7）：把回答台账还原成追问与补充的往返记录。
+
+    台账只存 question_id 与动作，问题原文在 clarify_state["questions"] 里；
+    问题已不在台账里（老数据）时 question 为 null，不猜原文。缺字段的行
+    跳过，不报错。
+    """
+    state = episode.clarify_state or {}
+    stored = state.get("questions")
+    questions = stored if isinstance(stored, dict) else {}
+    ledger = episode.raw_answers
+    turns: list[dict[str, object]] = []
+    for row in ledger if isinstance(ledger, list) else []:
+        if not isinstance(row, dict):
+            continue
+        action = row.get("action")
+        if not isinstance(action, str) or action not in v2.ANSWER_ACTIONS:
+            continue
+        question_id = row.get("question_id")
+        question: str | None = None
+        if isinstance(question_id, str):
+            entry = questions.get(question_id)
+            if isinstance(entry, dict) and isinstance(entry.get("text"), str):
+                question = str(entry["text"])
+        text = row.get("text")
+        turns.append(
+            {
+                "kind": "supplement" if question_id is None else "clarify",
+                "question": question,
+                "action": action,
+                "text": text if isinstance(text, str) else "",
+            }
+        )
+    return turns
 
 
 async def episode_detail(session: AsyncSession, user_id: int, episode_id: int) -> dict[str, object]:
@@ -1599,6 +1721,8 @@ async def episode_detail(session: AsyncSession, user_id: int, episode_id: int) -
         if bool((episode.gate or {}).get("supplement_failed"))
         else None,
         "reminder_created": _reminder_created(episode.gate or {}),
+        # 对话流（审计问题 7）：追问回答与结果后补充的往返，供历史重开回显
+        "turns": _turns(episode),
         "qa_turns": [],
         "profile_snapshot": episode.profile_snapshot or {},
         "vitals_snapshot": episode.vitals_snapshot or {},
@@ -1641,15 +1765,13 @@ async def saved_triage_points(
     ]
 
 
-async def saved_episode_count(session: AsyncSession, user_id: int, since: datetime) -> int:
-    query = (
-        select(func.count())
-        .select_from(Episode)
-        .where(Episode.user_id == user_id, Episode.status == STATUS_SAVED)
-        .where(Episode.created_at >= since)
-        .where(NOT_UNDERSTOOD_TERMINAL)
-    )
-    return int(await session.scalar(query) or 0)
+async def episode_count(session: AsyncSession, user_id: int, since: datetime) -> int:
+    """近 90 天问诊数：与列表默认视图同一谓词，只多一个时间窗（审计问题 11）。
+
+    `latest_triage` 仍只取已保存的问诊（saved），与计数口径不同。
+    """
+    query = _visible_episodes(select(Episode), user_id).where(Episode.created_at >= since)
+    return int(await session.scalar(select(func.count()).select_from(query.subquery())) or 0)
 
 
 async def latest_saved_triage(session: AsyncSession, user_id: int) -> str | None:
@@ -1694,13 +1816,13 @@ async def saved_symptom_texts(session: AsyncSession, user_id: int, since: dateti
 __all__ = [
     "create_episode",
     "delete_episode",
+    "episode_count",
     "episode_detail",
     "episode_events",
     "list_episodes",
     "latest_saved_triage",
     "parse_idempotency_key",
     "retry_episode",
-    "saved_episode_count",
     "saved_symptom_texts",
     "saved_triage_points",
     "skip_clarify",

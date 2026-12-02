@@ -311,6 +311,10 @@ def test_draft_ready_streams_full_result(
     assert done["triage"] == "clinic"
     assert done["conditions_count"] == 1
     assert done["degraded"] is False
+    # 审计问题 6：首版不带修订通知，done 里带当前修订号（首版即 1）
+    assert done["revision"] == 1
+    kinds = [event[1].get("kind") for event in events if event[0] == "notice"]
+    assert "result_updated" not in kinds
     sections = {
         event[1]["section"]: event[1]["payload"] for event in events if event[0] == "result_section"
     }
@@ -1922,6 +1926,14 @@ def test_supplement_after_result_creates_revision(
         body = stream.read().decode()
     events = _parse_events(body)
     assert events[-1][0] == "done"
+    done = dict(events[-1][1])
+    # 审计问题 6：修订成功在流里告知「结果已更新」，只在流里发，详情不带
+    notices = [dict(event[1]) for event in events if event[0] == "notice"]
+    updated = [notice for notice in notices if notice["kind"] == "result_updated"]
+    assert len(updated) == 1
+    assert updated[0]["text"] == compose.RESULT_UPDATED_NOTICE
+    assert updated[0]["revision"] == 2
+    assert done["revision"] == 2
 
     assert fake.calls[1]["base_revision"] == 1
     detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
@@ -2001,6 +2013,9 @@ def test_supplement_failure_keeps_verified_result(
     notices = [dict(event[1]) for event in events if event[0] == "notice"]
     assert notices[-1]["kind"] == "supplement_failed"
     assert notices[-1]["text"] == compose.SUPPLEMENT_FAILED_NOTICE
+    # 审计问题 6：失败路径不发修订通知，done 仍是当前修订号
+    assert "result_updated" not in [notice["kind"] for notice in notices]
+    assert done["revision"] == 1
 
     detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
     # 修订号与回看历史不动：result 一字未改，失败只落在 gate 与通知
@@ -2740,3 +2755,248 @@ def test_disconnect_cleanup_ignores_finished_episode(
     detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
     assert detail["episode"]["status"] == "saved"
     assert "error" not in detail["gate"]
+
+
+# ---- 审计问题 8：引用展示清洗与人群适配 ----
+
+
+def test_quote_display_strips_layout_noise() -> None:
+    """只删零信息噪声：PDF 折行空格、行首页码。不改写、不补字、不调词序。"""
+    assert episode_service._quote_display("12 月龄以 上儿童") == "12月龄以上儿童"
+    assert episode_service._quote_display("10 2.肺炭疽") == "2.肺炭疽"
+    assert episode_service._quote_display("3 潜伏期 1~7 天") == "潜伏期1~7天"
+    assert episode_service._quote_display("每日 3 次\n每次 1 片") == "每日3次每次1片"
+
+
+def test_section_display_drops_table_of_contents_fragment() -> None:
+    """目录页残片不进正文引用：串行目录（两段「N. N」）返回 None。"""
+    toc = "2. 8 高血压患者的随访 2. 8. 3 随访的形式"
+    assert episode_service._section_display("规范", toc) is None
+    # 正文小标题原样保留
+    assert episode_service._section_display("规范", "三、临床表现") == "三、临床表现"
+
+
+def _pool_draft(conditions: list[dict[str, Any]], content: str) -> dict[str, Any]:
+    payload = _draft_ready(conditions=conditions)
+    payload["output_list"][0]["content"] = content
+    return payload
+
+
+def _pediatric_condition() -> dict[str, Any]:
+    return {
+        "name": "上呼吸道感染",
+        "evidence": [
+            {
+                "evidence_idx": 0,
+                "doc_title": "普通感冒规范诊治的专家共识",
+                "section": "临床表现",
+                "quote": "儿童每次 5 mg，每日 3 次，饭后服用",
+            }
+        ],
+    }
+
+
+def test_pediatric_dosage_evidence_is_dropped_for_adult(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """成人档案下儿科剂量引文不展示；同候选的其余引文照常保留。"""
+    condition = _pediatric_condition()
+    condition["evidence"].append(
+        {
+            "evidence_idx": 0,
+            "doc_title": "普通感冒规范诊治的专家共识",
+            "section": "临床表现",
+            "quote": "以鼻塞、流涕、喷嚏、咽痛为主要表现",
+        }
+    )
+    fake = Platform(
+        [
+            _pool_draft(
+                [condition],
+                "儿童每次 5 mg，每日 3 次，饭后服用。以鼻塞、流涕、喷嚏、咽痛为主要表现。",
+            )
+        ]
+    )
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    with db_client.stream(
+        "POST", "/api/episodes", json={"complaint": "流鼻涕三天了"}, headers=_sse_headers(user)
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+    citations = [dict(event[1]) for event in events if event[0] == "citation"]
+    quotes = [item["quote"] for item in citations[0]["items"]]
+    assert quotes == ["以鼻塞、流涕、喷嚏、咽痛为主要表现"]
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    evidence = detail["result"]["conditions"][0]["evidence"]
+    assert len(evidence) == 1
+    assert detail["gate"]["citations_verified"] == 1
+    assert detail["gate"]["citations_dropped"] == 1
+
+
+def test_all_evidence_dropped_by_population_falls_to_no_conclusion(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """候选被人群适配删空后走既有 no_conclusion 出口，不下发档位。"""
+    fake = Platform([_pool_draft([_pediatric_condition()], "儿童每次 5 mg，每日 3 次，饭后服用。")])
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    with db_client.stream(
+        "POST", "/api/episodes", json={"complaint": "流鼻涕三天了"}, headers=_sse_headers(user)
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+    done = dict(events[-1][1])
+
+    assert "citation" not in _names(events)
+    assert done["triage"] is None
+    assert done["conditions_count"] == 0
+    assert done["gate"]["no_conclusion"] is True
+    # 引文丢弃 +1，候选因无证据再 +1（既有口径，不新增计数）
+    assert done["gate"]["citations_dropped"] == 2
+
+
+# ---- 审计问题 9：候选排序 ----
+
+
+def _three_candidates() -> list[dict[str, Any]]:
+    def evidence(quote: str) -> dict[str, Any]:
+        return {
+            "evidence_idx": 0,
+            "doc_title": "普通感冒规范诊治的专家共识",
+            "section": "临床表现",
+            "quote": quote,
+        }
+
+    return [
+        {"name": "支气管炎", "evidence": [evidence("以鼻塞、流涕、喷嚏、咽痛为主要表现")]},
+        {
+            "name": "上呼吸道感染",
+            "evidence": [
+                evidence("以鼻塞、流涕、喷嚏、咽痛为主要表现"),
+                evidence("可伴有低热与全身乏力"),
+                evidence("病程多在一周内缓解"),
+            ],
+        },
+        {"name": "肺炎", "evidence": [evidence("咳嗽常持续一到两周")]},
+    ]
+
+
+_SORT_POOL = (
+    "以鼻塞、流涕、喷嚏、咽痛为主要表现。可伴有低热与全身乏力。"
+    "病程多在一周内缓解。咳嗽常持续一到两周。"
+)
+
+
+def test_candidates_sorted_by_verifiable_evidence_count(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """无可核数据可用：按本轮可核证据条数降序，同数按名称，顺序稳定。"""
+    fake = Platform([_pool_draft(_three_candidates(), _SORT_POOL)] * 2)
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    orders: list[list[str]] = []
+    for key in ("99999999-1111-4222-8333-444444444401", "99999999-1111-4222-8333-444444444402"):
+        _post_episode(db_client, user, complaint="合成测试：发热", key=key)
+        episode_id = len(orders) + 1
+        detail = _body(db_client.get(f"/api/episodes/{episode_id}", headers=_auth(user)))["data"]
+        orders.append([item["name"] for item in detail["result"]["conditions"]])
+
+    assert orders[0] == ["上呼吸道感染", "支气管炎", "肺炎"]
+    assert orders[0] == orders[1]
+
+
+# ---- 审计问题 11：档案计数口径 ----
+
+
+def test_overview_episode_count_matches_list_total(
+    db_client: TestClient,
+    user: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    db_execute: Any,
+) -> None:
+    """episodes_90d 与列表默认视图逐行一致：saved / failed / 卡死 generating 都算。
+
+    latest_triage 仍只取 saved（这里只有第一条是 saved）。
+    """
+    fake = Platform([_draft_ready() for _ in range(3)])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    for key in (
+        "88888888-1111-4222-8333-444444444401",
+        "88888888-1111-4222-8333-444444444402",
+        "88888888-1111-4222-8333-444444444403",
+    ):
+        _post_episode(db_client, user, complaint="合成测试：发热", key=key)
+    db_execute(
+        "UPDATE episode SET status = 'failed', gate = '{\"fallback\": true, "
+        '"error": {"message": "生成中断，请重试"}}\'::jsonb WHERE id = 2'
+    )
+    db_execute("UPDATE episode SET status = 'generating', result = NULL WHERE id = 3")
+
+    listing = _body(db_client.get("/api/episodes", headers=_auth(user)))["data"]
+    overview = _body(db_client.get("/api/archive/overview", headers=_auth(user)))["data"]
+
+    assert listing["total"] == 3
+    assert overview["trend_summary"]["episodes_90d"] == listing["total"]
+    assert overview["trend_summary"]["latest_triage"] == "clinic"
+
+
+# ---- 审计问题 7：重开详情里的对话流 ----
+
+
+def test_detail_turns_rebuild_conversation(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = Platform(
+        [
+            _question_response("duration", "这次不舒服持续多久了？"),
+            _draft_ready(),
+            _draft_ready(),
+        ]
+    )
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user, complaint="我流鼻涕", key="77777777-1111-4222-8333-444444444401")
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={"question_id": "q1", "action": "answer", "text": "三天了"},
+        headers=_sse_headers(user, "77777777-1111-4222-8333-444444444402"),
+    ) as stream:
+        stream.read()
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={"question_id": None, "action": "answer", "text": "补充：今天开始咳嗽了"},
+        headers=_sse_headers(user, "77777777-1111-4222-8333-444444444403"),
+    ) as stream:
+        stream.read()
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["turns"] == [
+        {
+            "kind": "clarify",
+            "question": "这次不舒服持续多久了？",
+            "action": "answer",
+            "text": "三天了",
+        },
+        {
+            "kind": "supplement",
+            "question": None,
+            "action": "answer",
+            "text": "补充：今天开始咳嗽了",
+        },
+    ]
+
+
+def test_detail_turns_empty_without_ledger(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """老数据没有回答台账：turns 为空数组，不报错。"""
+    fake = Platform([_draft_ready()])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user)
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["turns"] == []
