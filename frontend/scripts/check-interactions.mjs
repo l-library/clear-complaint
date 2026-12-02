@@ -277,16 +277,16 @@ for (const route of ['pages/index/index', 'pages/chat/index']) {
 
 const archiveAuth = vue.reactive({ user: { id: 8 }, isLoggedIn: true })
 const archiveWorkspace = vue.reactive({ auth: archiveAuth, activeTab: 'archive', history: [{ id: 900 }], historyTotal: 1 })
-const archiveCalls = [], statusChanges = []
+const archiveCalls = [], statusChanges = [], vitalWrites = []
 let releasePage, deferPage = false
 const archiveModules = loader({
   vue: { ...vue, onMounted() {} },
   '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => archiveWorkspace },
   '@/api/archive': { getArchiveOverview: async () => ({}), getArchiveTrend: async (...args) => { archiveCalls.push(['trend', ...args]); return {} } },
   '@/api/episodes': { listEpisodes: async (...args) => { archiveCalls.push(['episodes', ...args]); const result = { records: [{ id: args[1] }], total: 50 }; return deferPage ? new Promise((resolve) => { releasePage = () => resolve(result) }) : result } },
-  '@/api/health': { listVitals: async (...args) => { archiveCalls.push(['vitals', ...args]); return { records: [], total: 50 } } },
+  '@/api/health': { listVitals: async (...args) => { archiveCalls.push(['vitals', ...args]); return { records: [], total: 50 } }, saveVital: async (...args) => { vitalWrites.push(args); return {} } },
   '@/api/medications': { getMedications: async (...args) => { archiveCalls.push(['medications', ...args]); return { records: [] } }, updateMedication: async (...args) => statusChanges.push(args) },
-}, { uni: { showModal(options) { options.success({ confirm: true }) } } })
+}, { uni: { showModal(options) { options.success({ confirm: true }) }, showToast() {} } })
 const archiveScope = vue.effectScope()
 const archive = archiveScope.run(() => archiveModules('@/components/QLiveArchive.vue').default.setup({}, { expose() {} }))
 archive.episodeStatusIndex.value = 4; archive.triageIndex.value = 2; archive.vitalFilterIndex.value = 1
@@ -303,6 +303,49 @@ archive.restoreMedication({ id: 8, status: 'stopped' })
 await settle()
 assert.equal(statusChanges[0][0], 8)
 assert.equal(statusChanges[0][1].status, 'active')
+// 体温/血氧：留空即不记录，只发填了的类型
+archive.newVital()
+archive.vital.temperature_c = '37.2'
+archive.submitVital()
+await settle()
+assert.deepEqual(vitalWrites.map((write) => write[0].kind), ['temp'], 'Only the filled temperature is written')
+assert.equal(vitalWrites[0][0].temperature_c, 37.2)
+assert.ok(!('spo2' in vitalWrites[0][0]), 'A blank spo2 stays out of the request body')
+assert.equal(archive.vital.temperature_c, '', 'A saved vital clears its input')
+assert.equal(archive.vitalOpen.value, false)
+vitalWrites.length = 0
+archive.newVital()
+archive.vital.weight_kg = '66'
+archive.submitVital()
+await settle()
+assert.deepEqual(vitalWrites.map((write) => write[0].kind), ['weight'], 'Empty temperature and spo2 add no record')
+vitalWrites.length = 0
+archive.newVital()
+archive.submitVital()
+await settle()
+assert.equal(vitalWrites.length, 0, 'An all-blank form writes nothing')
+assert.notEqual(archive.error.value, '', 'An all-blank form reports that a value is needed')
+vitalWrites.length = 0
+archive.newVital()
+archive.vital.systolic = '128'
+archive.submitVital()
+await settle()
+assert.equal(vitalWrites.length, 0, 'A lone systolic value is never written')
+assert.notEqual(archive.error.value, '', 'A lone systolic value reports the missing pair')
+vitalWrites.length = 0
+archive.newVital()
+archive.vital.systolic = '128'
+archive.vital.diastolic = '82'
+archive.vital.temperature_c = '38.1'
+archive.submitVital()
+await settle()
+assert.deepEqual(vitalWrites.map((write) => write[0].kind), ['bp', 'temp'], 'Each filled vital kind is written once')
+assert.ok(!('pulse' in vitalWrites[0][0]), 'An empty pulse is not sent')
+assert.match(archive.vitalText({ kind: 'temp', temperature_c: 36.5 }), /36\.5 ℃/, 'A temperature row shows one decimal and the unit')
+assert.match(archive.vitalText({ kind: 'spo2', spo2: 97 }), /97 %/, 'A spo2 row shows the unit')
+const vitalSource = h5(readFileSync(new URL('components/QLiveArchive.vue', src), 'utf8'))
+assert.match(vitalSource, /<label class="live-label" for="temperature_c">[^<]*℃[^<]*<\/label><input id="temperature_c"[^>]*type="digit" step="0\.1"/, 'Body temperature has a labelled one-decimal input')
+assert.match(vitalSource, /<label class="live-label" for="spo2">[^<]*%[^<]*<\/label><input id="spo2"[^>]*type="number" step="1"/, 'Blood oxygen has a labelled whole-number input')
 deferPage = true
 const stalePage = archive.moreEpisodes()
 archiveAuth.user = null; archiveAuth.isLoggedIn = false

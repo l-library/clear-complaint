@@ -3,13 +3,15 @@ import type { PageResult } from '@/api/episodes'
 import type { VitalRecord } from '@/api/archive'
 
 export interface VitalInput {
-  kind: 'bp' | 'height' | 'weight'
+  kind: 'bp' | 'height' | 'weight' | 'temp' | 'spo2'
   measured_at: string
   systolic?: number
   diastolic?: number
   pulse?: number | null
   height_cm?: number
   weight_kg?: number
+  temperature_c?: number
+  spo2?: number
 }
 
 export function listVitals(page = 1, kind?: VitalInput['kind']): Promise<PageResult<VitalRecord>> {
