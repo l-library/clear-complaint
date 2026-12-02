@@ -39,7 +39,14 @@
           </button>
         </view>
       </view>
-      <view class="landing-footer"><text>清诉</text></view>
+      <view class="landing-footer">
+        <text>清诉</text>
+        <view class="landing-compliance">
+          <button role="button" tabindex="0" @keydown="activateButton" class="landing-compliance-link" @click="openPolicy('privacy')">隐私说明</button>
+          <button role="button" tabindex="0" @keydown="activateButton" class="landing-compliance-link" @click="openPolicy('sensitive')">敏感信息说明</button>
+          <button role="button" tabindex="0" @keydown="activateButton" class="landing-compliance-link" @click="openPolicy('disclaimer')">免责声明</button>
+        </view>
+      </view>
     </template>
 
     <template v-else>
@@ -315,6 +322,10 @@ function showProfile() {
   store.accountOpen = true
 }
 
+function openPolicy(section: 'privacy' | 'sensitive' | 'disclaimer') {
+  uni.navigateTo({ url: `/pages/privacy/index?section=${section}` })
+}
+
 function handleDialogKey(event: KeyboardEvent) {
   // #ifdef H5
   if (event.key === 'Escape') { store.accountOpen = false; event.preventDefault() }
@@ -400,7 +411,10 @@ watch([messageCount, pending, activeTab, () => activeConversation.value?.id], as
 .landing-daily-detail { margin-top: 5px; color: var(--muted); font-size: clamp(11px, calc(14 * var(--u)), 14px); line-height: 1.7; }
 .landing-daily-action { display: flex; align-items: center; flex-shrink: 0; gap: 6px; color: var(--accent); font-size: clamp(11px, calc(14 * var(--u)), 14px); line-height: 1.5; }
 .landing-daily-action .q-icon { width: 16px; height: 16px; }
-.landing-footer { position: absolute; right: 5.8vw; bottom: 28px; left: 5.8vw; display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+.landing-footer { position: absolute; right: 5.8vw; bottom: 28px; left: 5.8vw; display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 11px; color: var(--muted); }
+.landing-compliance { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px 12px; }
+.landing-compliance-link { margin: 0; padding: 0; min-height: 0; background: transparent; color: inherit; font-size: inherit; line-height: 1.6; }
+.landing-compliance-link:hover { color: var(--ink); }
 .workspace-shell { display: flex; }
 .sidebar { position: fixed; z-index: 30; inset: 0 auto 0 0; width: max(60px, 4.65vw); display: flex; flex-direction: column; align-items: center; border-right: 1px solid var(--line); background: #fdfdf7; box-sizing: border-box; transition: width .22s ease, box-shadow .22s ease; }
 .sidebar-expanded { width: 248px; align-items: stretch; box-shadow: 20px 0 45px #1b1b1808; }
@@ -540,10 +554,12 @@ button:active { transform: scale(.97); }
   .conversation-tools > text { max-width: 50%; }
 }
 @media (max-width: 820px) {
-  .conversation-layout { grid-template-columns: minmax(0, 1fr); height: auto; min-height: 100dvh; gap: 24px; padding: 28px 26px 38px; }
-  .conversation-column { min-height: calc(100dvh - 66px); }
-  .messages-scroll { min-height: 280px; }
-  .context-column { max-height: 480px; border-radius: 20px; }
+  /* 移动端让会话列占满可视高度，消息区内部滚动，输入框停在底部导航之上；
+     评估栏排在会话列之后，随页面向下查看，不再把会话列按内容撑高。 */
+  .conversation-layout { display: block; height: 100dvh; min-height: 0; padding: 28px 26px 38px; }
+  .conversation-column { height: 100%; min-height: 0; overflow: hidden; }
+  .messages-scroll { min-height: 0; }
+  .context-column { margin-top: 24px; max-height: 480px; border-radius: 20px; }
   .landing-composer { min-width: 0; width: 64vw; --composer-height: 170px; }
   .chat-entry-composer { min-width: 0; width: 70vw; --composer-height: 160px; }
   .landing-title { font-size: 42px; }
@@ -563,7 +579,8 @@ button:active { transform: scale(.97); }
   .archive-link { display: none; }
   .small-primary { min-height: 36px; padding: 0 14px; font-size: 12px; line-height: 36px; }
   .icon-button { width: 34px; height: 36px; }
-  .landing-main { padding-top: 8vh; padding-bottom: 110px; }
+  /* 110px 是桌面页脚留白；手机上页脚只有一行合规入口，收起后三份文档链接才落在首屏内 */
+  .landing-main { padding-top: 8vh; padding-bottom: 70px; }
   .hero-mark { margin-bottom: 20px; }
   .landing-title { padding: 0 20px; font-size: clamp(30px, 8.6vw, 38px); line-height: 1.3; letter-spacing: .01em; }
   .intro-copy, .intro-detail { width: calc(100% - 64px); font-size: 14px; }
@@ -572,7 +589,8 @@ button:active { transform: scale(.97); }
   .composer-footnote { font-size: 10px; }
   .landing-daily-card { gap: 12px; padding: 14px 16px; }
   .landing-daily-action { gap: 3px; }
-  .landing-footer { left: 22px; right: 22px; bottom: 22px; font-size: 10px; }
+  .landing-footer { left: 22px; right: 22px; bottom: calc(22px + env(safe-area-inset-bottom)); font-size: 10px; }
+  .landing-compliance { gap: 4px 9px; }
   .sidebar { display: none; }
   .chat-mobile-toolbar { display: flex; height: 60px; align-items: center; justify-content: space-between; gap: 10px; padding: 0 20px; }
   .chat-mobile-toolbar > view { display: flex; gap: 4px; }
@@ -592,8 +610,8 @@ button:active { transform: scale(.97); }
   .mobile-nav button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; min-height: 45px; padding: 5px 7px; margin: 0; background: transparent; border-radius: 12px; font-size: 10px; line-height: 1.3; color: var(--muted); }
   .mobile-nav .q-icon { width: 21px; height: 21px; opacity: .65; }
   .mobile-nav .mobile-tab-active { color: var(--accent); background: var(--surface-tint); }
-  .conversation-layout { padding: 22px 20px 24px; min-height: calc(100dvh - 127px); }
-  .conversation-column { min-height: calc(100dvh - 173px); }
+  .conversation-layout { height: calc(100dvh - 127px - env(safe-area-inset-bottom)); padding: 22px 20px 24px; }
+  .conversation-column { height: 100%; min-height: 0; overflow: hidden; }
   .emergency-note { padding-top: 2px; padding-bottom: 24px; font-size: 12px; }
   .message-bubble { font-size: 15px; }
   .message-assistant .message-bubble { padding-left: 0; }
