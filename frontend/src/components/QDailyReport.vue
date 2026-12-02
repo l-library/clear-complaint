@@ -17,7 +17,7 @@
 
     <view v-if="!auth.isLoggedIn" class="live-card live-blank">
       <QIcon name="clock" />
-      <text class="daily-empty-title">登录后查看今天的小结</text>
+      <text class="daily-empty-title">登录后查看每日小结</text>
       <text class="live-muted">小结只属于本人账户，登录后才能读取或生成。</text>
       <button role="button" tabindex="0" @keydown="activateButton" class="live-primary" @click="workspace.accountOpen = true">登录账户</button>
     </view>
@@ -76,7 +76,7 @@ const BLOCKS = [
 const EMPTY_STATES = {
   missing: { icon: 'clock', title: '今天还没有小结', detail: '小结会把今天的模拟手表记录和你此前保存的档案放在一起回看，只在你点按时生成。', action: { kind: 'generate', label: '生成今日小结' } },
   insufficient: { icon: 'info', title: '今天记录不足，先不生成小结', detail: '今天的设备记录太少，写不出有意义的小结。等明天记录多一点再看；身体不舒服请照常就医。', action: null },
-  review: { icon: 'info', title: '今天的小结需要人工核实，这不替代急诊处理', detail: '今天的记录里有需要人工确认的信号，所以先不生成活动和明日安排。如有紧急情况，请立即联系当地急救服务。', action: null },
+  review: { icon: 'info', title: '今天的小结需要人工核实，这不替代急诊处理', detail: '今天的记录里有需要人工确认的信号，所以先不生成活动和明日安排。', action: null },
   invalid: { icon: 'info', title: '这次生成没有通过输入校验', detail: '这次内容没有通过检查，重试不会改变结果。可以先看看健康档案里的记录是否完整。', action: null },
   error: { icon: 'info', title: '没能读到今天的小结', detail: '网络或服务暂时不可用，稍后可以点右上角重新读取。', action: null },
 } as const
@@ -118,7 +118,8 @@ const blocks = computed(() => {
   const value = summary.value
   if (!value || state.value !== 'ready') return []
   return BLOCKS
-    .map((block) => ({ key: block.key, title: block.title, items: listOf(value[block.key]) }))
+    // 板块标题和 heading 一样按所选日期替换「今天」；条目正文照后端原文
+    .map((block) => ({ key: block.key, title: block.title.replaceAll('今天', selectedDateLabel.value), items: listOf(value[block.key]) }))
     .filter((block) => block.items.length > 0)
 })
 const emptyState = computed(() => {

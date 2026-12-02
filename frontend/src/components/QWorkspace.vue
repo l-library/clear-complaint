@@ -95,11 +95,12 @@
               <QComposer ref="entryComposer" v-model="draft" compact placeholder="描述你的不适，或写下想了解的健康问题…" :error="error" :pending="pending" @send="handleSend" @open-archive="navigate('archive')" />
             </view>
             <view class="quick-start"><view class="prompt-list"><button role="button" tabindex="0" @keydown="activateButton" v-for="prompt in prompts" :key="prompt.title" class="prompt-chip" @click="choosePrompt(prompt.content)"><text>{{ prompt.title }}</text></button></view></view>
+            <!-- 急救提示只在还没开始对话的首屏出现一次，不再压在每一次对话上方 -->
+            <view class="emergency-note"><QIcon name="info" /><text>如有紧急情况，请立即联系当地急救服务。</text></view>
           </view>
           <view v-else-if="activeTab === 'chat'" class="conversation-layout">
             <view class="conversation-column">
               <view v-if="isFollowUp" class="follow-up-context"><QIcon name="calendar" /><view><text class="context-title">{{ store.followUpReminder?.title }}</text><button role="button" tabindex="0" @keydown="activateButton" class="context-link" @click="navigate('plans')">查看健康计划</button></view></view>
-              <view v-else class="emergency-note"><QIcon name="info" /><text>如有紧急情况，请立即联系当地急救服务。</text></view>
               <scroll-view class="messages-scroll" scroll-y :scroll-top="messageScrollTop" :scroll-with-animation="false">
                 <view class="messages-list">
                   <view v-for="message in messages" :id="`message-${message.id}`" :key="message.id" class="message" :class="`message-${message.role}`">
@@ -438,6 +439,7 @@ watch([messageCount, pending, activeTab, () => activeConversation.value?.id], as
 .conversation-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 24.1vw); gap: max(30px, calc(70 * var(--u))); height: 100vh; height: 100dvh; padding: 5.5vh max(20px, calc(32 * var(--u))) 3.8vh max(30px, calc(120 * var(--u))); box-sizing: border-box; }
 .conversation-column { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .emergency-note { display: flex; align-items: center; gap: 9px; padding: max(10px, calc(15 * var(--u))) 0 max(25px, calc(35 * var(--u))); font-size: clamp(12px, calc(21 * var(--u)), 23px); line-height: 1.6; font-weight: 500; }
+.empty-chat .emergency-note { justify-content: center; margin-top: max(20px, calc(40 * var(--u))); padding: 0; animation: reveal .5s .26s ease both; }
 .emergency-note .q-icon { width: 17px; height: 17px; opacity: .55; }
 .messages-scroll { flex: 1; height: 0; min-height: 0; }
 .messages-list { padding: 0 3px 25px; }
