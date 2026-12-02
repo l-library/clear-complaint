@@ -124,7 +124,8 @@ def build_snapshot(run_path: Path, evaluated_at: str | None = None) -> dict[str,
         "arm": ARM,
         "dataset": run_path.name,
         "models": sorted({str(record.get("model")) for record in subset}),
-        "disclaimer": "这五项衡量同一病例换种说法后结论是否稳定；样本是 20 个病例 × 5 种表述 × 2 个模型。",
+        "disclaimer": "这五项衡量同一病例换种说法后结论是否稳定；"
+        "样本是 20 个病例 × 5 种表述 × 2 个模型。",
         "metrics": metric_rows,
     }
 
