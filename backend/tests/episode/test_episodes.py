@@ -21,7 +21,7 @@ from httpx import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.agent import crisis
+from app.agent import crisis, observations
 from app.agent.client import invoke_workflow  # noqa: F401  确保客户端可导入
 from app.agent.narrative_client import canonical_query
 from app.agent.normalize import normalize
@@ -393,6 +393,78 @@ def test_stale_vital_does_not_change_triage(
     done = dict(events[-1][1])
     assert done["triage"] == "clinic"
     assert done["gate"]["vital_alerts"] == []
+
+
+# ---- observations（issue #96，开关默认关闭） ----
+
+
+def test_observations_absent_when_switch_off(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = Platform([_draft_ready()])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    monkeypatch.setattr(get_settings(), "agentarts_triage_observations", False)
+
+    with db_client.stream(
+        "POST", "/api/episodes", json={"complaint": "流鼻涕三天了"}, headers=_sse_headers(user)
+    ) as stream:
+        stream.read()
+
+    # 开关关闭时请求与接入前逐字节相同：observations 键整个不出现
+    assert len(fake.calls) == 1
+    assert "observations" not in fake.calls[0]
+
+
+def test_observations_sent_when_switch_on(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = Platform([_draft_ready()])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    monkeypatch.setattr(get_settings(), "agentarts_triage_observations", True)
+
+    for payload in (
+        {"kind": "height", "measured_at": _measured(days_ago=3), "height_cm": 172},
+        {"kind": "weight", "measured_at": _measured(days_ago=2), "weight_kg": 68},
+        {
+            "kind": "bp",
+            "measured_at": _measured(days_ago=1),
+            "systolic": 128,
+            "diastolic": 82,
+            "pulse": 70,
+        },
+    ):
+        created = db_client.post("/api/vitals", json=payload, headers=_auth(user))
+        assert created.status_code == 200, created.text
+
+    with db_client.stream(
+        "POST", "/api/episodes", json={"complaint": "流鼻涕三天了"}, headers=_sse_headers(user)
+    ) as stream:
+        stream.read()
+
+    assert len(fake.calls) == 1
+    request = fake.calls[0]
+    assert request["complaint_text"] == "流鼻涕三天了"  # 设备数据不污染主诉
+    block = request["observations"]
+    assert set(block) == {"vitals", "device"}
+
+    vitals = block["vitals"]
+    assert len(vitals) == 1
+    entry = vitals[0]
+    assert set(entry) <= {"measured_at", "systolic", "diastolic", "pulse", "bmi"}
+    assert (entry["systolic"], entry["diastolic"], entry["pulse"]) == (128, 82, 70)
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", entry["measured_at"])
+    assert entry["bmi"] == round(68 / (1.72**2), 1)
+
+    device = block["device"]
+    assert device["window_days"] == observations.DEVICE_WINDOW_DAYS == 7
+    assert 1 <= len(device["days"]) <= observations.DEVICE_WINDOW_DAYS
+    for day in device["days"]:
+        assert set(day) <= {"date", "wear_minutes", "metrics"}
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", day["date"])
+        for key, metric in day["metrics"].items():
+            assert key in observations.METRIC_UNITS
+            assert metric["unit"] == observations.METRIC_UNITS[key]
+            assert isinstance(metric["value"], int | float)
 
 
 # ---- 生成与兜底 ----

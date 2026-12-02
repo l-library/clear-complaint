@@ -28,6 +28,7 @@ from app.agent import (
     frozen,
     narrative,
     narrative_client,
+    observations,
     population,
     redflag,
     vitals,
@@ -39,6 +40,8 @@ from app.archive.models import Vital
 from app.common.clock import SHANGHAI, format_shanghai, now_shanghai
 from app.common.codes import ErrorCode
 from app.common.errors import BizException
+from app.core.config import get_settings
+from app.daily import mock_watch
 from app.db.session import get_session
 from app.episode import compose, platform, v2
 from app.episode.models import (
@@ -216,6 +219,49 @@ async def _vital_hits(session: AsyncSession, user_id: int) -> list[vitals.VitalH
         for row in rows
     ]
     return vitals.evaluate(readings, now)
+
+
+async def _triage_observations(
+    session: AsyncSession, user_id: int, now: datetime
+) -> dict[str, object] | None:
+    """issue #96：最近 30 天体征 + 近 7 天设备日，交给 observations.build。
+
+    设备日沿用每日小结的 mock_watch 合成序列（种子取用户 ID 与日期），同一
+    用户同一天两条链路数字逐字节一致。取窗口内原始体征行而不是 _vital_hits
+    的读数：BMI 还要用身高体重行。
+    """
+    rows = (
+        (
+            await session.execute(
+                select(Vital).where(
+                    Vital.user_id == user_id,
+                    Vital.measured_at >= now - observations.VITALS_WINDOW,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    readings = [
+        observations.Reading(
+            kind=row.kind,
+            measured_at=row.measured_at,
+            height_cm=float(row.height_cm) if row.height_cm is not None else None,
+            weight_kg=float(row.weight_kg) if row.weight_kg is not None else None,
+            systolic=row.systolic,
+            diastolic=row.diastolic,
+            pulse=row.pulse,
+            temperature_c=float(row.temperature_c) if row.temperature_c is not None else None,
+            spo2=row.spo2,
+        )
+        for row in rows
+    ]
+    today = now.date()
+    device_days = [
+        mock_watch.build_watch_data(user_id, today - timedelta(days=offset))
+        for offset in range(observations.DEVICE_WINDOW_DAYS)
+    ]
+    return observations.build(readings, device_days, now)
 
 
 def _vital_alert(hit: vitals.VitalHit) -> dict[str, object]:
@@ -728,6 +774,12 @@ async def _pipeline(
     history = await v2.build_history_context(
         session, episode.user_id, now_shanghai(), exclude_episode_id=episode.id
     )
+    # issue #96：开关默认关闭，关闭时 observations 为 None、请求不多任何键
+    observations_block = (
+        await _triage_observations(session, episode.user_id, now_shanghai())
+        if get_settings().agentarts_triage_observations
+        else None
+    )
     gate = episode.gate or {}
     request = v2.build_v2_request(
         episode_id=episode.id,
@@ -746,6 +798,7 @@ async def _pipeline(
         ask_limit=limit,
         skipped=skipped,
         base_revision=int(episode.revision or 0),
+        observations=observations_block,
     )
     result: dict[str, object] = {}
     task = asyncio.create_task(platform.call_triage(request, platform.fresh_session_id()))

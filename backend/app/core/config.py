@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     agentarts_profile_intake_api_key: str = ""
     agentarts_followup_supplement_api_key: str = ""
     agentarts_triage_api_key: str = ""
+    # issue #96：体征与近 7 天设备聚合进 Triage 请求（request.v2 的 observations）。
+    # 默认关闭：关闭时请求与未接入前逐字节相同；平台数值规则仍由后端本地执行
+    agentarts_triage_observations: bool = False
     agentarts_daily_companion_api_key: str = ""
     agentarts_invoke_mode: str = "published"
 

@@ -169,12 +169,14 @@ def build_v2_request(
     ask_limit: int,
     skipped: bool,
     base_revision: int,
+    observations: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """组装 request.v2。删除项：normalized 七字段、self_attribution、env——
-    理解与归因归理解节点，后端不再预提取。体征不进本请求：数值红旗由后端
-    本地判定（app/agent/vitals.py），平台侧只收词面红旗的 rule_id。
+    理解与归因归理解节点，后端不再预提取。体征与设备聚合只走 issue #96 的
+    `observations`：为 None 时整个键不出现（关闭时请求与接入前逐字节相同）；
+    平台数值阈值仍由后端本地执行（app/agent/vitals.py）。
     """
-    return {
+    request: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "request_id": request_id,
         "episode_id": str(episode_id),
@@ -197,6 +199,9 @@ def build_v2_request(
         },
         "base_revision": base_revision,
     }
+    if observations is not None:
+        request["observations"] = observations
+    return request
 
 
 # 理解输出的 normalized 用平台字段名，公开展示字段名反向映射（symptom 特判为列表）
