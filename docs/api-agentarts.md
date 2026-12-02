@@ -304,6 +304,7 @@ async def invoke_workflow(
 - 未确认基础病史建议传 `conditions:["unknown"]`，明确确认无基础病时传 `conditions:[]`。直接传 null 虽会被当前代码转换为空数组，但会丢失“未知”语义。
 - `condition_note`、`allergy_note` 为 null 时转 `""`；直接传 null 会被当前校验拒绝。两字段最多 200 字符。
 - 本版进入生成模型的档案白名单仅有 `age/sex/conditions/condition_note/allergies/allergy_note`。姓名、出生日期、原始主诉、自我归因、天气和体征不进入模型提示词。
+- 体征与设备数据目前没有入口：未知顶层字段会被拒绝（复测见 issue #96）。我们已在 #96 请求下一版放行可选的 `observations`（最近 30 天每类最新体征最多 5 条 + 最近 7 天设备日聚合）；放行前请求构造不发任何多余字段，体征只参与后端本地数值红旗（`app/agent/vitals.py`）。
 
 完整合成业务请求如下。仅用于软件联调；其中 `red_flags.checked=true` 模拟后端已执行规则，真实请求必须来自实际检查结果，不能让前端自行填写或固定写死。
 
