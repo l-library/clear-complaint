@@ -4,9 +4,9 @@
 （app/agent/frozen.py），单侧加规则会让每份草稿判成漂移。数值规则也不进
 request.v2——平台请求体只有词面 rule_id，体征不参与平台侧的定档。
 
-缺口记录：体温、呼吸频率、血氧没有采集面，也没有存储列——vital 表只有
-height/weight/bp 三类行，血压行带 systolic/diastolic/pulse。这三项规则
-随采集面一起暂缺，不是待办承诺。
+缺口记录：呼吸频率仍没有采集面，也没有存储列——vital 表只有
+height/weight/bp/temp/spo2 五类行。呼吸频率规则随采集面一起暂缺，不是
+待办承诺。
 
 口径：只认「最近 30 天内、每类指标最新一条」。同类指标按 kind 取最新行，
 不跨行拼接：最新血压行的脉搏不会和更早一行的脉搏混用。
@@ -26,6 +26,8 @@ SYSTOLIC_EMERGENCY = 180
 DIASTOLIC_EMERGENCY = 110
 PULSE_LOW = 50
 PULSE_HIGH = 130
+TEMPERATURE_EMERGENCY = 39.5
+SPO2_EMERGENCY = 93
 
 
 @dataclass(frozen=True)
@@ -37,19 +39,23 @@ class NumericRule:
 BP_RULE = NumericRule("NUM-BP-180-110", "收缩压 ≥180 且舒张压 ≥110")
 PULSE_LOW_RULE = NumericRule("NUM-PULSE-LOW-50", "静息心率 <50")
 PULSE_HIGH_RULE = NumericRule("NUM-PULSE-HIGH-130", "静息心率 >130")
+TEMP_RULE = NumericRule("NUM-TEMP-395", "体温 ≥39.5")
+SPO2_RULE = NumericRule("NUM-SPO2-93", "血氧 ≤93")
 
-NUMERIC_RULES = (BP_RULE, PULSE_LOW_RULE, PULSE_HIGH_RULE)
+NUMERIC_RULES = (BP_RULE, PULSE_LOW_RULE, PULSE_HIGH_RULE, TEMP_RULE, SPO2_RULE)
 
 
 @dataclass(frozen=True)
 class Reading:
-    """一条体征读数。只有 bp 行带数值，其余 kind 的三项均为 None。"""
+    """一条体征读数。只有对应 kind 的列有值，其余均为 None。"""
 
     kind: str
     measured_at: datetime
     systolic: int | None
     diastolic: int | None
     pulse: int | None
+    temperature_c: float | None = None
+    spo2: int | None = None
 
 
 @dataclass(frozen=True)
@@ -58,7 +64,17 @@ class VitalHit:
     name: str
     kind: str
     measured_at: datetime
-    values: dict[str, int]
+    values: dict[str, int | float]
+
+
+def _hit(rule: NumericRule, reading: Reading, values: dict[str, int | float]) -> VitalHit:
+    return VitalHit(
+        rule_id=rule.rule_id,
+        name=rule.name,
+        kind=reading.kind,
+        measured_at=reading.measured_at,
+        values=values,
+    )
 
 
 def _latest_in_window(readings: Iterable[Reading], now: datetime) -> list[Reading]:
@@ -87,30 +103,22 @@ def evaluate(readings: Iterable[Reading], now: datetime) -> list[VitalHit]:
         ):
             # 双项同时成立才算：单项越线多是测量误差或白大衣效应
             hits.append(
-                VitalHit(
-                    rule_id=BP_RULE.rule_id,
-                    name=BP_RULE.name,
-                    kind=reading.kind,
-                    measured_at=reading.measured_at,
-                    values={"systolic": systolic, "diastolic": diastolic},
+                _hit(
+                    BP_RULE,
+                    reading,
+                    {"systolic": systolic, "diastolic": diastolic},
                 )
             )
         pulse = reading.pulse
-        if pulse is None:
-            continue
-        if pulse < PULSE_LOW:
-            rule = PULSE_LOW_RULE
-        elif pulse > PULSE_HIGH:
-            rule = PULSE_HIGH_RULE
-        else:
-            continue
-        hits.append(
-            VitalHit(
-                rule_id=rule.rule_id,
-                name=rule.name,
-                kind=reading.kind,
-                measured_at=reading.measured_at,
-                values={"pulse": pulse},
-            )
-        )
+        if pulse is not None:
+            if pulse < PULSE_LOW:
+                hits.append(_hit(PULSE_LOW_RULE, reading, {"pulse": pulse}))
+            elif pulse > PULSE_HIGH:
+                hits.append(_hit(PULSE_HIGH_RULE, reading, {"pulse": pulse}))
+        temperature = reading.temperature_c
+        if temperature is not None and temperature >= TEMPERATURE_EMERGENCY:
+            hits.append(_hit(TEMP_RULE, reading, {"temperature_c": temperature}))
+        spo2 = reading.spo2
+        if spo2 is not None and spo2 <= SPO2_EMERGENCY:
+            hits.append(_hit(SPO2_RULE, reading, {"spo2": spo2}))
     return hits

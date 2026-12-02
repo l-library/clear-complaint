@@ -39,8 +39,12 @@ async def create_vital(
         "systolic": payload.systolic,
         "diastolic": payload.diastolic,
         "pulse": payload.pulse,
+        "temperature_c": payload.temperature_c,
+        "spo2": payload.spo2,
     }
-    vital = await service.create_vital(session, user.id, payload.kind, payload.measured_at, values)
+    vital = await service.create_vital(
+        session, user.id, payload.kind, payload.measured_at, values, set(payload.model_fields_set)
+    )
     return ok(schema.VitalOut(**vital))
 
 
@@ -57,6 +61,8 @@ async def update_vital(
         "systolic": payload.systolic,
         "diastolic": payload.diastolic,
         "pulse": payload.pulse,
+        "temperature_c": payload.temperature_c,
+        "spo2": payload.spo2,
         "measured_at": payload.measured_at,
     }
     vital = await service.update_vital(

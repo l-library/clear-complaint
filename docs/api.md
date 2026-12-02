@@ -38,7 +38,7 @@
 | 时间戳 | `yyyy-MM-dd HH:mm:ss`，`Asia/Shanghai` | `2026-12-01 09:30:00` |
 | 日期 | `yyyy-MM-dd` | `2026-12-01` |
 | 时刻 | `HH:mm` | `08:00` |
-| 单位 | cm、kg、mmHg、次/分 | — |
+| 单位 | cm、kg、mmHg、次/分、℃、% | — |
 
 服务端负责格式化，前端不拼接、不换算时区。
 
@@ -72,7 +72,7 @@
 | 科室 `department` | 急诊科、呼吸内科、消化内科、心血管内科、神经内科、感染科、皮肤科、儿科、全科医学科、肾内科、内分泌科、眼科、普通外科、骨科、急诊外科、肿瘤科、精神心理科（共 17 个，来自 `experiment/corpus/departments.json`） |
 | 性别 `sex` | `male` / `female` / `undisclosed` |
 | 问诊状态 `episode.status` | `clarifying` / `generating` / `saved` / `failed` / `expired`（v2 完成即归档，`ready` 不再是持久状态） |
-| 体征类型 `vital.kind` | `height` / `weight` / `bp` |
+| 体征类型 `vital.kind` | `height` / `weight` / `bp` / `temp` / `spo2` |
 | 用药类型 `medication.kind` | `long_term` / `short_term` |
 | 用药状态 `medication.status` | `active` / `stopped` / `expired` |
 | 提醒类型 `reminder.kind` | `followup` / `recheck` / `medication` |
@@ -135,11 +135,13 @@
   "systolic": 128,
   "diastolic": 82,
   "pulse": 72,
+  "temperature_c": null,
+  "spo2": null,
   "created_at": "2026-11-28 08:12:00"
 }
 ```
 
-按 `kind` 取用对应字段：`height` 只用 `height_cm`，`weight` 只用 `weight_kg`，`bp` 用 `systolic`、`diastolic`、`pulse`。其他字段为 `null`。
+按 `kind` 取用对应字段：`height` 只用 `height_cm`，`weight` 只用 `weight_kg`，`bp` 用 `systolic`、`diastolic`、`pulse`，`temp` 只用 `temperature_c`，`spo2` 只用 `spo2`。其他字段为 `null`。
 
 ### 2.5 Medication
 
@@ -718,10 +720,13 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 | `height` | `height_cm` | 50–250 |
 | `weight` | `weight_kg` | 2–300，保留 1 位小数 |
 | `bp` | `systolic`、`diastolic`；`pulse` 选填 | 收缩压 60–260、舒张压 30–160、脉搏 30–220 |
+| `temp` | `temperature_c` | 34.0–43.0，保留 1 位小数，单位 ℃ |
+| `spo2` | `spo2` | 50–100，整数，单位 % |
 
 - `measured_at` 不得晚于当前时间。
 - 身高为单值语义：新增身高会覆盖旧值（服务端保留最新一条）。
-- 错误：3002 数值超出范围。
+- `kind` 与字段必须配套：`kind=temp` 只能提交 `temperature_c`，`kind=spo2` 只能提交 `spo2`；带上其他体征字段或表外字段一律拒。
+- 错误：3002 数值超出范围或 `kind` 与字段不配套；400（`code=400`）请求体含表外字段。
 
 ### 7.3 `PUT /api/vitals/{id}` / `DELETE /api/vitals/{id}`
 
@@ -778,7 +783,9 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
     "latest_height_cm": 175,
     "latest_weight_kg": 70.5,
     "bmi": 23.0,
-    "latest_bp": { "measured_at": "2026-11-28 08:10:00", "systolic": 128, "diastolic": 82, "pulse": 72 }
+    "latest_bp": { "measured_at": "2026-11-28 08:10:00", "systolic": 128, "diastolic": 82, "pulse": 72 },
+    "latest_temp": { "measured_at": "2026-11-28 08:10:00", "temperature_c": 36.8 },
+    "latest_spo2": { "measured_at": "2026-11-28 08:10:00", "spo2": 98 }
   },
   "trend_summary": { "episodes_90d": 3, "latest_triage": "clinic" },
   "pending": { "total": 2, "medication": 1, "followup": 1, "recheck": 0 }
@@ -787,7 +794,7 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 
 `episodes_90d` 为近 90 天内、非「未听懂终态」的全部问诊数，不按状态过滤，与 `GET /api/episodes` 默认视图逐行一致；`latest_triage` 仍只取已保存（`saved`）的问诊档位。
 
-`bmi` 在缺少身高或体重时为 `null`，由服务端计算，保留 1 位小数。
+`bmi` 在缺少身高或体重时为 `null`，由服务端计算，保留 1 位小数；`latest_temp`、`latest_spo2` 在无记录时为 `null`，取自各自 `kind` 的最新一条。
 
 ### 9.2 `GET /api/archive/trend`
 
@@ -798,12 +805,14 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
   "triage_points": [{ "at": "2026-11-30 21:14:00", "triage": "self_observe" }],
   "weight_points": [{ "at": "2026-11-20", "weight_kg": 70.5 }],
   "bp_points": [{ "at": "2026-11-28 08:10:00", "systolic": 128, "diastolic": 82 }],
+  "temperature_points": [{ "at": "2026-11-28 08:10:00", "temperature_c": 36.8 }],
+  "spo2_points": [{ "at": "2026-11-28 08:10:00", "spo2": 98 }],
   "symptom_keywords": [{ "term": "流鼻涕", "count": 2 }]
 }
 ```
 
 - `triage_points` 只取已保存的问诊。
-- `weight_points` 同一天多次测量取最后一次。
+- `weight_points` 同一天多次测量取最后一次；`bp_points`、`temperature_points`、`spo2_points` 逐条返回。
 - `symptom_keywords` 取自结构化字段，按次数降序，最多 5 条。
 - 无数据时各数组为空，前端显示"数据不足"。
 
@@ -947,7 +956,7 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 | 引用必须逐字核验 | 未通过的条目不出现在 `result.conditions`，在约束详情里作为 `removed_conditions` 出现 |
 | 兜底必须有档位 | 4001/4002/4004 时 `result.triage` 为 `clinic`，科室为全科医学科；例外：4004 中 `INVALID_DRAFT` / `INVALID_UNDERSTANDING`（内容拒收）转没听懂出口，不出门诊兜底，有旧结果时保留旧结果 |
 | 未保存问诊保留 30 天 | `expires_at = created_at + 30 天`，到期后 `GET` 返回 2004 |
-| 体征数值红旗本地短路 | 最近 30 天内每类体征取最新一条：命中 `NUM-BP-180-110`（收缩压 ≥180 且舒张压 ≥110）、`NUM-PULSE-LOW-50`（心率 <50）、`NUM-PULSE-HIGH-130`（心率 >130）即本地出急诊档，不调平台；体征不进分诊请求（request.v2 无体征字段），规则 id 记在 `gate.vital_alerts` |
+| 体征数值红旗本地短路 | 最近 30 天内每类体征取最新一条：命中 `NUM-BP-180-110`（收缩压 ≥180 且舒张压 ≥110）、`NUM-PULSE-LOW-50`（心率 <50）、`NUM-PULSE-HIGH-130`（心率 >130）、`NUM-TEMP-395`（体温 ≥39.5℃）、`NUM-SPO2-93`（血氧 ≤93%）即本地出急诊档，不调平台；体征不进分诊请求（request.v2 无体征字段），规则 id 记在 `gate.vital_alerts` |
 | 模型摘要不落库 | `profile` 与档案页的摘要文本由服务端模板拼装 |
 | 随访两层 | 第一层规则表给档位与文案；第二层只给 `watch_for`/`prepare_idx`/`next_question`，不含档位、时间窗、药名与剂量 |
 | 受限问答不重新检索 | 只读该问诊已核验的引用；越界归 `out_of_scope`，红旗转新问诊 |

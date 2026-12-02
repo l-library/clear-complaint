@@ -15,6 +15,8 @@ def _reading(
     systolic: int | None = None,
     diastolic: int | None = None,
     pulse: int | None = None,
+    temperature_c: float | None = None,
+    spo2: int | None = None,
     days_ago: int = 0,
     kind: str = "bp",
 ) -> vitals.Reading:
@@ -24,6 +26,8 @@ def _reading(
         systolic=systolic,
         diastolic=diastolic,
         pulse=pulse,
+        temperature_c=temperature_c,
+        spo2=spo2,
     )
 
 
@@ -37,6 +41,8 @@ def test_rule_registry_ids_are_stable() -> None:
         "NUM-BP-180-110",
         "NUM-PULSE-LOW-50",
         "NUM-PULSE-HIGH-130",
+        "NUM-TEMP-395",
+        "NUM-SPO2-93",
     ]
 
 
@@ -109,7 +115,52 @@ def test_pulse_is_not_borrowed_across_rows() -> None:
     assert vitals.evaluate([low_pulse_older, normal_latest], NOW) == []
 
 
+def test_temperature_threshold_includes_39_5() -> None:
+    hit = vitals.evaluate([_reading(kind="temp", temperature_c=39.5)], NOW)[0]
+    assert hit.rule_id == "NUM-TEMP-395"
+    assert hit.name == "体温 ≥39.5"
+    assert hit.kind == "temp"
+    assert hit.values == {"temperature_c": 39.5}
+    assert _ids(vitals.evaluate([_reading(kind="temp", temperature_c=40.2)], NOW)) == [
+        "NUM-TEMP-395"
+    ]
+    # 39.4 属发热但未到急诊阈
+    assert vitals.evaluate([_reading(kind="temp", temperature_c=39.4)], NOW) == []
+
+
+def test_spo2_threshold_includes_93() -> None:
+    hit = vitals.evaluate([_reading(kind="spo2", spo2=93)], NOW)[0]
+    assert hit.rule_id == "NUM-SPO2-93"
+    assert hit.name == "血氧 ≤93"
+    assert hit.kind == "spo2"
+    assert hit.values == {"spo2": 93}
+    assert _ids(vitals.evaluate([_reading(kind="spo2", spo2=88)], NOW)) == ["NUM-SPO2-93"]
+    # 94 在正常下限之上，不算命中
+    assert vitals.evaluate([_reading(kind="spo2", spo2=94)], NOW) == []
+
+
+def test_temp_and_spo2_share_the_thirty_day_window() -> None:
+    assert vitals.evaluate([_reading(kind="temp", temperature_c=39.8, days_ago=31)], NOW) == []
+    assert vitals.evaluate([_reading(kind="spo2", spo2=90, days_ago=31)], NOW) == []
+    assert _ids(vitals.evaluate([_reading(kind="temp", temperature_c=39.8, days_ago=30)], NOW)) == [
+        "NUM-TEMP-395"
+    ]
+    assert _ids(vitals.evaluate([_reading(kind="spo2", spo2=90, days_ago=30)], NOW)) == [
+        "NUM-SPO2-93"
+    ]
+
+
+def test_latest_temp_and_spo2_win_per_kind() -> None:
+    older_fever = _reading(kind="temp", temperature_c=39.8, days_ago=10)
+    latest_normal = _reading(kind="temp", temperature_c=36.8, days_ago=1)
+    assert vitals.evaluate([older_fever, latest_normal], NOW) == []
+
+    older_low_spo2 = _reading(kind="spo2", spo2=90, days_ago=10)
+    latest_normal_spo2 = _reading(kind="spo2", spo2=98, days_ago=1)
+    assert vitals.evaluate([older_low_spo2, latest_normal_spo2], NOW) == []
+
+
 def test_readings_without_numbers_hit_nothing() -> None:
-    # 身高与体重行不携带血压/脉搏，窗口内也不产生命中
+    # 身高与体重行不携带任何数值规则列，窗口内也不产生命中
     assert vitals.evaluate([_reading(kind="height", days_ago=1)], NOW) == []
     assert vitals.evaluate([_reading(kind="weight", days_ago=1)], NOW) == []

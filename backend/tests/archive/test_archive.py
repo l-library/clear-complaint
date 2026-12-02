@@ -81,8 +81,94 @@ def test_vital_ranges_enforced(db_client: TestClient) -> None:
     assert missing.status_code == 400
     assert _body(missing)["code"] == 3002
 
-    bad_kind = _post_vital(db_client, data, kind="spo2", measured_at=MEASURED)
+    bad_kind = _post_vital(db_client, data, kind="oxygen", measured_at=MEASURED)
     assert bad_kind.status_code == 400
+    assert _body(bad_kind)["code"] == 3002
+
+
+def test_temp_and_spo2_records_round_trip(db_client: TestClient) -> None:
+    data = _register(db_client, "13800000011")
+
+    temp = _post_vital(db_client, data, kind="temp", measured_at=MEASURED, temperature_c=38.5)
+    assert temp.status_code == 200, temp.text
+    temp_row = _body(temp)["data"]
+    assert temp_row["kind"] == "temp"
+    assert temp_row["temperature_c"] == 38.5
+    assert temp_row["spo2"] is None
+
+    spo2 = _post_vital(db_client, data, kind="spo2", measured_at=MEASURED, spo2=95)
+    assert spo2.status_code == 200, spo2.text
+    spo2_row = _body(spo2)["data"]
+    assert spo2_row["kind"] == "spo2"
+    assert spo2_row["spo2"] == 95
+    assert spo2_row["temperature_c"] is None
+
+    listed = _body(db_client.get("/api/vitals?kind=temp", headers=_auth(data)))["data"]
+    assert listed["total"] == 1
+    assert listed["records"][0]["temperature_c"] == 38.5
+
+
+def test_temp_and_spo2_ranges_enforced(db_client: TestClient) -> None:
+    data = _register(db_client, "13800000012")
+
+    for value in (43.5, 33.9):
+        response = _post_vital(
+            db_client, data, kind="temp", measured_at=MEASURED, temperature_c=value
+        )
+        assert response.status_code == 400
+        assert _body(response)["code"] == 3002
+
+    for value in (49, 101):
+        response = _post_vital(db_client, data, kind="spo2", measured_at=MEASURED, spo2=value)
+        assert response.status_code == 400
+        assert _body(response)["code"] == 3002
+
+    # 区间端点仍合法
+    assert (
+        _post_vital(
+            db_client, data, kind="temp", measured_at=MEASURED, temperature_c=34.0
+        ).status_code
+        == 200
+    )
+    assert (
+        _post_vital(
+            db_client, data, kind="temp", measured_at=MEASURED, temperature_c=43.0
+        ).status_code
+        == 200
+    )
+    assert (
+        _post_vital(db_client, data, kind="spo2", measured_at=MEASURED, spo2=50).status_code == 200
+    )
+    assert (
+        _post_vital(db_client, data, kind="spo2", measured_at=MEASURED, spo2=100).status_code == 200
+    )
+
+
+def test_vital_kind_and_field_must_match(db_client: TestClient) -> None:
+    data = _register(db_client, "13800000013")
+
+    mismatch = [
+        {"kind": "temp", "measured_at": MEASURED, "systolic": 128},
+        {"kind": "temp", "measured_at": MEASURED, "temperature_c": 38.5, "spo2": 95},
+        {"kind": "spo2", "measured_at": MEASURED, "temperature_c": 38.5},
+        {
+            "kind": "bp",
+            "measured_at": MEASURED,
+            "systolic": 128,
+            "diastolic": 82,
+            "temperature_c": 38.5,
+        },
+    ]
+    for payload in mismatch:
+        response = db_client.post("/api/vitals", json=payload, headers=_auth(data))
+        assert response.status_code == 400, payload
+        body = _body(response)
+        assert body["code"] == 3002
+        assert body["message"]
+
+    unknown = _post_vital(db_client, data, kind="temp", measured_at=MEASURED, temperature=38.5)
+    assert unknown.status_code == 400
+    assert _body(unknown)["code"] == 400
 
 
 def test_height_is_single_valued(db_client: TestClient) -> None:
