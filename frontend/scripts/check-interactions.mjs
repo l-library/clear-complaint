@@ -501,6 +501,12 @@ const identityHtml = await renderComponent('QConsultationFlow', {}, { '@/stores/
 assert.doesNotMatch(identityHtml, /不构成诊断/, 'The identity disclaimer moved to the dedicated disclaimer page')
 assert.match(identityHtml, /可能相关情况与依据/, 'The evidence section heading stays even with zero conditions')
 assert.match(identityHtml, /这次没有核验到可引用的资料依据。/, 'Zero conditions render an honest muted line instead of dropping the section')
+const unverifiedResult = { ...clone(detail).result, conditions: [{ name: 'SYNTHETIC 未核验情况', evidence: [] }] }
+const unverifiedHtml = await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => ({ detail: null, result: unverifiedResult, pending: false, followUpReminder: null }) } })
+assert.match(unverifiedHtml, /SYNTHETIC 未核验情况/, 'A condition with zero evidence still renders its name')
+assert.match(unverifiedHtml, /这次没有核验到可引用的资料依据。/, 'A condition with zero evidence says so instead of dropping the line')
+assert.match(unverifiedHtml, /class="result-section empty"/, 'The section loses its 已核验 badge when no condition carries evidence')
+assert.doesNotMatch(unverifiedHtml, /class="evidence"/, 'Zero-evidence conditions render no evidence block')
 // 平台 issue85.1 之后 section 没有可核实的来源（活体验证证明留在库里的旧值是正文片段）：
 // 引用只展示文档名与逐字引文，section 无论有没有值都不渲染
 const evidenceResult = (section) => ({ ...clone(detail).result, conditions: [{ name: 'SYNTHETIC 情况', evidence: [{ doc_title: 'SYNTHETIC 规范（2024 年版）', section, quote: 'SYNTHETIC VERIFIED QUOTE' }] }] })
