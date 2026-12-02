@@ -4,7 +4,7 @@ import { streamSse, type SseEvent } from '@/request/sse'
 
 export interface Evidence {
   doc_title: string
-  section: string
+  section: string | null
   quote: string
 }
 
