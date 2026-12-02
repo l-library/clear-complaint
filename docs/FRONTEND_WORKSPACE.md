@@ -14,7 +14,7 @@
 
 H5 默认使用 hash 路由，例如 `/#/pages/health-plans/index`。页面共用 `QWorkspace.vue`，桌面保留左侧导航、聊天和右侧账户面板；手机使用底部导航，最近问诊从顶部时钟按钮打开。
 
-入口统一为中文对话首页，原英文落地页及专用状态、样式已移除。隐私与敏感信息说明使用 `/pages/privacy/index?section=privacy|sensitive` 站内页面，服务主体和联系方式待补充。页脚三入口直达三份合规文档（隐私说明、敏感信息说明、免责声明）。
+入口统一为中文对话首页，原英文落地页及专用状态、样式已移除。隐私与敏感信息说明使用 `/pages/privacy/index?section=privacy|sensitive` 站内页面；运营主体与联系方式不在页面内声明，正式上线前补入真实信息。页脚三入口直达三份合规文档（隐私说明、敏感信息说明、免责声明）。
 
 首页输入框下方提供每日小结卡片，问诊完成并保存后聊天区也提供“查看今日小结”入口；两处都只负责导航，不读取或生成报告。
 
@@ -26,7 +26,7 @@ H5 默认使用 hash 路由，例如 `/#/pages/health-plans/index`。页面共�
 
 - `stores/liveWorkspace.ts` 管理问诊、澄清、归档、历史记录和随访状态；`stores/auth.ts` 管理登录、刷新和退出。
 - `QLiveArchive.vue` 展示服务器返回的档案、问诊、体征和用药记录；`QLivePlans.vue` 管理服务器用药计划和提醒响应。
-- `QDailyReport.vue` 读取或生成小结（`POST /api/daily/generate`、`GET /api/daily?date=`）。页面可在今天和昨天之间切换，历史日期只读取、不提供补生成入口；5001 仅在今天提供点按生成。真实工作流的 `highlights / health_connections / gentle_reminders / tomorrow_actions` 是 `{id?, label?, text?, source_refs?}` 对象数组，前端读取 `text` 渲染，同时兼容旧字符串数组。`data_source=mock` 始终显示「模拟数据演示」标记，`degraded=true` 显示「降级小结」标记；严格按业务码分支：5002 与 5003 显示本地文案且不展示活动与明日安排，5004 直接说明内容未通过检查。`summary` 为 `null`（`review_required` 本地短路）时按待人工核实展示，不补写正文。页面不展示工作流版本、平台名称等内部实现信息。入口与历史浏览的逐项决策记录见 [daily-entry-and-history.md](daily-entry-and-history.md)。
+- `QDailyReport.vue` 读取或生成小结（`POST /api/daily/generate`、`GET /api/daily?date=`）。页面可在今天和昨天之间切换，历史日期只读取、不提供补生成入口；5001 仅在今天提供点按生成。真实工作流的 `highlights / health_connections / gentle_reminders / tomorrow_actions` 是 `{id?, label?, text?, source_refs?}` 对象数组，前端读取 `text` 渲染，同时兼容旧字符串数组。`data_source` 与 `degraded` 只留在类型里，页面不再显示演示或降级标记，用户面不放环境与实现状态；严格按业务码分支：5002 与 5003 只给状态标题且不展示活动与明日安排，5004 同理，说明一律留给真实失败态。`summary` 为 `null`（`review_required` 本地短路）时按待人工核实展示，不补写正文。页面不展示工作流版本、平台名称等内部实现信息。入口与历史浏览的逐项决策记录见 [daily-entry-and-history.md](daily-entry-and-history.md)。
 - `QAccountPanel.vue` 接入账户、隐私授权、个人档案和数据导出；`QConsultationFlow.vue` 展示问诊与随访的实际服务响应，结果存在 `narrative` 时该叙述作为主声部置于表单段上方渲染（不加标签、不再加工），叙述缺席时不渲染任何占位，表单照常（[narrative-layer.md](narrative-layer.md) N4）。
 - `QSystemEvaluation.vue` 在桌面右侧以默认收起的卡片展示离线实验指标，数据来自 `src/data/system-evaluation.json`；不请求后端，不参与单次问诊判断。卡片列出五项合并口径（两个模型一起算）：澄清触发一致性、分诊一致性、科室一致性、引用通过率、有效率，每项都带分母（如「151 对表述」「1066/1070 条候选保留」）和一句说明在比什么；卡片上的日期是数据产出的日期，不是快照生成日。红旗漏检率不展示：这批病例的金标准红旗全为空，指标是 0/0。重新生成用 `cd experiment && PYTHONPATH=. uv run python analysis/frontend_evaluation.py`，提交的 JSON 由 `experiment/tests/test_frontend_evaluation.py` 的 parity 测试守着（对比时排除 `evaluated_at`）。
 - 所有请求通过 `src/api/` 和 `src/request/`。H5 使用相对路径 `/api`，由开发服务器代理到后端；小程序使用 `VITE_API_BASE`。

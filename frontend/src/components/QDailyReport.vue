@@ -8,9 +8,6 @@
           <button role="button" tabindex="0" @keydown="activateButton" :class="{ 'daily-date-active': selectedDate === today }" :aria-pressed="selectedDate === today" @click="selectDate(today)">今天</button>
           <button role="button" tabindex="0" @keydown="activateButton" :class="{ 'daily-date-active': selectedDate === yesterday }" :aria-pressed="selectedDate === yesterday" @click="selectDate(yesterday)">昨天</button>
         </view>
-        <view v-if="badges.length" class="daily-badges">
-          <text v-for="badge in badges" :key="badge.key" class="daily-badge" :class="`daily-badge-${badge.key}`" role="note" :aria-label="badge.description">{{ badge.label }}</text>
-        </view>
       </view>
       <button role="button" tabindex="0" @keydown="activateButton" class="live-secondary" :disabled="loading || generating" @click="load">{{ loading ? '正在读取…' : '重新读取' }}</button>
     </view>
@@ -18,12 +15,9 @@
     <view v-if="!auth.isLoggedIn" class="live-card live-blank">
       <QIcon name="clock" />
       <text class="daily-empty-title">登录后查看每日小结</text>
-      <text class="live-muted">小结只属于本人账户，登录后才能读取或生成。</text>
       <button role="button" tabindex="0" @keydown="activateButton" class="live-primary" @click="workspace.accountOpen = true">登录账户</button>
     </view>
     <template v-else>
-      <text v-if="report?.data_source === 'mock'" class="daily-note">当天步数、睡眠等指标来自模拟手表数据，不是真实设备记录。</text>
-      <text v-if="report?.degraded" class="daily-note">本次正文由模板兜底生成，内容照常按板块展示。</text>
       <text v-if="error" class="live-error" role="alert">{{ error }}</text>
       <text v-if="loading" class="live-muted" role="status">正在读取{{ selectedDateLabel }}的小结…</text>
 
@@ -43,7 +37,7 @@
       <view v-else-if="emptyState" class="live-card live-blank">
         <QIcon :name="emptyState.icon" />
         <text class="daily-empty-title">{{ emptyState.title }}</text>
-        <text class="live-muted">{{ emptyState.detail }}</text>
+        <text v-if="emptyState.detail" class="live-muted">{{ emptyState.detail }}</text>
         <button v-if="emptyState.action" role="button" tabindex="0" @keydown="activateButton" class="live-primary" :disabled="loading || generating" @click="handleAction">{{ actionLabel }}</button>
       </view>
     </template>
@@ -73,11 +67,12 @@ const BLOCKS = [
   { key: 'tomorrow_actions', title: '明天可以做的小事' },
 ] as const
 // 业务码到本地文案的唯一映射：5002/5003 没有正文，5004 重试无意义，都不照抄 message。
+// 空态只说缺什么、能点什么；detail 只留给真实失败与不可重试的情形，不解释内部原因。
 const EMPTY_STATES = {
-  missing: { icon: 'clock', title: '今天还没有小结', detail: '小结会把今天的模拟手表记录和你此前保存的档案放在一起回看，只在你点按时生成。', action: { kind: 'generate', label: '生成今日小结' } },
-  insufficient: { icon: 'info', title: '今天记录不足，先不生成小结', detail: '今天的设备记录太少，写不出有意义的小结。等明天记录多一点再看；身体不舒服请照常就医。', action: null },
-  review: { icon: 'info', title: '今天的小结需要人工核实，这不替代急诊处理', detail: '今天的记录里有需要人工确认的信号，所以先不生成活动和明日安排。', action: null },
-  invalid: { icon: 'info', title: '这次生成没有通过输入校验', detail: '这次内容没有通过检查，重试不会改变结果。可以先看看健康档案里的记录是否完整。', action: null },
+  missing: { icon: 'clock', title: '今天还没有小结', detail: '', action: { kind: 'generate', label: '生成今日小结' } },
+  insufficient: { icon: 'info', title: '今天记录不足，先不生成小结', detail: '', action: null },
+  review: { icon: 'info', title: '今天的小结需要人工核实', detail: '', action: null },
+  invalid: { icon: 'info', title: '这次生成没有通过输入校验', detail: '', action: null },
   error: { icon: 'info', title: '没能读到今天的小结', detail: '网络或服务暂时不可用，稍后可以点右上角重新读取。', action: null },
 } as const
 
@@ -105,14 +100,7 @@ const meta = computed(() => {
   return [
     value.report_date,
     value.updated_at ? `更新于 ${value.updated_at}` : '',
-    value.used_record_ids?.length ? `引用档案记录 ${value.used_record_ids.length} 条` : '',
   ].filter(Boolean).join(' · ')
-})
-const badges = computed(() => {
-  const items: { key: string; label: string; description: string }[] = []
-  if (report.value?.data_source === 'mock') items.push({ key: 'mock', label: '模拟数据演示', description: '模拟数据标记：当天的指标由后端合成' })
-  if (report.value?.degraded === true) items.push({ key: 'degraded', label: '降级小结', description: '降级标记：本次正文由模板兜底' })
-  return items
 })
 const blocks = computed(() => {
   const value = summary.value
@@ -230,11 +218,6 @@ watch(() => auth.user?.id, () => {
 .daily-date-switch { display: flex; width: fit-content; margin-top: 12px; padding: 3px; border: 1px solid #deded7; border-radius: 24px; background: #f5f5f0; }
 .daily-date-switch button { min-width: 58px; min-height: 44px; margin: 0; padding: 8px 14px; border-radius: 20px; background: transparent; color: #70706a; font-size: 12px; line-height: 1.4; }
 .daily-date-switch .daily-date-active { background: #fff; color: #2463eb; box-shadow: 0 1px 3px #1b1b1812; }
-.daily-badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.daily-badge { padding: 3px 10px; border-radius: 20px; font-size: 11px; line-height: 1.7; }
-.daily-badge-mock { border: 1px solid #f0d6cf; background: #fff2ef; color: #a14136; }
-.daily-badge-degraded { border: 1px solid #e4e4df; background: #f5f5f0; color: #62625b; }
-.daily-note { display: block; margin-top: 10px; color: #70706a; font-size: 12px; line-height: 1.8; }
 .daily-meta { margin-bottom: 16px; }
 .daily-greeting { display: block; font-size: 15px; line-height: 1.9; }
 .daily-block { margin-top: 22px; }

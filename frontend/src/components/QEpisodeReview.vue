@@ -8,12 +8,11 @@
         <view v-if="fields.length" class="normalized-fields"><view v-for="field in fields" :key="field.key" class="normalized-field"><text class="live-muted">{{ field.label }}</text><text class="live-preserve">{{ field.value }}</text></view></view>
         <text v-else class="live-muted">暂无已整理的信息。</text>
       </view>
-      <view class="review-section"><text class="live-label">你对原因的推测</text><text class="live-preserve">{{ detail.self_attribution || '未记录原因推测' }}</text><text v-if="detail.self_attribution" class="live-muted attribution-note">此内容单独记录，不作为已确认的症状原因。</text></view>
+      <view class="review-section"><text class="live-label">你对原因的推测</text><text class="live-preserve">{{ detail.self_attribution || '未记录原因推测' }}</text></view>
       <view class="review-section">
         <text class="live-label">校验记录</text>
         <template v-if="hasGate">
           <view v-if="gate?.red_flags?.length" class="red-flag-list"><text class="live-muted">需要尽快就医的警示信号</text><text v-for="flag in gate?.red_flags" :key="flag.rule_id" class="red-flag">{{ flag.name }}</text></view>
-          <text v-if="gate?.fallback || gate?.degraded" class="live-notice">本次采用了保守降级处理。</text>
         </template>
         <text v-else class="live-muted">暂无校验记录。</text>
       </view>
@@ -53,7 +52,6 @@ const hasGate = computed(() => Boolean(gate.value && Object.keys(gate.value).len
 .original-words { display: block; padding-left: 15px; border-left: 2px solid var(--glass-rule, #deded7); white-space: pre-wrap; overflow-wrap: anywhere; }
 .normalized-fields { padding: 17px; border: 1px solid rgba(255,255,255,.9); border-radius: 18px; background: rgba(255,255,255,.48); }
 .normalized-field + .normalized-field { margin-top: 14px; }
-.attribution-note { margin-top: 9px; }
 .red-flag-list { margin-top: 15px; }
 .red-flag { display: block; margin-top: 8px; color: #a14136; }
 </style>

@@ -23,7 +23,6 @@
           <QBrandMark class="hero-mark" animated />
           <view class="landing-title">你好，我是<text class="name-accent">清诉</text>。</view>
           <text class="intro-copy">描述你的不适，<text class="strong">一起把情况说清楚。</text></text>
-          <text class="intro-detail">记录症状、管理健康档案，及时回顾每一次变化。</text>
         </view>
         <view class="landing-composer">
           <QComposer v-model="draft" label="今天有什么想告诉我？" placeholder="描述你的不适，或写下想了解的健康问题…" :error="error" :pending="pending" @send="handleSend" @open-archive="navigate('archive')" />
@@ -33,7 +32,6 @@
           <button role="button" tabindex="0" @keydown="activateButton" class="landing-daily-card" @click="navigate('daily')">
             <view class="landing-daily-copy">
               <text class="landing-daily-title">每日小结</text>
-              <text class="landing-daily-detail">回看今天值得肯定的事，以及明天可以做的小事。</text>
             </view>
             <view class="landing-daily-action"><text>查看每日小结</text><QIcon name="arrow-right" /></view>
           </button>
@@ -397,18 +395,16 @@ watch([messageCount, pending, activeTab, () => activeConversation.value?.id], as
 .hero-mark { width: calc(115 * var(--u)); height: calc(96 * var(--u)); margin: 0 auto calc(20 * var(--u)); animation: reveal .45s ease both; }
 .landing-title { font-family: var(--font-display); font-size: clamp(40px, calc(82 * var(--u)), 92px); font-weight: 600; line-height: 1.15; letter-spacing: .025em; animation: reveal .55s ease both; }
 .name-accent { border-bottom: max(2px, calc(5 * var(--u))) dashed #b8dcb9; padding-bottom: 1px; }
-.intro-copy, .intro-detail { display: block; width: 29vw; max-width: 800px; min-width: 340px; margin: max(20px, calc(24 * var(--u))) auto 0; font-size: clamp(15px, calc(22 * var(--u)), 25px); font-weight: 500; color: #676762; line-height: 1.65; letter-spacing: .015em; animation: reveal .55s .1s ease both; }
+.intro-copy { display: block; width: 29vw; max-width: 800px; min-width: 340px; margin: max(20px, calc(24 * var(--u))) auto 0; font-size: clamp(15px, calc(22 * var(--u)), 25px); font-weight: 500; color: #676762; line-height: 1.65; letter-spacing: .015em; animation: reveal .55s .1s ease both; }
 .strong { color: #5d5d59; font-weight: 600; }
-.intro-detail { margin-top: max(14px, calc(16 * var(--u))); animation-delay: .18s; }
 .landing-composer { --composer-height: calc(222 * var(--u)); width: 32.36vw; min-width: 420px; max-width: 1050px; margin: max(40px, calc(60 * var(--u))) auto 0; animation: reveal .55s .24s ease both; }
 .composer-footnote { display: flex; justify-content: space-between; align-items: center; gap: 15px; margin-top: max(13px, calc(20 * var(--u))); font-size: clamp(11px, calc(14 * var(--u)), 16px); color: var(--muted); }
 .composer-footnote > view { display: flex; align-items: center; gap: 7px; }
 .composer-footnote .q-icon { width: 17px; height: 17px; opacity: .6; }
 .landing-daily-card { display: flex; align-items: center; justify-content: space-between; gap: 20px; width: 100%; margin-top: max(14px, calc(20 * var(--u))); padding: max(16px, calc(22 * var(--u))) max(18px, calc(24 * var(--u))); border: 1px solid var(--line); border-radius: 18px; box-sizing: border-box; background: var(--surface); color: var(--ink); text-align: left; }
 .landing-daily-card:hover { background: var(--surface-soft); }
-.landing-daily-copy, .landing-daily-detail { display: block; }
+.landing-daily-copy { display: block; }
 .landing-daily-title { font-size: clamp(14px, calc(18 * var(--u)), 18px); font-weight: 600; line-height: 1.5; }
-.landing-daily-detail { margin-top: 5px; color: var(--muted); font-size: clamp(11px, calc(14 * var(--u)), 14px); line-height: 1.7; }
 .landing-daily-action { display: flex; align-items: center; flex-shrink: 0; gap: 6px; color: var(--accent); font-size: clamp(11px, calc(14 * var(--u)), 14px); line-height: 1.5; }
 .landing-daily-action .q-icon { width: 16px; height: 16px; }
 .landing-footer { position: absolute; right: 5.8vw; bottom: 28px; left: 5.8vw; display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 11px; color: var(--muted); }
@@ -564,7 +560,7 @@ button:active { transform: scale(.97); }
   .chat-entry-composer { min-width: 0; width: 70vw; --composer-height: 160px; }
   .landing-title { font-size: 42px; }
   .landing-main { padding-top: 10vh; }
-  .intro-copy, .intro-detail { width: 62vw; min-width: 0; }
+  .intro-copy { width: 62vw; min-width: 0; }
   .welcome-title { font-size: 36px; }
   .hero-mark, .welcome-mark { width: 84px; height: 70px; }
   .chat-entry-composer { margin-top: 30px; }
@@ -583,8 +579,7 @@ button:active { transform: scale(.97); }
   .landing-main { padding-top: 8vh; padding-bottom: 70px; }
   .hero-mark { margin-bottom: 20px; }
   .landing-title { padding: 0 20px; font-size: clamp(30px, 8.6vw, 38px); line-height: 1.3; letter-spacing: .01em; }
-  .intro-copy, .intro-detail { width: calc(100% - 64px); font-size: 14px; }
-  .intro-detail { margin-top: 16px; }
+  .intro-copy { width: calc(100% - 64px); font-size: 14px; }
   .landing-composer { width: calc(100% - 40px); margin-top: 40px; --composer-height: 185px; }
   .composer-footnote { font-size: 10px; }
   .landing-daily-card { gap: 12px; padding: 14px 16px; }
