@@ -171,6 +171,11 @@ def _names(events: list[tuple[str, dict[str, Any]]]) -> list[str]:
     return [name for name, _ in events]
 
 
+def _measured(days_ago: int = 0) -> str:
+    """体征测量时间：带时区且不晚于当前（档案接口的入参约束）。"""
+    return (now_shanghai() - timedelta(days=days_ago)).isoformat()
+
+
 def _post_episode(
     client: TestClient,
     data: dict[str, Any],
@@ -285,6 +290,79 @@ def test_red_flag_short_circuits_without_platform(
     }
     assert sections["department"]["department_primary"] == "急诊科"
     assert sections["disclaimer"]
+
+
+def test_vital_red_flag_short_circuits_without_platform(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = Platform([_draft_ready()])
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    created = db_client.post(
+        "/api/vitals",
+        json={
+            "kind": "bp",
+            "measured_at": _measured(days_ago=1),
+            "systolic": 185,
+            "diastolic": 112,
+            "pulse": 72,
+        },
+        headers=_auth(user),
+    )
+    assert created.status_code == 200, created.text
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes",
+        json={"complaint": "这两天有点头晕"},
+        headers=_sse_headers(user),
+    ) as stream:
+        events = _parse_events(stream.read().decode())
+
+    assert fake.calls == []  # 数值体征命中同样不调平台
+    done = dict(events[-1][1])
+    assert done["triage"] == "emergency"
+    assert done["gate"]["red_flags"] == []
+    alerts = done["gate"]["vital_alerts"]
+    assert [row["rule_id"] for row in alerts] == ["NUM-BP-180-110"]
+    assert alerts[0]["values"] == {"systolic": 185, "diastolic": 112}
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["result"]["triage"] == "emergency"
+    assert detail["gate"]["vital_alerts"][0]["rule_id"] == "NUM-BP-180-110"
+
+
+def test_stale_vital_does_not_change_triage(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = Platform([_draft_ready()])
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    created = db_client.post(
+        "/api/vitals",
+        json={
+            "kind": "bp",
+            "measured_at": _measured(days_ago=31),
+            "systolic": 185,
+            "diastolic": 112,
+        },
+        headers=_auth(user),
+    )
+    assert created.status_code == 200, created.text
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes",
+        json={"complaint": "流鼻涕三天了"},
+        headers=_sse_headers(user),
+    ) as stream:
+        events = _parse_events(stream.read().decode())
+
+    # 超窗的历史读数不改定档：照旧调平台，走正常结果
+    assert len(fake.calls) == 1
+    done = dict(events[-1][1])
+    assert done["triage"] == "clinic"
+    assert done["gate"]["vital_alerts"] == []
 
 
 # ---- 生成与兜底 ----

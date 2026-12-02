@@ -170,8 +170,9 @@ def build_v2_request(
     skipped: bool,
     base_revision: int,
 ) -> dict[str, Any]:
-    """组装 request.v2。删除项：normalized 七字段、self_attribution、
-    vitals_snapshot、env——理解与归因归理解节点，后端不再预提取。
+    """组装 request.v2。删除项：normalized 七字段、self_attribution、env——
+    理解与归因归理解节点，后端不再预提取。体征不进本请求：数值红旗由后端
+    本地判定（app/agent/vitals.py），平台侧只收词面红旗的 rule_id。
     """
     return {
         "schema_version": SCHEMA_VERSION,

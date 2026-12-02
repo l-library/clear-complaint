@@ -947,7 +947,7 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 | 引用必须逐字核验 | 未通过的条目不出现在 `result.conditions`，在约束详情里作为 `removed_conditions` 出现 |
 | 兜底必须有档位 | 4001/4002/4004 时 `result.triage` 为 `clinic`，科室为全科医学科；例外：4004 中 `INVALID_DRAFT` / `INVALID_UNDERSTANDING`（内容拒收）转没听懂出口，不出门诊兜底，有旧结果时保留旧结果 |
 | 未保存问诊保留 30 天 | `expires_at = created_at + 30 天`，到期后 `GET` 返回 2004 |
-| 体征不参与定档 | 体征不进分诊请求（request.v2 字段表无体征），不改变 `triage` |
+| 体征数值红旗本地短路 | 最近 30 天内每类体征取最新一条：命中 `NUM-BP-180-110`（收缩压 ≥180 且舒张压 ≥110）、`NUM-PULSE-LOW-50`（心率 <50）、`NUM-PULSE-HIGH-130`（心率 >130）即本地出急诊档，不调平台；体征不进分诊请求（request.v2 无体征字段），规则 id 记在 `gate.vital_alerts` |
 | 模型摘要不落库 | `profile` 与档案页的摘要文本由服务端模板拼装 |
 | 随访两层 | 第一层规则表给档位与文案；第二层只给 `watch_for`/`prepare_idx`/`next_question`，不含档位、时间窗、药名与剂量 |
 | 受限问答不重新检索 | 只读该问诊已核验的引用；越界归 `out_of_scope`，红旗转新问诊 |
