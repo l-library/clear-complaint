@@ -956,11 +956,19 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 | 引用必须逐字核验 | 未通过的条目不出现在 `result.conditions`，在约束详情里作为 `removed_conditions` 出现 |
 | 兜底必须有档位 | 4001/4002/4004 时 `result.triage` 为 `clinic`，科室为全科医学科；例外：4004 中 `INVALID_DRAFT` / `INVALID_UNDERSTANDING`（内容拒收）转没听懂出口，不出门诊兜底，有旧结果时保留旧结果 |
 | 未保存问诊保留 30 天 | `expires_at = created_at + 30 天`，到期后 `GET` 返回 2004 |
-| 体征数值红旗本地短路 | 最近 30 天内每类体征取最新一条：命中 `NUM-BP-180-110`（收缩压 ≥180 且舒张压 ≥110）、`NUM-PULSE-LOW-50`（心率 <50）、`NUM-PULSE-HIGH-130`（心率 >130）、`NUM-TEMP-395`（体温 ≥39.5℃）、`NUM-SPO2-93`（血氧 ≤93%）即本地出急诊档，不调平台；体征不进分诊请求（request.v2 无体征字段），规则 id 记在 `gate.vital_alerts` |
+| 体征数值红旗本地短路 | 最近 30 天内每类体征取最新一条：命中 `NUM-BP-180-110`（收缩压 ≥180 且舒张压 ≥110）、`NUM-PULSE-LOW-50`（心率 <50）、`NUM-PULSE-HIGH-130`（心率 >130）、`NUM-TEMP-395`（体温 ≥39.5℃）、`NUM-SPO2-93`（血氧 ≤93%）即本地出急诊档，不调平台；规则 id 记在 `gate.vital_alerts`。体征只经观测开关以 `observations` 送平台（见 13.1），本地短路不受其影响 |
 | 模型摘要不落库 | `profile` 与档案页的摘要文本由服务端模板拼装 |
 | 随访两层 | 第一层规则表给档位与文案；第二层只给 `watch_for`/`prepare_idx`/`next_question`，不含档位、时间窗、药名与剂量 |
 | 受限问答不重新检索 | 只读该问诊已核验的引用；越界归 `out_of_scope`，红旗转新问诊 |
 | 提醒仅站内 | 接口不提供推送与订阅消息 |
+
+### 13.1 观测数据（issue #96，开关默认关闭）
+
+request.v2 新增唯一可选顶层字段 `observations`，由后端开关 `AGENTARTS_TRIAGE_OBSERVATIONS` 控制，默认 `false`；关闭时请求与接入前逐字节相同（不带该键），`null` 或空对象按缺失处理，两块都空时整个字段省略。
+
+- `observations.vitals`：最近 30 天内每类体征取最新一条，最多 5 条；`measured_at` 为 `Asia/Shanghai` 的 `YYYY-MM-DD HH:mm:ss`；数值字段 `systolic/diastolic`（mmHg，须成对且收缩压大于舒张压，错配只丢这对数值、可保留 `pulse`）、`pulse`（bpm）、`temperature_c`（℃）、`spo2`（%）、`bmi`（kg/m²，后端用窗口内最新身高体重算好，不传身高体重）。窗口内没有可发体征但身高体重齐全时，以较晚那次的测量时间出一条只含 `bmi` 的记录。
+- `observations.device`：`{window_days: 7, days: [{date, wear_minutes, metrics}]}`，每天最多 25 项；只发数值型且无歧义的指标（`steps/distance/calories_burned/exercise_duration/sleep_duration/deep_sleep/light_sleep/rem_sleep/awakenings/hrv/rhr/spo2/respiratory_rate/skin_temperature`），单位按平台 `metric-contract.json`；结构化指标（血压、心电、活动类型与强度、跌倒、月经）不发；别名组只发主键，缺失省略、绝不补 0。设备日与每日小结同源，同一用户同一天数字一致。
+- 数值红灯仍由后端本地判定（`gate.vital_alerts`），平台未复制阈值、不新增规则 id，三张冻结表的 `controlled_hashes` 不变；叙述子流本阶段不接收观测数据。平台版本 `2026-12-02.mainflow-io.6.issue96.1`。
 
 ## 14. 实现约定
 
