@@ -964,7 +964,7 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 
 ### 13.1 观测数据（issue #96，开关默认关闭）
 
-request.v2 新增唯一可选顶层字段 `observations`，由后端开关 `AGENTARTS_TRIAGE_OBSERVATIONS` 控制，默认 `false`；关闭时请求与接入前逐字节相同（不带该键），`null` 或空对象按缺失处理，两块都空时整个字段省略。
+request.v2 新增唯一可选顶层字段 `observations`，由后端开关 `AGENTARTS_TRIAGE_OBSERVATIONS` 控制，默认 `true`（关闭是应急开关）；关闭时请求与接入前逐字节相同（不带该键），`null` 或空对象按缺失处理，两块都空时整个字段省略。
 
 - `observations.vitals`：最近 30 天内每类体征取最新一条，最多 5 条；`measured_at` 为 `Asia/Shanghai` 的 `YYYY-MM-DD HH:mm:ss`；数值字段 `systolic/diastolic`（mmHg，须成对且收缩压大于舒张压，错配只丢这对数值、可保留 `pulse`）、`pulse`（bpm）、`temperature_c`（℃）、`spo2`（%）、`bmi`（kg/m²，后端用窗口内最新身高体重算好，不传身高体重）。窗口内没有可发体征但身高体重齐全时，以较晚那次的测量时间出一条只含 `bmi` 的记录。
 - `observations.device`：`{window_days: 7, days: [{date, wear_minutes, metrics}]}`，每天最多 25 项；只发数值型且无歧义的指标（`steps/distance/calories_burned/exercise_duration/sleep_duration/deep_sleep/light_sleep/rem_sleep/awakenings/hrv/rhr/spo2/respiratory_rate/skin_temperature`），单位按平台 `metric-contract.json`；结构化指标（血压、心电、活动类型与强度、跌倒、月经）不发；别名组只发主键，缺失省略、绝不补 0。设备日与每日小结同源，同一用户同一天数字一致。
