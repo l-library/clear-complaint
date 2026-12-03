@@ -781,6 +781,15 @@ async def _pipeline(
         else None
     )
     gate = episode.gate or {}
+    if observations_block is not None:
+        # 审计：只记条数，不记数值。没有这条，「这次请求到底带没带体征」只能靠
+        # 平台侧查运行记录；数值本身属于健康数据，不进 gate
+        days = observations_block.get("device")
+        gate["observations"] = {
+            "vitals": len(_mapping_list(observations_block.get("vitals"))),
+            "device_days": len(_mapping_list(days.get("days"))) if isinstance(days, dict) else 0,
+        }
+        episode.gate = gate
     request = v2.build_v2_request(
         episode_id=episode.id,
         request_id=f"ep{episode.id}-{uuid.uuid4().hex[:12]}",
@@ -1337,7 +1346,7 @@ async def _apply_draft(
             dropped += 1
 
     # 候选排序（审计问题 9）：平台不发病例常见度，本端唯一自有量是本轮可核
-    # 证据条数；前端另有「不代表可能性大小」说明。稳定排序保证同输入顺序一致。
+    # 证据条数。稳定排序保证同输入顺序一致。
     kept.sort(key=lambda candidate: (-_evidence_count(candidate), str(candidate["name"])))
 
     platform_removed = _platform_removed(result, draft)
@@ -1743,6 +1752,9 @@ def _gate_public(gate: dict[str, object]) -> dict[str, object]:
         # 4004 内容拒收标记（审计问题 2）：非医疗输入按没听懂出口处理的
         # 排查痕迹；诊断语义，不携带任何用户文案
         "content_rejected": gate.get("content_rejected", False),
+        # 本次请求是否带体征与设备数据（只有条数，没有数值）：用于回答
+        # 「模型到底看没看到这条体温」，见 docs/vitals-evidence.md
+        "observations": gate.get("observations"),
     }
 
 

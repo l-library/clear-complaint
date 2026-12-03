@@ -1,8 +1,9 @@
 """体征数值红旗：本地判定，命中走词面红旗的同一条急诊短路出口。
 
 规则不进 data/red_flags.json：那张表与平台共享，带 controlled_hashes 校验
-（app/agent/frozen.py），单侧加规则会让每份草稿判成漂移。数值规则也不进
-request.v2——平台请求体只有词面 rule_id，体征不参与平台侧的定档。
+（app/agent/frozen.py），单侧加规则会让每份草稿判成漂移。数值读数经由
+request.v2 的 observations 交给平台（issue #96），但**这些阈值只活在本地**：
+平台没有复制任何阈值，命中与否由这里判定。
 
 缺口记录：呼吸频率仍没有采集面，也没有存储列——vital 表只有
 height/weight/bp/temp/spo2 五类行。呼吸频率规则随采集面一起暂缺，不是

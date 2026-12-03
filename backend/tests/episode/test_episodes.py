@@ -462,7 +462,7 @@ def test_observations_sent_when_switch_on(
     with db_client.stream(
         "POST", "/api/episodes", json={"complaint": "流鼻涕三天了"}, headers=_sse_headers(user)
     ) as stream:
-        stream.read()
+        body = stream.read().decode()
 
     assert len(fake.calls) == 1
     request = fake.calls[0]
@@ -478,6 +478,9 @@ def test_observations_sent_when_switch_on(
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}", entry["measured_at"])
     assert entry["bmi"] == round(68 / (1.72**2), 1)
 
+    # 审计字段：只有条数，没有数值，用户面可回看「这次请求带了什么」
+    done = dict(_parse_events(body)[-1][1])
+    assert done["gate"]["observations"] == {"vitals": 1, "device_days": 7}
     device = block["device"]
     assert device["window_days"] == observations.DEVICE_WINDOW_DAYS == 7
     assert 1 <= len(device["days"]) <= observations.DEVICE_WINDOW_DAYS
