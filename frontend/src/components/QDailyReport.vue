@@ -28,7 +28,10 @@
           <text class="live-subtitle" role="heading" aria-level="2">{{ block.title }}</text>
           <view v-for="(item, index) in block.items" :key="`${block.key}-${index}`" class="daily-item">
             <text class="daily-bullet" aria-hidden="true">·</text>
-            <text class="daily-item-text">{{ item }}</text>
+            <view class="daily-item-body">
+              <text v-if="item.label" class="daily-item-label">{{ item.label }}</text>
+              <text class="daily-item-text">{{ item.text }}</text>
+            </view>
           </view>
         </view>
         <text v-if="closing" class="daily-closing">{{ closing }}</text>
@@ -140,8 +143,16 @@ function contentText(value: unknown) {
   }
   return ''
 }
+// 条目是对象数组（{id,label,text,source_refs}）：label 是平台给这篇报告的唯一分类
+// 标签（「今天的活动」「昨晚的休息」），早先只取 text 会把这些分类整体丢掉
+function itemOf(value: unknown) {
+  const text = contentText(value)
+  if (!text) return null
+  const label = value && typeof value === 'object' && 'label' in value ? asText((value as { label?: unknown }).label) : ''
+  return { label, text }
+}
 function listOf(value: unknown) {
-  return Array.isArray(value) ? value.map(contentText).filter((item) => item !== '') : []
+  return Array.isArray(value) ? value.map(itemOf).filter((item): item is { label: string; text: string } => item !== null) : []
 }
 function applyReport(value: DailyReport) {
   report.value = value
@@ -224,6 +235,8 @@ watch(() => auth.user?.id, () => {
 .daily-block .live-subtitle { margin-bottom: 8px; }
 .daily-item { display: flex; gap: 8px; padding: 3px 0; }
 .daily-bullet { flex-shrink: 0; color: #2463eb; }
+.daily-item-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.daily-item-label { color: #6b6b62; font-size: 12px; line-height: 1.6; }
 .daily-item-text { flex: 1; min-width: 0; color: #454540; font-size: 14px; line-height: 1.9; }
 .daily-closing { display: block; margin-top: 22px; color: #454540; font-size: 14px; line-height: 1.9; }
 .daily-empty-title { font-size: 16px; font-weight: 500; line-height: 1.6; }
