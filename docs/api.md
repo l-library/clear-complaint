@@ -218,9 +218,13 @@
   "citations_dropped": 1,
   "clarify_rounds": 0,
   "degraded": false,
-  "fallback": false
+  "fallback": false,
+  "vital_alerts": [{ "rule_id": "NUM-TEMP-395", "kind": "temp", "values": { "temperature_c": 39.8 }, "measured_at": "2026-12-02 08:00:00" }],
+  "observations": { "vitals": 1, "device_days": 7 }
 }
 ```
+
+`vital_alerts` 是本地数值体征规则命中的记录（规则与阈值只在后端，见 5.6）。`observations` 只记「这次请求带了几条体征、几天设备数据」，没有数值，`null` 表示请求未带（开关关闭或档案里没有数据）。
 
 ### 2.10 EpisodeSummary
 
