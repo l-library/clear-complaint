@@ -28,7 +28,7 @@ from app.agent.normalize import normalize
 from app.common.clock import now_shanghai
 from app.common.codes import ErrorCode
 from app.common.errors import BizException
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.episode import compose, platform, v2
 from app.episode import models as episode_models
 from app.episode import service as episode_service
@@ -395,7 +395,30 @@ def test_stale_vital_does_not_change_triage(
     assert done["gate"]["vital_alerts"] == []
 
 
-# ---- observations（issue #96，开关默认关闭） ----
+# ---- observations（issue #96，默认开启，见 docs/vitals-evidence.md） ----
+
+
+def test_observations_default_on() -> None:
+    # 默认开启是产品决定：平台已放行该字段，模型层证据见 docs/vitals-evidence.md。
+    # 置 false 只作应急开关，此时请求与接入前逐字节相同（见下一条测试）
+    assert Settings.model_fields["agentarts_triage_observations"].default is True
+
+
+def test_observations_device_only_when_no_vitals_recorded(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 演示设备的 7 天序列由 mock_watch 按种子生成，没有体征记录也会带 device 块；
+    # 此时不带 vitals 键，而不是带一个空数组
+    fake = Platform([_draft_ready()])
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    with db_client.stream(
+        "POST", "/api/episodes", json={"complaint": "流鼻涕三天了"}, headers=_sse_headers(user)
+    ) as stream:
+        stream.read()
+
+    assert len(fake.calls) == 1
+    assert set(fake.calls[0]["observations"]) == {"device"}
 
 
 def test_observations_absent_when_switch_off(

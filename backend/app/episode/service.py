@@ -774,7 +774,7 @@ async def _pipeline(
     history = await v2.build_history_context(
         session, episode.user_id, now_shanghai(), exclude_episode_id=episode.id
     )
-    # issue #96：开关默认关闭，关闭时 observations 为 None、请求不多任何键
+    # issue #96：默认开启；关掉开关是应急手段，此时 observations 为 None、请求不多任何键
     observations_block = (
         await _triage_observations(session, episode.user_id, now_shanghai())
         if get_settings().agentarts_triage_observations

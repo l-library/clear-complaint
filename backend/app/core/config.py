@@ -32,8 +32,10 @@ class Settings(BaseSettings):
     agentarts_followup_supplement_api_key: str = ""
     agentarts_triage_api_key: str = ""
     # issue #96：体征与近 7 天设备聚合进 Triage 请求（request.v2 的 observations）。
-    # 默认关闭：关闭时请求与未接入前逐字节相同；平台数值规则仍由后端本地执行
-    agentarts_triage_observations: bool = False
+    # 默认开启：平台已放行该字段并确认数值可影响档位与科室（docs/vitals-evidence.md
+    # 是模型层证据）。置 false 是应急开关，关闭时请求与接入前逐字节相同；
+    # 平台数值规则仍由后端本地执行（app/agent/vitals.py），不受此开关影响
+    agentarts_triage_observations: bool = True
     agentarts_daily_companion_api_key: str = ""
     agentarts_invoke_mode: str = "published"
 
