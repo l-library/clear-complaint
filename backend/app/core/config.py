@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     access_token_seconds: int = 2 * 60 * 60
     refresh_token_days: int = 30
 
-    # AgentArts 四条工作流（docs/api-agentarts.md 16.1、16.8）。Key 只经环境变量注入，永不入库
+    # AgentArts Bearer Key 工作流。Key 只经环境变量注入，永不入库
     agentarts_profile_intake_url: str = ""
     agentarts_followup_supplement_url: str = ""
     agentarts_triage_url: str = ""
@@ -38,8 +38,10 @@ class Settings(BaseSettings):
     agentarts_triage_observations: bool = True
     agentarts_daily_companion_api_key: str = ""
     agentarts_invoke_mode: str = "published"
+    agentarts_record_summary_url: str = ""
+    agentarts_record_summary_api_key: str = ""
 
-    # 独立叙述子流（issue56 交接）：IAM AK/SK 签名，与上面四条 Bearer Key 工作流
+    # 独立叙述子流（issue56 交接）：IAM AK/SK 签名，与上面 Bearer Key 工作流
     # 分开配置。AK/SK 或 URL 任一留空即视为未启用：不调用、不报错，本地与 CI
     # 行为与未接入前完全一致；Key 只经环境变量注入，永不入库
     agentarts_narrative_url: str = ""
