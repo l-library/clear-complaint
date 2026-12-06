@@ -862,13 +862,26 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
       }
     ],
     "followup": [],
-    "recheck": []
+    "recheck": [
+      {
+        "id": 81,
+        "kind": "recheck",
+        "due_at": "2026-12-04 09:00:00",
+        "status": "pending",
+        "title": "门诊就诊提醒",
+        "body": "按问诊建议尽快就诊，带上问诊记录与正在服用的药物清单。",
+        "snooze_count": 0,
+        "source_excerpt": "流涕三天，夜里加重"
+      }
+    ]
   },
-  "pending_count": 1
+  "pending_count": 2
 }
 ```
 
 `title` 与 `body` 由后端模板拼装，前端直接展示，不自行组织文案。
+
+`source_excerpt` 可选：复查与随访提醒带上来源问诊的主诉摘要（口径同档案列表的 `complaint_excerpt`，30 字内、超出截断为「…」），前端以一行小字呈现；用药提醒没有来源，**整个字段省略**而不是给 `null`。同日合并的复查只挂首张问诊，摘要只代表那一问诊，不是多次问诊的聚合。
 
 ### 10.2 `POST /api/reminders/{id}/respond`
 
@@ -877,13 +890,14 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 | 类型 | 请求体 | 响应 |
 | --- | --- | --- |
 | `followup` | `{"action":"answer","answers":{"relieved":"no","visited":"no","new_symptom":"yes"},"note":"咳嗽加重"}` | `{ "status": "done", "advice": { "level": "clinic", "text": "建议尽快就诊" }, "supplement": Supplement | null }` |
-| `recheck` | `{"action":"visited"}`、`{"action":"planned"}`、`{"action":"improved"}` | `{ "status": "done" }` 或 `{ "status": "pending" }`（`planned` 保留待办） |
+| `recheck` | `{"action":"visited"}`、`{"action":"planned"}`、`{"action":"planned","due_date":"2026-12-20"}`、`{"action":"improved"}` | `{ "status": "done" }` 或 `{ "status": "pending" }`（`planned` 保留待办） |
 | `medication` | `{"action":"taken"}`、`{"action":"skipped"}`、`{"action":"snooze"}` | `{ "status": "done" }`，`snooze` 返回 `{ "status": "pending", "due_at": "..." }` |
 
 规则：
 
 - `followup.answers` 三个键必填：`relieved` 取 `yes`/`no`/`worse`，`visited` 取 `yes`/`no`，`new_symptom` 取 `yes`/`no`；`note` ≤200 字。
 - `recheck` 的三个动作语义：`visited` 已就诊（关闭）、`planned` 还没去但要安排（保留待办并允许改期）、`improved` 已好转（关闭）。
+- `due_date` 只属于 `planned`：`yyyy-MM-dd` 字符串，须是真实日期、不早于上海时区今天、不晚于今天 + 365 天，改期后 `due_at` 落在当日 09:00（与复查提醒的建单口径一致）。不带 `due_date` 的 `planned` 保持原 `due_at` 不变；`visited`/`improved` 带 `due_date` 返回 400。空串或纯空白的 `due_date` 同样 400（字段缺席才表示不改期）。请求体的其余未知字段一律 400。
 - `snooze` 最多两次，第三次返回 409 + 3004。
 - 已处理的提醒再次提交返回 3004。
 - 随访回答只生成随访记录，不创建新问诊；`advice.level` 由固定八条优先级规则得出，取值 `self_observe`/`clinic`/`emergency`/`closed`。

@@ -88,7 +88,7 @@
         <view v-if="historyOpen" class="history-menu"><text class="recent-heading">最近对话</text><button role="button" tabindex="0" @keydown="activateButton" v-for="item in recentConversations" :key="item.id" class="recent-conversation" @click="openConversation(item.id); historyOpen = false"><QIcon name="chat" /><view><text class="recent-title">{{ item.title }}</text><text class="recent-kind">问诊</text></view></button><button role="button" tabindex="0" @keydown="activateButton" class="history-new" @click="requestNewConversation(); historyOpen = false">＋ 新建问诊</button></view>
         <view class="workspace-content">
           <view v-show="activeTab === 'archive'" class="workspace-pane"><QHealthArchive ref="healthArchive" @open-conversation="openConversation" /></view>
-          <view v-show="activeTab === 'plans'" class="workspace-pane"><QHealthPlans @open-followup="openFollowUp" @open-archive="navigate('archive')" /></view>
+          <view v-show="activeTab === 'plans'" class="workspace-pane"><QHealthPlans ref="healthPlans" @open-followup="openFollowUp" @open-archive="navigate('archive')" /></view>
           <view v-show="activeTab === 'daily'" class="workspace-pane"><QDailyReport /></view>
           <view v-if="activeTab === 'chat' && !messages.length" class="empty-chat">
             <view class="chat-welcome">
@@ -191,9 +191,12 @@ const sidebarExpanded = ref(false)
 const entryComposer = ref<InstanceType<typeof QComposer> | null>(null)
 const replyComposer = ref<InstanceType<typeof QComposer> | null>(null)
 const healthArchive = ref<InstanceType<typeof QHealthArchive> | null>(null)
-function hasUnsavedCase() { return healthArchive.value?.hasUnsavedCase() ?? false }
-async function confirmCaseLeave() { return await healthArchive.value?.confirmCaseLeave() ?? true }
-defineExpose({ hasUnsavedCase, confirmCaseLeave })
+const healthPlans = ref<InstanceType<typeof QHealthPlans> | null>(null)
+// 档案与计划两个窗格都挂着表单守卫，离开前逐个问
+const formPanes = [healthArchive, healthPlans]
+function hasUnsaved() { return formPanes.some((pane) => pane.value?.hasUnsaved() ?? false) }
+async function confirmLeave() { for (const pane of formPanes) if (pane.value && !await pane.value.confirmLeave()) return false; return true }
+defineExpose({ hasUnsaved, confirmLeave })
 const historyOpen = ref(false)
 const evaluationOpen = ref(false)
 const messageScrollTop = ref(0)
@@ -298,9 +301,9 @@ function redirect(url: string) {
   navigating = true
   uni.redirectTo({ url, complete: () => { navigating = false } })
 }
-async function navigate(tab: WorkspaceTab, confirmLeave = true) {
-  if (confirmLeave && tab !== 'chat' && store.streamActive && activeTab.value === 'chat' && !await confirmConsultationLeave()) return
-  if (tab !== 'archive' && hasUnsavedCase() && !await confirmCaseLeave()) return
+async function navigate(tab: WorkspaceTab, guardStream = true) {
+  if (guardStream && tab !== 'chat' && store.streamActive && activeTab.value === 'chat' && !await confirmConsultationLeave()) return
+  if (tab !== activeTab.value && hasUnsaved() && !await confirmLeave()) return
   store.openWorkspace(tab)
   const path = workspacePaths[tab]
   const query = tab === 'chat' && store.followUpReminder
@@ -318,27 +321,27 @@ async function navigate(tab: WorkspaceTab, confirmLeave = true) {
 
 async function requestNewConversation() {
   if (store.streamActive && !await confirmConsultationLeave()) return
-  if (hasUnsavedCase() && !await confirmCaseLeave()) return
+  if (hasUnsaved() && !await confirmLeave()) return
   store.newConversation()
   navigate('chat')
 }
 
 async function openConversation(id: string) {
   if (id !== activeConversation.value?.id && store.streamActive && !await confirmConsultationLeave()) return
-  if (hasUnsavedCase() && !await confirmCaseLeave()) return
+  if (hasUnsaved() && !await confirmLeave()) return
   if (await store.openConversation(id)) navigate('chat')
 }
 
 async function openFollowUp(reminder: ReminderItem) {
   if (store.streamActive && !await confirmConsultationLeave()) return
-  if (hasUnsavedCase() && !await confirmCaseLeave()) return
+  if (hasUnsaved() && !await confirmLeave()) return
   store.startFollowUp(reminder)
   navigate('chat')
 }
 
 async function goHome() {
   if (store.streamActive && activeTab.value === 'chat' && !await confirmConsultationLeave()) return
-  if (hasUnsavedCase() && !await confirmCaseLeave()) return
+  if (hasUnsaved() && !await confirmLeave()) return
   screen.value = 'landing'
   redirect('/pages/index/index')
 }

@@ -128,6 +128,18 @@ def _insert(run_db: RunDb, row: reminder_models.Reminder) -> int:
     return result if isinstance(result, int) else 0
 
 
+def _recheck_day() -> str:
+    """闭环问诊默认的复查日：创建日 + RECHECK_EARLIEST_DAYS。"""
+    return (now_shanghai().date() + timedelta(days=service.RECHECK_EARLIEST_DAYS)).isoformat()
+
+
+def _recheck_listing(db_client: TestClient, user: dict[str, Any], day: str) -> dict[str, Any]:
+    response = db_client.get(f"/api/reminders?date={day}", headers=_auth(user))
+    records: list[dict[str, Any]] = _body(response)["data"]["groups"]["recheck"]
+    assert records, f"{day} 应有一条复查提醒"
+    return records[0]
+
+
 # ---- 按日列表 ----
 
 
@@ -156,6 +168,37 @@ def test_list_groups_by_day_and_kind(
 
     bad_date = db_client.get("/api/reminders?date=not-a-date", headers=_auth(user))
     assert bad_date.status_code == 400
+
+
+def test_list_recheck_carries_source_excerpt(
+    db_client: TestClient,
+    user: dict[str, Any],
+    run_db: RunDb,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """复查提醒带来源问诊主诉摘要，口径同档案列表的 complaint_excerpt。"""
+    _create_episode(db_client, user, monkeypatch, "clinic")
+    reminder_id = _episode_reminder_id(run_db)
+
+    record = _recheck_listing(db_client, user, _recheck_day())
+
+    assert record["id"] == reminder_id
+    assert record["source_excerpt"] == "流涕三天了"
+
+
+def test_list_medication_omits_source_excerpt(
+    db_client: TestClient, user: dict[str, Any], run_db: RunDb
+) -> None:
+    """用药提醒没有来源问诊，整个字段省略，不是给 null。"""
+    reminder_id = _insert(run_db, _medication_reminder_row(1, datetime.now() + timedelta(hours=1)))
+
+    response = db_client.get(
+        f"/api/reminders?date={now_shanghai().date().isoformat()}", headers=_auth(user)
+    )
+    record = _body(response)["data"]["groups"]["medication"][0]
+
+    assert record["id"] == reminder_id
+    assert "source_excerpt" not in record
 
 
 # ---- 用药与复查响应 ----
@@ -227,6 +270,152 @@ def test_recheck_actions(
         f"/api/reminders/{reminder_id}/respond", json={"action": "visited"}, headers=_auth(user)
     )
     assert _body(visited)["data"]["status"] == "done"
+
+
+def test_recheck_planned_due_date_reschedules(
+    db_client: TestClient,
+    user: dict[str, Any],
+    run_db: RunDb,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """planned 带日期：写当日 09:00（与建单口径一致），并出现在那一天列表里。"""
+    _create_episode(db_client, user, monkeypatch, "clinic")
+    reminder_id = _episode_reminder_id(run_db)
+    target = (now_shanghai().date() + timedelta(days=30)).isoformat()
+
+    response = db_client.post(
+        f"/api/reminders/{reminder_id}/respond",
+        json={"action": "planned", "due_date": target},
+        headers=_auth(user),
+    )
+
+    assert response.status_code == 200, response.text
+    assert _body(response)["data"]["status"] == "pending"
+
+    # 落库为当日 09:00：列表读到的 due_at 就是同一列
+    moved = _recheck_listing(db_client, user, target)
+    assert moved["id"] == reminder_id
+    assert moved["due_at"] == f"{target} 09:00:00"
+
+
+def test_recheck_planned_without_due_date_keeps_due_at(
+    db_client: TestClient,
+    user: dict[str, Any],
+    run_db: RunDb,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """旧行为不变：planned 不带日期只保留待办，不动 due_at。"""
+    _create_episode(db_client, user, monkeypatch, "clinic")
+    reminder_id = _episode_reminder_id(run_db)
+    day = _recheck_day()
+    before = _recheck_listing(db_client, user, day)["due_at"]
+
+    response = db_client.post(
+        f"/api/reminders/{reminder_id}/respond", json={"action": "planned"}, headers=_auth(user)
+    )
+
+    assert response.status_code == 200, response.text
+    assert _body(response)["data"]["status"] == "pending"
+    assert _recheck_listing(db_client, user, day)["due_at"] == before
+
+
+def test_recheck_due_date_out_of_range_rejected(
+    db_client: TestClient,
+    user: dict[str, Any],
+    run_db: RunDb,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """过去、超一年、非真实日期都拒，且不落库。"""
+    _create_episode(db_client, user, monkeypatch, "clinic")
+    reminder_id = _episode_reminder_id(run_db)
+    day = _recheck_day()
+    before = _recheck_listing(db_client, user, day)["due_at"]
+    today = now_shanghai().date()
+
+    for due_date in (
+        (today - timedelta(days=1)).isoformat(),
+        (today + timedelta(days=366)).isoformat(),
+        "2026-02-30",
+        "下周一",
+    ):
+        response = db_client.post(
+            f"/api/reminders/{reminder_id}/respond",
+            json={"action": "planned", "due_date": due_date},
+            headers=_auth(user),
+        )
+        assert response.status_code == 400, due_date
+        assert _body(response)["code"] == 400
+
+    assert _recheck_listing(db_client, user, day)["due_at"] == before
+
+
+def test_recheck_due_date_blank_rejected(
+    db_client: TestClient,
+    user: dict[str, Any],
+    run_db: RunDb,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """空串和纯空白是客户端 bug，不能当没传：要 400，且不改期。"""
+    _create_episode(db_client, user, monkeypatch, "clinic")
+    reminder_id = _episode_reminder_id(run_db)
+    day = _recheck_day()
+    before = _recheck_listing(db_client, user, day)["due_at"]
+
+    for due_date in ("", "   "):
+        response = db_client.post(
+            f"/api/reminders/{reminder_id}/respond",
+            json={"action": "planned", "due_date": due_date},
+            headers=_auth(user),
+        )
+        assert response.status_code == 400, due_date
+        assert _body(response)["code"] == 400
+
+    assert _recheck_listing(db_client, user, day)["due_at"] == before
+
+
+def test_recheck_due_date_only_for_planned(
+    db_client: TestClient,
+    user: dict[str, Any],
+    run_db: RunDb,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """visited / improved 不接受改期，提醒保持待处理。"""
+    _create_episode(db_client, user, monkeypatch, "clinic")
+    reminder_id = _episode_reminder_id(run_db)
+    due_date = _recheck_day()
+    target = (now_shanghai().date() + timedelta(days=7)).isoformat()
+
+    for action in ("visited", "improved"):
+        response = db_client.post(
+            f"/api/reminders/{reminder_id}/respond",
+            json={"action": action, "due_date": target},
+            headers=_auth(user),
+        )
+        assert response.status_code == 400, action
+        assert _body(response)["code"] == 400
+
+    assert _recheck_listing(db_client, user, due_date)["status"] == "pending"
+
+
+def test_recheck_reschedule_ownership(
+    db_client: TestClient,
+    user: dict[str, Any],
+    run_db: RunDb,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    other = _register(db_client, "13800000002")
+    _create_episode(db_client, user, monkeypatch, "clinic")
+    reminder_id = _episode_reminder_id(run_db)
+    target = (now_shanghai().date() + timedelta(days=30)).isoformat()
+
+    response = db_client.post(
+        f"/api/reminders/{reminder_id}/respond",
+        json={"action": "planned", "due_date": target},
+        headers=_auth(other),
+    )
+
+    assert response.status_code == 404
+    assert _body(response)["code"] == 3004
 
 
 def test_reminder_ownership(db_client: TestClient, user: dict[str, Any], run_db: RunDb) -> None:

@@ -22,7 +22,7 @@ type Route = { path: string }
 type ArchiveRouter = { beforeEach: (guard: (to: Route, from: Route) => boolean | Promise<boolean>) => () => void }
 let removeGuard: (() => void) | undefined
 function beforeUnload(event: BeforeUnloadEvent) {
-  if (!workspace.value?.hasUnsavedCase()) return
+  if (!workspace.value?.hasUnsaved()) return
   event.preventDefault()
   event.returnValue = ''
 }
@@ -30,7 +30,7 @@ onMounted(() => {
   const router = (getApp() as unknown as { $router?: ArchiveRouter }).$router
   removeGuard = router?.beforeEach((to, from) => {
     if (from.path !== '/pages/health-records/index' || to.path === from.path || to.path === '/pages/privacy/index') return true
-    return workspace.value?.confirmCaseLeave() ?? true
+    return workspace.value?.confirmLeave() ?? true
   })
   window.addEventListener('beforeunload', beforeUnload)
 })
@@ -42,8 +42,8 @@ onUnmounted(() => {
 
 // #ifdef MP-WEIXIN
 // WeChat handles native Back outside the workspace navigation handlers.
-watch(() => workspace.value?.hasUnsavedCase() ?? false, (dirty) => {
-  if (dirty) uni.enableAlertBeforeUnload?.({ message: '放弃未保存的病例修改？' })
+watch(() => workspace.value?.hasUnsaved() ?? false, (dirty) => {
+  if (dirty) uni.enableAlertBeforeUnload?.({ message: '放弃未保存的修改？' })
   else uni.disableAlertBeforeUnload?.()
 }, { flush: 'sync' })
 // #endif
