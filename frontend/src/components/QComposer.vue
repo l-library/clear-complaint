@@ -27,7 +27,7 @@
         </button>
       </view>
     </view>
-    <text v-if="tooLong || error" class="input-error" role="alert">{{ tooLong ? CONSULTATION_TOO_LONG : error }}</text>
+    <text v-if="tooLong || error" class="input-error" role="alert" aria-live="assertive">{{ tooLong ? CONSULTATION_TOO_LONG : error }}</text>
   </view>
 </template>
 

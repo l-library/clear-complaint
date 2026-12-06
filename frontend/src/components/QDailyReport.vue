@@ -18,8 +18,8 @@
       <button role="button" tabindex="0" @keydown="activateButton" class="live-primary" @click="workspace.accountOpen = true">登录账户</button>
     </view>
     <template v-else>
-      <text v-if="error" class="live-error" role="alert">{{ error }}</text>
-      <text v-if="loading" class="live-muted" role="status">正在读取{{ selectedDateLabel }}的小结…</text>
+      <text v-if="error" class="live-error" role="alert" aria-live="assertive">{{ error }}</text>
+      <text v-if="loading" class="live-muted" role="status" aria-live="polite">正在读取{{ selectedDateLabel }}的小结…</text>
 
       <view v-if="state === 'ready' && report?.summary" class="live-card">
         <text class="live-muted daily-meta">{{ meta }}</text>

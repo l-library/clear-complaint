@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import vm from 'node:vm'
 
@@ -7,15 +7,18 @@ const require = createRequire(import.meta.url)
 const ts = require('typescript'), vue = require('vue'), pinia = require('pinia')
 const { parse, compileScript } = require('vue/compiler-sfc')
 const src = new URL('../src/', import.meta.url)
-function h5(source) {
+function platform(source, target) {
   const flags = [true]
   return source.split('\n').filter((line) => {
     const match = line.match(/(?:\/\/|<!--)\s*#(ifdef|ifndef)\s+(\S+)/)
-    if (match) { flags.push(flags[flags.length - 1] && (match[2] === 'H5' ? match[1] === 'ifdef' : match[1] === 'ifndef')); return false }
+    if (match) { flags.push(flags[flags.length - 1] && (match[2] === target ? match[1] === 'ifdef' : match[1] === 'ifndef')); return false }
     if (/#endif/.test(line)) { flags.pop(); return false }
     return flags[flags.length - 1]
   }).join('\n')
 }
+function h5(source) { return platform(source, 'H5') }
+// MP 预处理会整段丢掉 #ifdef H5：按同一行级规则过滤源码，确认入口不残留。
+function mp(source) { return platform(source, 'MP-WEIXIN') }
 function loader(overrides = {}, globals = {}) {
   const cache = new Map()
   function load(name) {
@@ -559,16 +562,6 @@ assert.equal(caseTab.total.value, 1)
 assert.equal(caseTab.detailId.value, 73)
 
 // —— 病例结构化预填：只填空字段、5001 码点拦截、6001 文案、迟到响应丢弃 ——
-// MP 预处理会整段丢掉 #ifdef H5：按同一行级规则过滤源码（本文件只用 H5 条件），确认入口不残留。
-function mp(source) {
-  const flags = [true]
-  return source.split('\n').filter((line) => {
-    const match = line.match(/(?:\/\/|<!--)\s*#(ifdef|ifndef)\s+H5\b/)
-    if (match) { flags.push(flags[flags.length - 1] && match[1] === 'ifndef'); return false }
-    if (/#endif/.test(line)) { flags.pop(); return false }
-    return flags[flags.length - 1]
-  }).join('\n')
-}
 const caseSource = readFileSync(new URL('components/QArchiveCases.vue', src), 'utf8')
 assert.doesNotMatch(caseSource, /'未填写'/, 'An empty case field renders nothing instead of a placeholder')
 assert.match(h5(caseSource), /<QCasePrefill @filled="applyPrefill" \/>/, 'H5 编辑表单带预填入口')
@@ -1004,6 +997,11 @@ assert.match(accountSource, /删除数据与注销/, 'The danger action reads as
 assert.match(accountSource, /免责声明/, 'The disclaimer entry is reachable from the account panel')
 assert.match(accountSource, /v-if="error" class="live-error"/, 'The account panel shows only its own errors')
 assert.match(accountSource, /:start="earliestBirth" :end="today"/, 'The birth picker starts at 1900 instead of the uni-h5 default 150 years back')
+assert.match(accountSource, /notice\.value = `有效期至 \$\{result\.expires_at\}，只能下载一次`/, 'The export notice says the link works only once')
+assert.match(accountSource, /<a v-if="downloadUrl" class="download-link" :href="downloadUrl"/, 'H5 keeps the direct download link')
+assert.match(mp(readFileSync(new URL('components/QAccountPanel.vue', src), 'utf8')), /<button v-if="downloadUrl" class="live-link" @click="copyDownload">复制下载地址<\/button>/, 'The mini program offers a copy action instead of a bare link')
+assert.doesNotMatch(mp(readFileSync(new URL('components/QAccountPanel.vue', src), 'utf8')), /<a /, 'The mini program side has no anchor element to tap')
+assert.doesNotMatch(mp(readFileSync(new URL('components/QAccountPanel.vue', src), 'utf8')), /window\.|document\./, 'The mini program side never touches a DOM API')
 const late = setup()
 await late.store.initialize()
 late.delay()
@@ -1624,6 +1622,29 @@ assert.equal(abandoned.store.episodeId, null)
 assert.equal(abandoned.store.pendingQuestion, null)
 abandoned.stop()
 
+// 读屏播报：阶段文本优先，其次通知，最后是保存结果；正文不参与播报
+const announce = setup('pages/chat/index', { slowCreate: true })
+await announce.store.initialize()
+assert.equal(announce.store.announcement, '', 'Nothing is announced before a run starts')
+announce.store.draft = 'SYNTHETIC ANNOUNCE'
+announce.store.sendMessage()
+await settle()
+assert.equal(announce.store.stage, 'SYNTHETIC stage')
+assert.equal(announce.store.announcement, 'SYNTHETIC stage', 'The stage text wins while a run is open')
+assert.equal(announce.store.streamActive, true, 'An open stream drives aria-busy')
+announce.store.notice = { kind: 'synthetic', text: 'SYNTHETIC NOTICE' }
+assert.equal(announce.store.announcement, 'SYNTHETIC stage', 'A notice never replaces an active stage')
+announce.store.stage = ''
+assert.equal(announce.store.announcement, 'SYNTHETIC NOTICE', 'The notice is announced once the stage clears')
+announce.store.notice = null
+assert.equal(announce.store.announcement, '', 'An empty notice falls back to nothing')
+announce.releaseSlow()
+await settle()
+announce.store.detail = savedDetail
+assert.equal(announce.store.saved, true)
+assert.equal(announce.store.announcement, '已保存至健康档案', 'A saved episode is announced once nothing else speaks')
+announce.stop()
+
 // 清空→重建→可发送：清空后不重建已删数据，重建入口把光标落到基础资料表单，保存后能重新开始问诊
 const panelCalls = { cleared: 0, profile: [] }
 const rebuildAuth = vue.reactive({ user: { id: 1, phone: 'SYNTHETIC' }, isLoggedIn: true, loading: false, updateProfileComplete() {}, clearLocalSession() {}, logout: async () => {} })
@@ -1699,7 +1720,21 @@ assert.match(shellSource, /class="workspace-main" role="main"/, 'The workspace v
 assert.equal(shellSource.match(/role="navigation"/g).length, 2, 'The sidebar and the mobile bar are both navigation')
 assert.match(shellSource, /class="sidebar" role="navigation"/, 'The sidebar is navigation')
 assert.match(shellSource, /class="mobile-nav" role="navigation" aria-label="主要导航"/, 'The mobile bar keeps its name')
-assert.match(shellSource, /<text role="status">\{\{ savedLine \}\}<\/text>/, 'The saved line is announced as a status update')
+assert.match(shellSource, /<text role="status" aria-live="polite">\{\{ savedLine \}\}<\/text>/, 'The saved line is announced as a status update')
+// 常驻播报区：不在任何 v-if 里，属性写死，正文不逐字播报
+const liveRegion = shellSource.match(/<view[^>]*class="sr-only"[^>]*>/)[0]
+assert.match(liveRegion, /aria-live="polite" aria-atomic="true"/, 'The announcement region is polite and atomic')
+assert.doesNotMatch(liveRegion, /v-if|v-show|v-for/, 'The announcement region is always present, never gated')
+assert.match(shellSource, /<view class="sr-only"[^>]*>\{\{ store\.announcement \}\}<\/view>/, 'The region renders the store announcement')
+assert.match(shellSource, /class="messages-scroll"[^>]*:aria-busy="store\.streamActive \? 'true' : 'false'"/, 'The transcript marks itself busy while a stream is open')
+// 所有已有的 status/alert 节点都带上对应的 aria-live
+for (const file of readdirSync(new URL('components/', src)).filter((name) => name.endsWith('.vue'))) {
+  const source = h5(readFileSync(new URL(`components/${file}`, src), 'utf8'))
+  for (const node of source.match(/<[a-z-]+[^>]*role="(?:status|alert)"[^>]*>/g) ?? []) {
+    const ready = node.includes('role="alert"') ? /aria-live="assertive"/ : /aria-live="polite"/
+    assert.match(node, ready, `${file}: ${node.trim()} must declare its aria-live`)
+  }
+}
 assert.equal(shellSource.match(/role="heading" aria-level="1"/g).length, 2, 'Each view title is a level-one heading')
 for (const view of ['QLiveArchive', 'QLivePlans', 'QDailyReport']) {
   assert.match(h5(readFileSync(new URL(`components/${view}.vue`, src), 'utf8')), /class="live-title" role="heading" aria-level="1"/, `${view} marks its title as a level-one heading`)
@@ -1707,7 +1742,7 @@ for (const view of ['QLiveArchive', 'QLivePlans', 'QDailyReport']) {
 assert.match(h5(readFileSync(new URL('pages/privacy/index.vue', src), 'utf8')), /class="live-title" role="heading" aria-level="1"/, 'The policy page marks its title as a level-one heading')
 const shellStubs = {}
 for (const name of ['QIcon', 'QBrandMark', 'QComposer', 'QHealthArchive', 'QHealthPlans', 'QDailyReport', 'QAccountPanel', 'QEpisodeReview', 'QSystemEvaluation', 'QConsultationFlow', 'QMessageTransition']) shellStubs[`@/components/${name}.vue`] = { default: { render: () => null } }
-const shellView = (patch) => vue.reactive({ screen: 'landing', activeTab: 'chat', auth: { isLoggedIn: false, user: null }, draft: '', messages: [], pending: false, error: '', saved: false, activeConversation: null, recentConversations: [], accountOpen: false, stage: '', result: null, detail: null, followUpReminder: null, noConclusionText: '', ...patch })
+const shellView = (patch) => vue.reactive({ screen: 'landing', activeTab: 'chat', auth: { isLoggedIn: false, user: null }, draft: '', messages: [], pending: false, error: '', saved: false, activeConversation: null, recentConversations: [], accountOpen: false, stage: '', result: null, detail: null, followUpReminder: null, noConclusionText: '', announcement: '', streamActive: false, ...patch })
 const renderShell = (patch) => renderComponent('QWorkspace', {}, { ...shellStubs, pinia: { ...pinia, storeToRefs: vue.toRefs }, '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => shellView(patch) } })
 const landingGuest = await renderShell({ screen: 'landing' })
 assert.equal(landingGuest.match(/role="main"/g).length, 1, 'The landing view renders a single main landmark')
@@ -1720,6 +1755,12 @@ assert.equal(workspaceChat.match(/role="main"/g).length, 1, 'The workspace rende
 assert.equal(workspaceChat.match(/role="navigation"/g).length, 2, 'The workspace offers the sidebar and the mobile bar')
 assert.equal(workspaceChat.match(/aria-level="1"/g).length, 1, 'The workspace has one level-one heading')
 assert.doesNotMatch(workspaceChat, /你好，我是/, 'The landing copy never renders next to the workspace')
+const syntheticThread = [{ id: 1, role: 'user', content: 'SYNTHETIC THREAD' }]
+const idleShell = await renderShell({ screen: 'workspace', activeTab: 'chat', auth: { isLoggedIn: true, user: { id: 1 } }, messages: syntheticThread, announcement: 'SYNTHETIC ANNOUNCEMENT' })
+assert.match(idleShell, /class="sr-only" aria-live="polite" aria-atomic="true">SYNTHETIC ANNOUNCEMENT</, 'The rendered shell publishes the announcement text')
+assert.match(idleShell, /aria-busy="false"/, 'An idle transcript is not busy')
+assert.match(await renderShell({ screen: 'landing', announcement: 'SYNTHETIC ANNOUNCEMENT' }), /class="sr-only" aria-live="polite" aria-atomic="true">SYNTHETIC ANNOUNCEMENT</, 'The landing view keeps the same always-on region')
+assert.match(await renderShell({ screen: 'workspace', activeTab: 'chat', auth: { isLoggedIn: true, user: { id: 1 } }, messages: syntheticThread, streamActive: true }), /aria-busy="true"/, 'An open stream marks the transcript busy')
 
 // 城市入口进 Tab 序列；生日/性别由 uni 的 picker 包住，触发 view 用同一手法（既往/过敏仍按现状，见批次报告）
 assert.match(citySource, /<view class="live-select" tabindex="0" role="button" aria-haspopup="listbox" @keydown="activateButton">/, 'The city trigger is a focusable button that opens a listbox')
@@ -1729,6 +1770,10 @@ assert.match(accountSource, /<picker :range="sexLabels"[^>]*><view class="live-s
 assert.match(vitalSource, /<text>血压 \{\{ point\.systolic \}\}\/\{\{ point\.diastolic \}\} mmHg<\/text>/, 'The blood-pressure trend names its type')
 assert.match(vitalSource, /<text>体重 \{\{ point\.weight_kg \}\} kg<\/text>/, 'The weight trend names its type')
 assert.match(vitalSource, /<text>分诊 \{\{ triageLabel\(point\.triage\) \}\}<\/text>/, 'The triage trend names its type')
+// 统计口径写在标签上：90 天计数含未完成问诊，趋势只画已归档问诊
+assert.match(vitalSource, /<text class="live-muted">近 90 天问诊记录（含未完成）<\/text>/, 'The 90-day count says it includes unfinished records')
+assert.match(vitalSource, /<text class="live-subtitle">近 \{\{ trendDays\[trendDayIndex\] \}\} 天已归档问诊<\/text>/, 'The trend title names archived visits only')
+assert.match(vitalSource, /<view v-else-if="loading" class="live-muted" role="status" aria-live="polite">正在读取档案概要…<\/view>/, 'An empty overview while loading says it is reading instead of rendering a blank card')
 // 按钮文字必须是被插入那句话的简称：用同一串字，标题承诺的动作不能超出“只填不发送”
 const inOrder = (needle, haystack) => { let at = 0; for (const char of needle) { at = haystack.indexOf(char, at); if (at < 0) return false; at += 1 } return true }
 const promptChips = [...shellSource.matchAll(/\{ title: '([^']+)', content: '([^']+)' \}/g)]
@@ -1751,4 +1796,4 @@ assert.match(accountSource, /<label id="account-phone-label" class="live-label" 
 assert.match(accountSource, /<label id="account-password-label" class="live-label password-label" for="account-password">密码<\/label>/, 'The password label carries the id the control will point at')
 assert.match(accountSource, /setAttribute\('aria-labelledby', `\$\{wrapper\.id\}-label`\)/, 'H5 injects the label name onto the inner control')
 
-console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion, supplement-failed and revision-updated cards, history turn replay, honest composer copy, code-point limits, failed-episode recovery, unrecorded answers, slow-stream late events, cleared-account rebuild, evidence sections and disclaimer page, draft-keeping login, archive filters and pagination, case forms and account isolation, case prefill merge and late-response isolation, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade, system evaluation toggle, landmarks, heading levels, the logged-out save hint, masked phone, keyboard-openable city, birthday and sex pickers, and the type words on the trend rows.')
+console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion, supplement-failed and revision-updated cards, history turn replay, honest composer copy, code-point limits, failed-episode recovery, unrecorded answers, slow-stream late events, cleared-account rebuild, evidence sections and disclaimer page, draft-keeping login, archive filters and pagination, case forms and account isolation, case prefill merge and late-response isolation, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade, system evaluation toggle, landmarks, heading levels, the logged-out save hint, masked phone, keyboard-openable city, birthday and sex pickers, the type words on the trend rows, the one-time export notice and the mini-program copy path, the 90-day and archived-visit labels, the empty overview placeholder, and the always-on announcement region with its aria-busy transcript.')
