@@ -1,11 +1,12 @@
 <template>
   <view class="live-page live-ui">
-    <view class="live-heading"><view><text class="live-eyebrow">清诉 · 档案</text><text class="live-title">健康档案</text></view><button role="button" tabindex="0" @keydown="activateButton" class="live-secondary" :disabled="loading" @click="load">刷新记录</button></view>
+    <view class="live-heading"><view><text class="live-eyebrow">清诉 · 档案</text><text class="live-title">健康档案</text></view><button role="button" tabindex="0" @keydown="activateButton" v-if="active !== 'cases'" class="live-secondary" :disabled="loading" @click="load">刷新记录</button></view>
     <view v-if="!auth.isLoggedIn" class="live-card live-blank"><QIcon name="file" /><text>登录后查看自己的健康记录</text><button role="button" tabindex="0" @keydown="activateButton" class="live-primary" @click="workspace.accountOpen = true">登录账户</button></view>
     <template v-else>
       <view class="live-card"><view class="live-row"><text class="live-subtitle">{{ workspace.profile.name }}</text></view><view v-if="overview" class="overview-grid"><view><text class="live-muted">身高 / 体重</text><text>{{ overview.vitals.latest_height_cm ?? '—' }} cm / {{ overview.vitals.latest_weight_kg ?? '—' }} kg</text></view><view><text class="live-muted">最近血压</text><text>{{ overview.vitals.latest_bp ? `${overview.vitals.latest_bp.systolic}/${overview.vitals.latest_bp.diastolic} mmHg` : '暂无记录' }}</text></view><view><text class="live-muted">BMI</text><text>{{ overview.vitals.bmi ?? '—' }}</text></view><view><text class="live-muted">近 90 天问诊</text><text>{{ overview.trend_summary.episodes_90d }}</text></view></view></view>
-      <view class="live-tabs" role="tablist" aria-label="档案类型"><button v-for="tab in tabs" :key="tab.id" role="tab" tabindex="0" @keydown="activateButton" :aria-selected="active === tab.id" :class="{ active: active === tab.id }" @click="active = tab.id">{{ tab.title }}</button></view>
-      <text v-if="error" class="live-error" role="alert">{{ error }}</text><text v-if="loading" class="live-muted" role="status">正在读取健康记录…</text>
+      <view class="live-tabs" role="tablist" aria-label="档案类型"><button v-for="tab in tabs" :key="tab.id" role="tab" tabindex="0" @keydown="activateButton" :aria-selected="active === tab.id" :class="{ active: active === tab.id }" @click="selectTab(tab.id)">{{ tab.title }}</button></view>
+      <text v-if="error && active !== 'cases'" class="live-error" role="alert">{{ error }}</text><text v-if="loading && active !== 'cases'" class="live-muted" role="status">正在读取健康记录…</text>
+      <QArchiveCases v-if="active === 'cases'" ref="caseArchive" />
       <view v-if="active === 'episodes'" class="live-card">
         <view class="record-filters" aria-label="问诊筛选">
           <view><text class="live-label">问诊状态</text><picker :range="episodeStatusLabels" :value="episodeStatusIndex" @change="episodeStatusIndex = Number($event.detail.value); load()"><view class="live-select">{{ episodeStatusLabels[episodeStatusIndex] }}</view></picker></view>
@@ -44,6 +45,7 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref, watch } from 'vue'
 import QIcon from '@/components/QIcon.vue'
+import QArchiveCases from '@/components/QArchiveCases.vue'
 import { activateButton } from '@/components/buttonKeyboard'
 import { useLiveWorkspaceStore } from '@/stores/liveWorkspace'
 import { getArchiveOverview, getArchiveTrend, type ArchiveOverview, type ArchiveTrend, type VitalRecord } from '@/api/archive'
@@ -52,8 +54,15 @@ import { listVitals, saveVital, deleteVital, deleteMedication, type VitalInput }
 import { deleteEpisode, listEpisodes, type EpisodeSummary } from '@/api/episodes'
 defineEmits<{ (e: 'open-conversation', id: string): void }>()
 const workspace = useLiveWorkspaceStore(), auth = workspace.auth
-const tabs = [{ id: 'episodes', title: '问诊记录' }, { id: 'vitals', title: '体征' }, { id: 'medications', title: '用药记录' }, { id: 'trend', title: '趋势' }]
+const tabs = [{ id: 'episodes', title: '问诊记录' }, { id: 'cases', title: '病例' }, { id: 'vitals', title: '体征' }, { id: 'medications', title: '用药记录' }, { id: 'trend', title: '趋势' }]
 const active = ref('episodes'), loading = ref(false), busy = ref(false), error = ref('')
+const caseArchive = ref<InstanceType<typeof QArchiveCases> | null>(null)
+async function confirmCaseLeave() { return await caseArchive.value?.confirmLeave() ?? true }
+function hasUnsavedCase() { return caseArchive.value?.hasUnsaved() ?? false }
+async function selectTab(tab: string) {
+  if (tab !== active.value && (active.value !== 'cases' || await confirmCaseLeave())) active.value = tab
+}
+defineExpose({ confirmCaseLeave, hasUnsavedCase })
 const overview = ref<ArchiveOverview | null>(null), trend = ref<ArchiveTrend | null>(null), vitals = ref<VitalRecord[]>([]), medications = ref<Medication[]>([])
 const vitalPage = ref(1), vitalTotal = ref(0), vitalOpen = ref(false), vitalId = ref<number | undefined>(), vitalEditKind = ref<VitalRecord['kind']>(), medicationOpen = ref(false), medicationId = ref<number | undefined>()
 const episodes = ref<EpisodeSummary[]>([]), episodePage = ref(1), episodeTotal = ref(0)

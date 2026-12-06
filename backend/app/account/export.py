@@ -21,7 +21,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.account.models import Consent, ExportToken, Profile, User
-from app.archive.models import Medication, MedicationPlan, Vital
+from app.archive.models import CaseRecord, Medication, MedicationPlan, Vital
 from app.common.clock import format_shanghai, now_shanghai
 from app.common.codes import ErrorCode
 from app.common.errors import BizException
@@ -39,6 +39,7 @@ _EXPORT_KEYS = (
     "profile",
     "consent",
     "vitals",
+    "cases",
     "medications",
     "medication_plans",
     "episodes",
@@ -74,6 +75,9 @@ async def _collect(session: AsyncSession, user: User) -> dict[str, Any]:
         )
         .scalars()
         .all()
+    )
+    cases = await session.scalars(
+        select(CaseRecord).where(CaseRecord.user_id == user.id).order_by(CaseRecord.id.asc())
     )
     medications = (
         (
@@ -178,6 +182,22 @@ async def _collect(session: AsyncSession, user: User) -> dict[str, Any]:
             if consent is not None
             else None
         ),
+        "cases": [
+            {
+                "id": row.id,
+                "visit_date": row.visit_date.isoformat() if row.visit_date else None,
+                "institution": row.institution,
+                "department": row.department,
+                "chief_complaint": row.chief_complaint,
+                "medical_history": row.medical_history,
+                "examinations": row.examinations,
+                "original_diagnosis": row.original_diagnosis,
+                "original_management": row.original_management,
+                "created_at": _ts(row.created_at),
+                "updated_at": _ts(row.updated_at),
+            }
+            for row in cases
+        ],
         "vitals": [
             {
                 "id": row.id,

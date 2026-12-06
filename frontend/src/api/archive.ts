@@ -96,3 +96,41 @@ export function respondReminder(
     auth: true,
   })
 }
+
+export interface CaseInput {
+  visit_date: string | null
+  institution: string | null
+  department: string | null
+  chief_complaint: string | null
+  medical_history: string | null
+  examinations: string | null
+  original_diagnosis: string | null
+  original_management: string | null
+}
+
+export interface CaseRecord extends CaseInput {
+  id: number
+  created_at: string
+  updated_at: string
+}
+
+interface CasePage {
+  records: CaseRecord[]
+  total: number
+  page: number
+  size: number
+}
+
+export function listCases(page = 1): Promise<CasePage> {
+  return request(`/archive/cases?page=${page}`, { auth: true })
+}
+
+export function saveCase(payload: CaseInput, id?: number): Promise<CaseRecord> {
+  return request(id === undefined ? '/archive/cases' : `/archive/cases/${id}`, {
+    method: id === undefined ? 'POST' : 'PUT', data: payload, auth: true,
+  })
+}
+
+export function deleteCase(id: number): Promise<null> {
+  return request(`/archive/cases/${id}`, { method: 'DELETE', auth: true })
+}

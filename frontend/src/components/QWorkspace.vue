@@ -87,7 +87,7 @@
         </view>
         <view v-if="historyOpen" class="history-menu"><text class="recent-heading">最近对话</text><button role="button" tabindex="0" @keydown="activateButton" v-for="item in recentConversations" :key="item.id" class="recent-conversation" @click="openConversation(item.id); historyOpen = false"><QIcon name="chat" /><view><text class="recent-title">{{ item.title }}</text><text class="recent-kind">问诊</text></view></button><button role="button" tabindex="0" @keydown="activateButton" class="history-new" @click="requestNewConversation(); historyOpen = false">＋ 新建问诊</button></view>
         <view class="workspace-content">
-          <view v-show="activeTab === 'archive'" class="workspace-pane"><QHealthArchive @open-conversation="openConversation" /></view>
+          <view v-show="activeTab === 'archive'" class="workspace-pane"><QHealthArchive ref="healthArchive" @open-conversation="openConversation" /></view>
           <view v-show="activeTab === 'plans'" class="workspace-pane"><QHealthPlans @open-followup="openFollowUp" @open-archive="navigate('archive')" /></view>
           <view v-show="activeTab === 'daily'" class="workspace-pane"><QDailyReport /></view>
           <view v-if="activeTab === 'chat' && !messages.length" class="empty-chat">
@@ -186,6 +186,10 @@ const menuOpen = ref(false)
 const sidebarExpanded = ref(false)
 const entryComposer = ref<InstanceType<typeof QComposer> | null>(null)
 const replyComposer = ref<InstanceType<typeof QComposer> | null>(null)
+const healthArchive = ref<InstanceType<typeof QHealthArchive> | null>(null)
+function hasUnsavedCase() { return healthArchive.value?.hasUnsavedCase() ?? false }
+async function confirmCaseLeave() { return await healthArchive.value?.confirmCaseLeave() ?? true }
+defineExpose({ hasUnsavedCase, confirmCaseLeave })
 const historyOpen = ref(false)
 const evaluationOpen = ref(false)
 const messageScrollTop = ref(0)
@@ -278,7 +282,8 @@ function choosePrompt(content: string) {
 }
 
 let navigating = false
-function navigate(tab: WorkspaceTab) {
+async function navigate(tab: WorkspaceTab) {
+  if (tab !== 'archive' && hasUnsavedCase() && !await confirmCaseLeave()) return
   store.openWorkspace(tab)
   const path = workspacePaths[tab]
   const query = tab === 'chat' && store.followUpReminder
@@ -297,21 +302,25 @@ function navigate(tab: WorkspaceTab) {
   }
 }
 
-function requestNewConversation() {
+async function requestNewConversation() {
+  if (hasUnsavedCase() && !await confirmCaseLeave()) return
   store.newConversation()
   navigate('chat')
 }
 
 async function openConversation(id: string) {
+  if (hasUnsavedCase() && !await confirmCaseLeave()) return
   if (await store.openConversation(id)) navigate('chat')
 }
 
-function openFollowUp(reminder: ReminderItem) {
+async function openFollowUp(reminder: ReminderItem) {
+  if (hasUnsavedCase() && !await confirmCaseLeave()) return
   store.startFollowUp(reminder)
   navigate('chat')
 }
 
-function goHome() {
+async function goHome() {
+  if (hasUnsavedCase() && !await confirmCaseLeave()) return
   screen.value = 'landing'
   uni.redirectTo({ url: '/pages/index/index' })
 }
