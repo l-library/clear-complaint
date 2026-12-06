@@ -57,9 +57,9 @@
           </view>
         </view>
         <view v-if="detailId === item.id" class="live-grid">
-          <view v-for="[key, label] in textFields" :key="key" class="live-full">
+          <view v-for="[label, value] in detailFields(item)" :key="label" class="live-full">
             <text class="live-label">{{ label }}</text>
-            <text class="live-preserve">{{ item[key] ?? '未填写' }}</text>
+            <text class="live-preserve">{{ value }}</text>
           </view>
         </view>
       </view>
@@ -104,6 +104,12 @@ const characterCount = computed(() => textFields.reduce((sum, [key]) => sum + Ar
 // 用户看不见的字符不算他手填的内容。
 // Match Python str.isspace() (including U+001C–U+001F) and Unicode category Cf.
 const caseContent = /[^\p{White_Space}\p{Cf}\u001c-\u001f]/u
+// 只看有值项：只填主诉的病例不该铺出六行空白。判空沿用上面保存校验的同一口径。
+function detailFields(item: CaseRecord) {
+  const rows: Array<readonly [string, string]> = []
+  for (const [key, label] of textFields) if (caseContent.test(item[key] ?? '')) rows.push([label, item[key] ?? ''])
+  return rows
+}
 const caseFields = ref<ComponentPublicInstance>()
 // #ifdef H5
 watch([caseFields, busy], ([fields]) => {

@@ -18,15 +18,15 @@
           <button role="button" tabindex="0" @keydown="activateButton" @click="navigate('daily'); menuOpen = false">每日小结</button>
         </view>
       </view>
-      <view class="landing-main">
+      <view class="landing-main" role="main">
         <view class="landing-intro">
           <QBrandMark class="hero-mark" animated />
-          <view class="landing-title">你好，我是<text class="name-accent">清诉</text>。</view>
+          <view class="landing-title" role="heading" aria-level="1">你好，我是<text class="name-accent">清诉</text>。</view>
           <text class="intro-copy">描述你的不适，<text class="strong">一起把情况说清楚。</text></text>
         </view>
         <view class="landing-composer">
           <QComposer v-model="draft" consultation label="今天有什么想告诉我？" placeholder="描述你的不适，或写下想了解的健康问题…" :error="error" :pending="pending" @send="handleSend" @open-archive="navigate('archive')" />
-          <view class="composer-footnote">
+          <view v-if="!store.auth.isLoggedIn" class="composer-footnote">
             <text>登录后可保存咨询记录</text>
           </view>
           <button role="button" tabindex="0" @keydown="activateButton" class="landing-daily-card" @click="navigate('daily')">
@@ -48,7 +48,7 @@
     </template>
 
     <template v-else>
-      <view class="sidebar" :class="{ 'sidebar-expanded': sidebarExpanded }">
+      <view class="sidebar" role="navigation" :class="{ 'sidebar-expanded': sidebarExpanded }">
         <button role="button" tabindex="0" @keydown="activateButton" v-if="sidebarExpanded" class="sidebar-logo" aria-label="返回首页" @click="goHome">
           <image src="/static/brand.svg" class="brand-mark" /><text v-if="sidebarExpanded" class="sidebar-brand">清诉</text>
         </button>
@@ -79,7 +79,7 @@
           <button role="button" tabindex="0" @keydown="activateButton" class="sidebar-person" aria-label="账户信息" @click="showProfile"><view class="patient-avatar"><QIcon name="user" /></view><view v-if="sidebarExpanded"><text class="patient-name">{{ store.profile.name }}</text><text class="patient-description">账户信息</text></view></button>
         </view>
       </view>
-      <view class="workspace-main">
+      <view class="workspace-main" role="main">
         <view v-if="activeTab === 'chat'" class="chat-mobile-toolbar"><button role="button" tabindex="0" @keydown="activateButton" class="mobile-home" aria-label="返回首页" @click="goHome"><image src="/static/brand.svg" /><text>清诉</text></button><view><button role="button" tabindex="0" @keydown="activateButton" class="icon-button" aria-label="新建问诊" @click="requestNewConversation"><QIcon name="plus" /></button><button role="button" tabindex="0" @keydown="activateButton" class="icon-button" aria-label="最近对话" :aria-expanded="historyOpen" @click="historyOpen = !historyOpen"><QIcon name="clock" /></button></view></view>
         <view v-if="activeTab !== 'chat'" class="workspace-header">
           <view class="breadcrumb"><text class="breadcrumb-brand">清诉</text><text class="slash">/</text><text>{{ pageTitle }}</text></view>
@@ -93,7 +93,7 @@
           <view v-if="activeTab === 'chat' && !messages.length" class="empty-chat">
             <view class="chat-welcome">
               <QBrandMark class="welcome-mark" animated />
-              <view class="welcome-title">今天，有什么想告诉我？</view>
+              <view class="welcome-title" role="heading" aria-level="1">今天，有什么想告诉我？</view>
             </view>
             <view class="chat-entry-composer">
               <button role="button" tabindex="0" @keydown="activateButton" class="record-connector" @click="navigate('archive')"><text>查看我的健康档案</text><QIcon name="arrow-right" /></button>
@@ -119,7 +119,7 @@
               </scroll-view>
               <view class="conversation-composer">
                 <view class="conversation-tools">
-                  <text>{{ savedLine }}</text>
+                  <text role="status">{{ savedLine }}</text>
                   <button v-if="saved && !isFollowUp" role="button" tabindex="0" @keydown="activateButton" class="conversation-daily-link" @click="navigate('daily')">查看今日小结</button>
                 </view>
                 <view v-if="isCompletedFollowUp" class="completed-conversation"><QIcon name="check" /><text>本次随访已完成，记录已归档。出现新的不适可以新建问诊。</text><button role="button" tabindex="0" @keydown="activateButton" @click="requestNewConversation">新建问诊</button></view>
@@ -151,12 +151,12 @@
           </view>
         </view>
       </view>
-      <view class="mobile-nav" aria-label="主要导航">
+      <view class="mobile-nav" role="navigation" aria-label="主要导航">
         <button role="button" tabindex="0" @keydown="activateButton" aria-label="账户信息" @click="showProfile"><QIcon name="user" /><text>账户</text></button>
         <button role="button" tabindex="0" @keydown="activateButton" v-for="tab in navigationTabs" :key="tab.id" :class="{ 'mobile-tab-active': activeTab === tab.id }" :aria-pressed="activeTab === tab.id" @click="navigate(tab.id)"><QIcon :name="tab.icon" /><text>{{ tab.title }}</text></button>
       </view>
     </template>
-    <view v-if="store.accountOpen" class="account-overlay" @click="store.accountOpen = false"><view class="context-column account-dialog" role="dialog" aria-modal="true" aria-label="账户信息" @click.stop @keydown="handleDialogKey"><button role="button" tabindex="0" @keydown="activateButton" class="icon-button account-close" aria-label="关闭账户信息" @click="store.accountOpen = false"><QIcon name="close" /></button><QAccountPanel /></view></view>
+    <view v-if="store.accountOpen" class="account-overlay" @click="store.closeAccount()"><view class="context-column account-dialog" role="dialog" aria-modal="true" aria-label="账户信息" @click.stop @keydown="handleDialogKey"><button role="button" tabindex="0" @keydown="activateButton" class="icon-button account-close" aria-label="关闭账户信息" @click="store.closeAccount()"><QIcon name="close" /></button><QAccountPanel /></view></view>
     <QMessageTransition ref="messageTransition" @complete="finishTransfer" />
     <QSystemEvaluation :open="evaluationOpen" @close="evaluationOpen = false" />
   </view>
@@ -236,10 +236,11 @@ interface ElementRect { left: number; top: number; width: number; height: number
 const messageTransition = ref<InstanceType<typeof QMessageTransition> | null>(null)
 const transferring = ref(false)
 const flyingMessageId = ref('')
+// 按钮文字是被插入输入框那句话的简称：点下去只填不发送，标题不能承诺别的动作
 const prompts = [
-  { title: '描述我的症状', content: '我想记录最近不适的变化。' },
-  { title: '整理就医问题', content: '我想整理一下最近的症状。' },
-  { title: '记录不适变化', content: '我想补充目前不适的情况。' },
+  { title: '记录最近不适的变化', content: '我想记录最近不适的变化。' },
+  { title: '整理最近的症状', content: '我想整理一下最近的症状。' },
+  { title: '补充目前不适的情况', content: '我想补充目前不适的情况。' },
 ]
 
 function measure(selector: string): Promise<ElementRect | null> {
@@ -356,7 +357,7 @@ function openPolicy(section: 'privacy' | 'sensitive' | 'disclaimer') {
 
 function handleDialogKey(event: KeyboardEvent) {
   // #ifdef H5
-  if (event.key === 'Escape') { store.accountOpen = false; event.preventDefault() }
+  if (event.key === 'Escape') { store.closeAccount(); event.preventDefault() }
   if (event.key !== 'Tab') return
   const controls = Array.from(document.querySelectorAll<HTMLElement>('.account-dialog [tabindex="0"], .account-dialog input, .account-dialog textarea, .account-dialog a[href]')).filter((element) => element.offsetParent !== null && !element.hasAttribute('disabled'))
   if (!controls.length) return
@@ -633,8 +634,8 @@ button:active { transform: scale(.97); }
   .wordmark .brand-mark { width: 28px; height: 25px; }
   .header-actions { gap: 5px; }
   .archive-link { display: none; }
-  .small-primary { min-height: 36px; padding: 0 14px; font-size: 12px; line-height: 36px; }
-  .icon-button { width: 34px; height: 36px; }
+  .small-primary { min-height: 44px; padding: 0 14px; font-size: 12px; line-height: 44px; }
+  .icon-button { width: 44px; height: 44px; }
   /* 110px 是桌面页脚留白；手机上页脚只有一行合规入口，收起后三份文档链接才落在首屏内 */
   .landing-main { padding-top: 8vh; padding-bottom: 70px; }
   .hero-mark { margin-bottom: 20px; }
@@ -646,6 +647,7 @@ button:active { transform: scale(.97); }
   .landing-daily-action { gap: 3px; }
   .landing-footer { left: 22px; right: 22px; bottom: calc(22px + env(safe-area-inset-bottom)); font-size: 10px; }
   .landing-compliance { gap: 4px 9px; }
+  .landing-compliance-link { min-height: 44px; padding: 0 8px; }
   .sidebar { display: none; }
   .chat-mobile-toolbar { display: flex; height: 60px; align-items: center; justify-content: space-between; gap: 10px; padding: 0 20px; }
   .chat-mobile-toolbar > view { display: flex; gap: 4px; }

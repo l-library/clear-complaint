@@ -1,6 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
+import { useProfileDraftStore } from '@/stores/profileDraft'
 import { getProfile, type Profile } from '@/api/profile'
 import { respondReminder, type ReminderItem, type ReminderResponseResult } from '@/api/archive'
 import { CONSULTATION_TEXT_LIMIT, CONSULTATION_TOO_LONG, consultationTextLength, trimConsultationText } from '@/stores/consultationText'
@@ -63,6 +64,8 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   let initialization: Promise<void> | null = null
   let lastRequest: { complaint: string; cityCode?: string; key: string } | null = null
   let submission: Submission | null = null
+  // 当前 error 是否只是这一次输入的提示；请求失败的错误不记进来，重试还要靠它。
+  let inputNotice = ''
   const saved = computed(() => Boolean(detail.value?.episode.saved_at))
   const reminderCreated = computed(() => Boolean(detail.value?.reminder_created))
   const result = computed(() => detail.value?.result ?? null)
@@ -81,7 +84,11 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   const activeConversation = computed(() => episodeId.value ? ({ id: String(episodeId.value), title: detail.value?.episode.complaint_text || messages.value.find((item) => item.role === 'user')?.content || '新的问诊' }) : null)
   const recentConversations = computed(() => history.value.map((item) => ({ id: String(item.id), title: item.complaint_excerpt })))
   const readyToSend = computed(() => auth.isLoggedIn && initialized.value && patientProfile.value && patientProfile.value.required_missing.length === 0)
-  function openWorkspace(tab: WorkspaceTab = 'chat') { screen.value = 'workspace'; activeTab.value = tab }
+  function openWorkspace(tab: WorkspaceTab = 'chat') {
+    clearInputNotice()
+    screen.value = 'workspace'
+    activeTab.value = tab
+  }
   function newConversation() {
     generation += 1; pending.value = false; messages.value = []; detail.value = null; episodeId.value = null
     pendingQuestion.value = null; answerText.value = ''; safety.value = null; notice.value = null; narrative.value = null
@@ -311,7 +318,8 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   function validateText(raw: string, empty: string) {
     const length = consultationTextLength(raw)
     if (!length || length > CONSULTATION_TEXT_LIMIT) {
-      error.value = length ? CONSULTATION_TOO_LONG : empty
+      inputNotice = length ? CONSULTATION_TOO_LONG : empty
+      error.value = inputNotice
       return false
     }
     return true
@@ -321,6 +329,14 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
     error.value = auth.isLoggedIn ? '请先完善出生日期与性别，并保存档案。' : '请先登录，再开始问诊。'
     accountOpen.value = true
     return false
+  }
+  // 账户面板由 QWorkspace 用 v-if 挂载，关闭即卸载组件，组件内的 watcher 会跟着被 dispose，
+  // 所以“关闭即结束这次表单会话”必须落在这个常驻 store 里，三条关闭路径都走这里。
+  function closeAccount() {
+    accountOpen.value = false
+    const draft = useProfileDraftStore()
+    draft.error = ''
+    draft.notice = ''
   }
   function createConversation(raw: string) {
     newConversation()
@@ -411,9 +427,13 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
     if (previous !== null && previous !== undefined) reset()
     if (auth.isLoggedIn) void initialize()
   })
+  // 输入提示跟着输入走：开始改字就撤掉，不会一直挂到下次发送；别的错误（含可重试的失败）不动
+  function clearInputNotice() { if (inputNotice && error.value === inputNotice) { error.value = ''; inputNotice = '' } }
+  watch(draft, clearInputNotice)
+  watch(answerText, clearInputNotice)
   return { auth, screen, activeTab, draft, messages, pending, error, stage, patientProfile, detail, result, episodeId,
     pendingQuestion, answerText, safety, narrative, notice, noConclusionText, streamActive, failed, waitingForDetail, canRetryCreate, recentFailedTurn, editingReplacement, replacementDraft, saved, reminderCreated, profile, activeConversation, recentConversations, history, historyTotal, historyPage,
-    accountOpen, initialized, readyToSend, selectedPlanTab,
+    accountOpen, initialized, readyToSend, selectedPlanTab, closeAccount,
     followUpReminder, followUpAnswers, followUpNote, followUpResponse, startFollowUp, submitFollowUp,
     initialize, loadHistory, openWorkspace, newConversation, openConversation, sendMessage, submitAnswer, retry, checkConversation, editReplacement, cancelReplacement, sendReplacement, reset }
 })
