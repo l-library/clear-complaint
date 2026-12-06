@@ -10,8 +10,16 @@ from unicodedata import category
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-SCHEMA_VERSION = "clear-complaint.record-prefill.workflow.v1"
-WORKFLOW_VERSION = "2026-12-06.record-prefill.4"
+# 版本闸门只放行这两对 (schema_version, workflow_version)，不按前缀或号段放开：v2 允许
+# value 被改写/纠错/归一化，v1 的 value 必须能在原文里切出来，证据规则不同，必须分流
+SCHEMA_VERSION_V1 = "clear-complaint.record-prefill.workflow.v1"
+WORKFLOW_VERSION_V1 = "2026-12-06.record-prefill.4"
+SCHEMA_VERSION_V2 = "clear-complaint.record-prefill.workflow.v2"
+WORKFLOW_VERSION_V2 = "2026-12-06.record-prefill.5"
+PREFILL_WORKFLOWS: dict[str, str] = {
+    SCHEMA_VERSION_V1: WORKFLOW_VERSION_V1,
+    SCHEMA_VERSION_V2: WORKFLOW_VERSION_V2,
+}
 MAX_RECORD_TEXT = 5000
 MAX_EVIDENCE = 8
 

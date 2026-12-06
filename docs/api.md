@@ -1172,7 +1172,7 @@ request.v2 新增唯一可选顶层字段 `observations`，由后端开关 `AGEN
 
 ## 18. 病例结构化预填
 
-工作流「门诊病例结构化预填-Issue108」（资源 ID `da3d1888-e37c-508d-b246-cc604d98ca2b`）是独立部署，URL 与 Key 都与第 17 节的文书整理工作流无关，两者不共享终态解析以外的任何逻辑。本节契约对应 issue #108 的 2026-12-06 平台交接，平台回显版本 `2026-12-06.record-prefill.4`。
+工作流「门诊病例结构化预填-Issue108」（资源 ID `da3d1888-e37c-508d-b246-cc604d98ca2b`）是独立部署，URL 与 Key 都与第 17 节的文书整理工作流无关，两者不共享终态解析以外的任何逻辑。本节契约对应 issue #108 的 2026-12-06 平台交接，后端按平台回显的 `schema_version` 分流，只接受两组配套版本：`clear-complaint.record-prefill.workflow.v1` + `2026-12-06.record-prefill.4`（v1）、`clear-complaint.record-prefill.workflow.v2` + `2026-12-06.record-prefill.5`（v2）。两组版本的 URL、Key、`inputs` 与八个字段名完全一致，差别只在 v2 允许 `value` 被改写、纠错、归一化，`evidence` 降为可选的回看锚点（见 18.2）。
 
 ### 18.1 `POST /api/record-prefill/generate`
 
@@ -1211,23 +1211,36 @@ request.v2 新增唯一可选顶层字段 `observations`，由后端开关 `AGEN
 
 `fields` 固定八项，键一律用项目字段名：平台侧的 `medical_institution` 映射为 `institution`，`original_treatment` 映射为 `original_management`，其余同名。每项形状为 `{"value": string|null, "quotes": [string]}`：
 
-- `value` 为 `null` 表示平台明确没提取到该字段，与「字段被丢」在 `dropped_fields` 里区分；
-- `quotes` 是支撑该值的原文片段，1–8 段，按平台给出的顺序保留，为空数组时 `value` 必为 `null`；前端按字面展示，要定位可用 `record_text.find(quote)`。
+- `value` 为 `null` 表示平台明确没提取到该字段，与「字段被丢」在 `dropped_fields` 里区分；v2 的 `value` 可以是改写、纠错或归一化后的文本，不要求是原文子串；
+- `quotes` 是可回看的原文片段，按平台给出的顺序保留：v1 为 1–8 段，且每段都必须撑得住该值；v2 为 0–8 段，没有可用锚点时为 `[]`，此时字段仍是有效预填，前端不显示来源。前端按字面展示，要定位可用 `record_text.find(quote)`。
 - 下发给前端的字段**没有** `start`/`end`：那两个下标是 Unicode 码点偏移，跨端容易按 UTF-16 错位，只用于后端校验，不对外暴露。
+
+`schema_version` 与 `workflow_version` 原样回显平台声明的配套版本（示例是 v1；v2 时分别为 `clear-complaint.record-prefill.workflow.v2` 与 `2026-12-06.record-prefill.5`）。
 
 `backend_validation_required` 恒为 `true`、`persisted` 恒为 `false`：本接口只做结构化预填，不落库、不改档案、不产生诊断结论；字段须由调用方核对后另行保存。
 
 ### 18.2 证据校验与 `dropped_fields`
 
-`dropped_fields` 按固定字段顺序列出被后端丢弃的字段名。任一字段的任一段证据不合法就只丢该字段（下发 `{"value": null, "quotes": []}`），其它字段照常返回，不会因为一个字段坏了清空整份结果；空数组表示八项都通过了校验。判为不合法的条件：
+`dropped_fields` 按固定字段顺序列出被后端丢弃的字段名。证据规则按平台回显的 `schema_version` 分流，两个版本的共同底线是：任一字段结构非法就只丢该字段（下发 `{"value": null, "quotes": []}`），其它字段照常返回，不会因为一个字段坏了清空整份结果；空数组表示八项都通过了校验。八项全被丢且正文非空时仍返回 `prefill_ready`，前端靠 `dropped_fields` 区分「平台没提取到」与「提取到了但校验拦下」，不要用 `value` 是否全空来判断。
 
-- `fields` 缺该键（平台没给）、该字段不是对象、缺 `value` 键；
-- `value` 不是字符串，或虽是字符串但全空白；
-- `evidence` 不是数组、段数为 0 或超过 8、某段不是对象；
+两个版本都判为不合法的结构问题：`fields` 缺该键（平台没给）、该字段不是对象、缺 `value` 键、`value` 不是字符串或虽是字符串但全空白或含孤立代理字符（无法序列化）。
+
+**v1** 还要求每段证据都能在原文里切出来，以下任一成立即丢该字段：
+
+- `evidence` 不是数组、段数不在 1–8、某段不是对象；
 - 某段的 `quote` 不是字符串；
 - `start`/`end` 不是整数（布尔值也拒绝，尽管它是 `int` 的子类）、不满足 `0 <= start < end <= len(record_text)`，或 `record_text[start:end] != quote`。
 
-不满足最后一条的证据一律丢弃，不做模糊匹配或重新对齐。八项全被丢且正文非空时仍返回 `prefill_ready`，前端靠 `dropped_fields` 区分「平台没提取到」与「提取到了但校验拦下」，不要用 `value` 是否全空来判断。
+**v2** 允许 `value` 被改写，锚点只影响 `quotes`：
+
+- `visit_date` 的 `value` 必须是真实存在的 ISO 日期（`YYYY-MM-DD`，`date.fromisoformat` 口径），不再由锚点兜住；格式或日历都不成立时丢该字段，锚点再合法也救不回；
+- 锚点逐条判定，某段锚点的 `quote` 不是字符串或为空串、`start`/`end` 不是整数（含布尔）、不满足 `0 <= start < end <= len(record_text)`、或 `record_text[start:end] != quote`，都只丢那一段，`value` 与字段都保留、也不进 `dropped_fields`；有效与无效锚点混排时只保留有效的；
+- 缺席 `evidence` 键与 `evidence: []` 都表示「没有锚点」，该字段保留且 `quotes` 为 `[]`；`evidence` 是其它类型（含显式 `null`）或段数超过 8 仍按上面的结构问题丢字段；
+- `value` 含 NUL 时整字段丢弃（无论锚点合不合法）：这个值会原样展示并可能进确认保存，不能等到保存那一步才发现（第 9 节对 NUL 返回 400）。
+
+不满足上述条件的证据一律丢弃，不做模糊匹配或重新对齐。只把真能绑定当前原文的锚点放进 `quotes`，因此前端不会拿到伪来源；`value` 是否切题属于语义问题，本接口不做也不声称做语义校验。
+
+本接口不限制 `value` 的长度（只有 `evidence` 段数上限 8）：长度约束属于确认保存，第 9 节对七个文本字段合计 5000 码点，超限返回 400。预填不做长度预检，也不截断 `value`。
 
 ### 18.3 错误与开关
 
@@ -1238,12 +1251,15 @@ request.v2 新增唯一可选顶层字段 `observations`，由后端开关 `AGEN
 | 开关关闭（默认） | 6001 | 503 |
 | 业务失败 `INVALID_RECORD_TEXT` | 6002 | 400 |
 | 业务失败 `INVALID_MODEL_OUTPUT` | 6003 | 502 |
-| 版本号不符、`responseContent` 非 JSON 或非对象、`status` 非法、业务 `failed` 缺 `error_code` 等协议级问题 | 4004 | 502 |
+| 无法识别的 `schema_version`（缺失、非字符串、不是 v1/v2） | 6003 | 502 |
+| 已知 `schema_version` 与 `workflow_version` 不配套、`responseContent` 非 JSON 或非对象、`status` 非法、业务 `failed` 缺 `error_code` 等协议级问题 | 4004 | 502 |
 | 业务失败 `MODEL_UNAVAILABLE` | 6004 | 503 |
 | 平台不可用 / 终态流不合规 | 4001 | 502 |
 | 超时（含 60 秒总预算） | 4002 | 504 |
 | 平台限流 | 4003 | 503 |
 
 平台有两条失败路径，后端分开处理：**业务失败**是成功终态里业务对象 `status=failed` + `error_code` 三选一，按上表映射成 6002/6003/6004，未知 `error_code` 视为协议不合规落到 4004/`AGENTARTS_DRAFT_INVALID`；**原生失败**（超时、限流、连接异常、SSE `error` 事件、非成功终态、坏 JSON）不承诺返回业务对象，直接映射到 4001/4002/4003。所有错误消息都是固定文案，不回显正文、上游错误文本或凭据。
+
+未知 `schema_version` 归 6003（输出不可用）而不是 4004：认不出 schema 就不知道这批字段该按哪套证据规则校验，猜版本会把 v2 的改写值按 v1 规则误杀；只有已知 schema 配错 `workflow_version` 才是版本对不上，按协议不合规处理。
 
 开关 `AGENTARTS_RECORD_PREFILL_ENABLED` 默认关闭，关闭时直接返回 6001，**不发起任何平台请求**，也不接受降级放行；上线前需注入 `AGENTARTS_RECORD_PREFILL_URL` 与 `AGENTARTS_RECORD_PREFILL_API_KEY`（与第 17 节的键各自独立）。单次调用总预算 60 秒，平台侧模型节点 45 秒、零重试；事件流累计上限 4 MB。
