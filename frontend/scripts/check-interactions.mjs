@@ -698,9 +698,14 @@ guardedWorkspace.store.openWorkspace('archive')
 await settle()
 let approveLeave = false, queriedLeave = 0
 let dirtyCase = true
+let approvePlansLeave = true, plansQueried = 0, dirtyPlans = false
 guardedWorkspace.component.healthArchive.value = {
-  hasUnsavedCase: () => dirtyCase,
-  confirmCaseLeave: async () => { queriedLeave += 1; if (approveLeave) dirtyCase = false; return approveLeave },
+  hasUnsaved: () => dirtyCase,
+  confirmLeave: async () => { queriedLeave += 1; if (approveLeave) dirtyCase = false; return approveLeave },
+}
+guardedWorkspace.component.healthPlans.value = {
+  hasUnsaved: () => dirtyPlans,
+  confirmLeave: async () => { plansQueried += 1; if (approvePlansLeave) dirtyPlans = false; return approvePlansLeave },
 }
 await guardedWorkspace.component.navigate('plans')
 await guardedWorkspace.component.requestNewConversation()
@@ -709,6 +714,11 @@ assert.equal(queriedLeave, 2)
 approveLeave = true
 await guardedWorkspace.component.navigate('plans')
 assert.equal(guardedWorkspace.store.activeTab, 'plans')
+dirtyCase = false; dirtyPlans = true; approvePlansLeave = false
+await guardedWorkspace.component.navigate('chat')
+assert.equal(guardedWorkspace.store.activeTab, 'plans', 'Leaving the plans pane with unsaved plan edits is refused too')
+assert.equal(plansQueried, 2)
+dirtyPlans = false
 guardedWorkspace.stop()
 
 const reviewProps = vue.reactive({ detail: { ...clone(detail), normalized: { symptom: ['SYNTHETIC SYMPTOM'], duration_text: 'unknown' }, self_attribution: 'SYNTHETIC ATTRIBUTION', gate: { red_flags: [{ rule_id: 'SYNTHETIC', name: 'SYNTHETIC FLAG' }], citations_verified: 0, citations_dropped: 2, clarify_rounds: 1 } }, pending: false })
@@ -1110,6 +1120,57 @@ assert.equal(requestedDays[6], '2027-01-03')
 assert.equal(week.reminders.value.length, 7)
 assert.equal(week.reminders.value[0].due_at, '2026-12-28 09:00:00')
 weekScope.stop()
+
+// 复查改期与计划表单离开守卫：改期先选日期再带 due_date 提交，成功提示并重拉；卡片带来源摘要
+const planWrites = [], planToasts = []
+let planModalTitle = '', planModalAnswer = false, planDue = '2026-12-28'
+const planModules = loader({
+  vue: { ...vue, onMounted() {} },
+  '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => ({ auth: { user: { id: 5 }, isLoggedIn: true }, activeTab: 'plans', selectedPlanTab: 'all', accountOpen: false }) },
+  '@/api/archive': {
+    getReminders: async (date) => ({ groups: { medication: [], followup: [], recheck: planDue === date ? [{ id: 77, kind: 'recheck', title: '复查：血压', due_at: `${planDue} 09:00:00`, status: 'pending', body: 'SYNTHETIC BODY', source_excerpt: '血压偏高两周' }] : [] } }),
+    respondReminder: async (...args) => { planWrites.push(args); if (args[1].action === 'planned' && args[1].due_date) planDue = args[1].due_date },
+  },
+  '@/api/health': { listSchedules: async () => ({ records: [] }), createSchedule: async (...args) => { planWrites.push(['create', ...args]) } },
+  '@/api/medications': { getMedications: async () => ({ records: [{ id: 3, name: 'SYNTHETIC DRUG', status: 'active' }] }) },
+}, { uni: { showToast: (options) => planToasts.push(options.title), showModal: (options) => { planModalTitle = options.title; options.success({ confirm: planModalAnswer }) } } })
+const planScope = vue.effectScope()
+const plans = planScope.run(() => planModules('@/components/QLivePlans.vue').default.setup({}, { expose() {} }))
+plans.day.value = planDue
+await plans.load()
+assert.match(plansSource, /v-if="reminder\.source_excerpt"[^>]*>来源问诊：/, 'A reminder with a source excerpt renders it, reminders without one render nothing')
+assert.equal(plans.filteredReminders.value[0].source_excerpt, '血压偏高两周')
+plans.planVisit(plans.filteredReminders.value[0])
+assert.equal(planWrites.length, 0, '计划就诊 only opens the date picker, it does not respond yet')
+const rescheduled = plans.planDeadline
+plans.planDate.value = rescheduled
+await plans.confirmPlan()
+await settle()
+assert.equal(JSON.stringify(planWrites.at(-1)), JSON.stringify([77, { action: 'planned', due_date: rescheduled }]), 'The reschedule carries the picked date as due_date')
+assert.equal(planToasts.at(-1), `已改到 ${rescheduled}`, 'The reschedule reports the new date')
+assert.equal(plans.planTarget.value, null)
+assert.equal(plans.reminders.value[0].due_at, `${rescheduled} 09:00:00`, 'The reloaded card shows the new date')
+
+// 计划表单：dirty 时离开要确认，取消留下且输入不丢，保存或放弃后不再拦
+plans.newSchedule()
+assert.equal(plans.hasUnsaved(), false, 'A freshly opened blank plan form is not dirty yet')
+plans.form.times = '08:00,20:00'
+assert.equal(plans.hasUnsaved(), true)
+assert.equal(await plans.confirmLeave(), false, 'Canceling the leave prompt keeps the form open')
+assert.equal(planModalTitle, '放弃未保存的用药计划？')
+assert.equal(plans.form.times, '08:00,20:00', 'Canceling the leave prompt keeps the typed input')
+assert.equal(plans.scheduleOpen.value, true)
+await plans.submitSchedule()
+await settle()
+assert.equal(JSON.stringify(planWrites.at(-1)), JSON.stringify(['create', { times: ['08:00', '20:00'], started_on: plans.form.started_on, ended_on: null, note: '', medication_id: 3 }]))
+assert.equal(plans.scheduleOpen.value, false)
+assert.equal(plans.hasUnsaved(), false, 'A saved plan form stops blocking navigation')
+plans.newSchedule()
+plans.form.note = 'SYNTHETIC NOTE'
+planModalAnswer = true
+assert.equal(await plans.confirmLeave(), true)
+assert.equal(plans.hasUnsaved(), false, 'Explicitly giving up the draft clears the dirty flag')
+planScope.stop()
 
 // 每日小结（D4）：业务码分支、模拟与降级标记、summary=null 的兜底文案
 const dailyWorkspace = { auth: vue.reactive({ user: { id: 31 }, isLoggedIn: true }), activeTab: 'daily', accountOpen: false }

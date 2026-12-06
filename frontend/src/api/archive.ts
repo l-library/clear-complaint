@@ -43,6 +43,8 @@ export interface ReminderItem {
   title: string
   body: string | null
   snooze_count: number
+  /** 来源问诊主诉摘要；用药提醒没有来源，字段整个缺席。 */
+  source_excerpt?: string
 }
 
 export interface ReminderResponse {

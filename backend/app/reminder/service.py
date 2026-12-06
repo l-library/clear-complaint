@@ -20,6 +20,7 @@ from app.agent.normalize import COLLOQUIAL_MAP
 from app.common.clock import SHANGHAI, format_shanghai, now_shanghai
 from app.common.codes import ErrorCode
 from app.common.errors import BizException
+from app.episode import compose
 from app.episode.models import Episode
 from app.reminder import models as m
 from app.reminder import platform
@@ -66,6 +67,8 @@ FOLLOWUP_RULES: tuple[tuple[str, str, str], ...] = (
 RECHECK_EARLIEST_DAYS = 3
 RECHECK_LATEST_DAYS = 14
 RECHECK_HOUR = time(9, 0)
+# planned 改期的上界：一年内回诊
+RESCHEDULE_DAYS = 365
 FOLLOWUP_AFTER = timedelta(hours=48)
 
 
@@ -86,6 +89,29 @@ def _recheck_due(created_at: datetime, recheck_date: str | None) -> datetime:
             f"recheck_date 须在 {earliest.isoformat()} 到 {latest.isoformat()} 之间",
         )
     return datetime.combine(due_date, RECHECK_HOUR, tzinfo=now_shanghai().tzinfo)
+
+
+def _reschedule_due(raw: object) -> datetime | None:
+    """planned 的可选改期：yyyy-MM-dd，今天到一年后，落当日 09:00（与 _recheck_due 同口径）。
+
+    只有字段缺席（None）表示不改期；空串是客户端 bug，静默忽略会让用户误以为改期成功。
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not raw.strip():
+        raise BizException(ErrorCode.INVALID_PARAM, "due_date 须为 yyyy-MM-dd")
+    try:
+        target = date.fromisoformat(raw)
+    except ValueError:
+        raise BizException(ErrorCode.INVALID_PARAM, "due_date 须为 yyyy-MM-dd") from None
+    today = now_shanghai().date()
+    latest = today + timedelta(days=RESCHEDULE_DAYS)
+    if not today <= target <= latest:
+        raise BizException(
+            ErrorCode.INVALID_PARAM,
+            f"due_date 须在 {today.isoformat()} 到 {latest.isoformat()} 之间",
+        )
+    return datetime.combine(target, RECHECK_HOUR, tzinfo=now_shanghai().tzinfo)
 
 
 def create_episode_reminder(
@@ -155,7 +181,7 @@ def _followup_body(due_at: datetime) -> str:
     return FOLLOWUP_BODY_UPCOMING.format(due_date=due_date)
 
 
-def _reminder_out(row: m.Reminder) -> dict[str, object]:
+def _reminder_out(row: m.Reminder, source_excerpt: str | None = None) -> dict[str, object]:
     body: str | None = row.body
     if row.kind == m.KIND_FOLLOWUP:
         body = _followup_body(row.due_at)
@@ -167,6 +193,7 @@ def _reminder_out(row: m.Reminder) -> dict[str, object]:
         "title": row.title,
         "body": body,
         "snooze_count": row.snooze_count,
+        "source_excerpt": source_excerpt,
     }
 
 
@@ -190,6 +217,18 @@ async def list_reminders(
         query = query.where(m.Reminder.kind == kind)
     rows = (await session.execute(query.order_by(m.Reminder.due_at.asc()))).scalars().all()
 
+    # 来源摘要按本页 episode_id 一次查完，不逐条回表。同日合并的复查只挂首个问诊，
+    # 摘要也就只代表那一问诊，不假装聚合（api.md 10.1）。
+    episode_ids = {row.episode_id for row in rows if row.episode_id is not None}
+    excerpts: dict[int, str] = {}
+    if episode_ids:
+        pairs = await session.execute(
+            select(Episode.id, Episode.complaint_text).where(
+                Episode.user_id == user_id, Episode.id.in_(episode_ids)
+            )
+        )
+        excerpts = {episode_id: compose.excerpt(complaint) for episode_id, complaint in pairs}
+
     groups: dict[str, list[dict[str, object]]] = {
         "medication": [],
         "followup": [],
@@ -199,7 +238,8 @@ async def list_reminders(
     for row in rows:
         if row.status == m.STATUS_PENDING:
             pending += 1
-        groups.setdefault(row.kind, []).append(_reminder_out(row))
+        source = excerpts.get(row.episode_id) if row.episode_id is not None else None
+        groups.setdefault(row.kind, []).append(_reminder_out(row, source))
     return {"groups": groups, "pending_count": pending}
 
 
@@ -224,7 +264,7 @@ async def respond(
     if row.kind == m.KIND_FOLLOWUP:
         return await _respond_followup(session, user_id, row, payload, action)
     if row.kind == m.KIND_RECHECK:
-        data = _respond_recheck(row, action)
+        data = _respond_recheck(row, action, payload.get("due_date"))
     elif row.kind == m.KIND_MEDICATION:
         data = _respond_medication(row, action)
     else:
@@ -234,13 +274,18 @@ async def respond(
     return data
 
 
-def _respond_recheck(row: m.Reminder, action: str) -> dict[str, object]:
-    if action == "visited" or action == "improved":
-        row.status = m.STATUS_DONE
-    elif action == "planned":
-        row.status = m.STATUS_PENDING  # 还没去但要安排：保留待办
-    else:
+def _respond_recheck(row: m.Reminder, action: str, due_date: object = None) -> dict[str, object]:
+    if action not in ("visited", "planned", "improved"):
         raise BizException(ErrorCode.INVALID_PARAM, "recheck 动作须为 visited/planned/improved")
+    if action != "planned" and due_date is not None:
+        raise BizException(ErrorCode.INVALID_PARAM, "只有 planned 可以改期")
+    if action != "planned":
+        row.status = m.STATUS_DONE
+        return {"status": row.status}
+    row.status = m.STATUS_PENDING  # 还没去但要安排：保留待办
+    moved = _reschedule_due(due_date)
+    if moved is not None:
+        row.due_at = moved
     return {"status": row.status}
 
 

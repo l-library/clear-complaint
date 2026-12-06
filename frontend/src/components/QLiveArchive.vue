@@ -19,7 +19,7 @@
       <template v-if="active === 'vitals'">
         <view class="live-row"><text class="live-subtitle">体征记录</text><button role="button" tabindex="0" @keydown="activateButton" class="live-primary" @click="newVital()">添加体征</button></view>
         <view class="record-filters" aria-label="体征记录筛选"><view><text class="live-label">列表筛选</text><picker :range="vitalFilterLabels" :value="vitalFilterIndex" @change="vitalFilterIndex = Number($event.detail.value); load()"><view class="live-select">{{ vitalFilterLabels[vitalFilterIndex] }}</view></picker></view></view>
-        <view v-if="vitalOpen" id="vital-editor" class="live-card"><text class="live-subtitle">{{ vitalId ? '编辑体征' : '添加体征' }}</text><view class="live-grid"><view><text class="live-label">测量日期</text><picker mode="date" :value="vital.date" @change="vital.date = String($event.detail.value)"><view class="live-select">{{ vital.date }}</view></picker></view><view><text class="live-label">测量时间</text><picker mode="time" :value="vital.time" @change="vital.time = String($event.detail.value)"><view class="live-select">{{ vital.time }}</view></picker></view><view v-if="!vitalId || vitalEditKind === 'bp'"><label class="live-label" for="systolic">收缩压（mmHg）</label><input id="systolic" v-model="vital.systolic" class="live-input" type="number" /></view><view v-if="!vitalId || vitalEditKind === 'bp'"><label class="live-label" for="diastolic">舒张压（mmHg）</label><input id="diastolic" v-model="vital.diastolic" class="live-input" type="number" /></view><view v-if="!vitalId || vitalEditKind === 'bp'"><label class="live-label" for="pulse">脉搏（次/分）</label><input id="pulse" v-model="vital.pulse" class="live-input" type="number" /></view><view v-if="!vitalId || vitalEditKind === 'height'"><label class="live-label" for="vital-height">身高（cm）</label><input id="vital-height" v-model="vital.height_cm" class="live-input" type="digit" /></view><view v-if="!vitalId || vitalEditKind === 'weight'"><label class="live-label" for="vital-weight">体重（kg）</label><input id="vital-weight" v-model="vital.weight_kg" class="live-input" type="digit" /></view><view v-if="!vitalId || vitalEditKind === 'temp'"><label class="live-label" for="temperature_c">体温（℃）</label><input id="temperature_c" v-model="vital.temperature_c" class="live-input" type="digit" step="0.1" /></view><view v-if="!vitalId || vitalEditKind === 'spo2'"><label class="live-label" for="spo2">血氧（%）</label><input id="spo2" v-model="vital.spo2" class="live-input" type="number" step="1" /></view></view><view class="live-actions"><button role="button" tabindex="0" @keydown="activateButton" class="live-primary" :disabled="busy" @click="submitVital">保存体征</button><button role="button" tabindex="0" @keydown="activateButton" class="live-secondary" @click="vitalOpen = false">取消</button></view></view>
+        <view v-if="vitalOpen" id="vital-editor" class="live-card"><text class="live-subtitle">{{ vitalId ? '编辑体征' : '添加体征' }}</text><view class="live-grid"><view><text class="live-label">测量日期</text><picker mode="date" :value="vital.date" @change="vital.date = String($event.detail.value)"><view class="live-select">{{ vital.date }}</view></picker></view><view><text class="live-label">测量时间</text><picker mode="time" :value="vital.time" @change="vital.time = String($event.detail.value)"><view class="live-select">{{ vital.time }}</view></picker></view><view v-if="!vitalId || vitalEditKind === 'bp'"><label class="live-label" for="systolic">收缩压（mmHg）</label><input id="systolic" v-model="vital.systolic" class="live-input" type="number" /></view><view v-if="!vitalId || vitalEditKind === 'bp'"><label class="live-label" for="diastolic">舒张压（mmHg）</label><input id="diastolic" v-model="vital.diastolic" class="live-input" type="number" /></view><view v-if="!vitalId || vitalEditKind === 'bp'"><label class="live-label" for="pulse">脉搏（次/分）</label><input id="pulse" v-model="vital.pulse" class="live-input" type="number" /></view><view v-if="!vitalId || vitalEditKind === 'height'"><label class="live-label" for="vital-height">身高（cm）</label><input id="vital-height" v-model="vital.height_cm" class="live-input" type="digit" /></view><view v-if="!vitalId || vitalEditKind === 'weight'"><label class="live-label" for="vital-weight">体重（kg）</label><input id="vital-weight" v-model="vital.weight_kg" class="live-input" type="digit" /></view><view v-if="!vitalId || vitalEditKind === 'temp'"><label class="live-label" for="temperature_c">体温（℃）</label><input id="temperature_c" v-model="vital.temperature_c" class="live-input" type="digit" step="0.1" /></view><view v-if="!vitalId || vitalEditKind === 'spo2'"><label class="live-label" for="spo2">血氧（%）</label><input id="spo2" v-model="vital.spo2" class="live-input" type="number" step="1" /></view></view><view class="live-actions"><button role="button" tabindex="0" @keydown="activateButton" class="live-primary" :disabled="busy" @click="submitVital">保存体征</button><button role="button" tabindex="0" @keydown="activateButton" class="live-secondary" @click="closeVital">取消</button></view></view>
         <view class="live-card"><text v-if="!vitals.length && !loading" class="live-muted">暂无体征记录。</text><view v-for="item in vitals" :key="item.id" class="live-list-row"><view class="live-row"><view><text>{{ vitalText(item) }}</text><text class="live-muted">{{ item.measured_at }}</text></view><view class="live-actions"><button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="editVital(item)">编辑</button><button role="button" tabindex="0" @keydown="activateButton" class="live-link" :disabled="busy" @click="remove('vital', item.id)">删除</button></view></view></view><button v-if="vitals.length < vitalTotal" role="button" tabindex="0" @keydown="activateButton" class="live-secondary" :disabled="loading" @click="moreVitals">加载更多</button></view>
       </template>
       <template v-if="active === 'medications'">
@@ -57,12 +57,28 @@ const workspace = useLiveWorkspaceStore(), auth = workspace.auth
 const tabs = [{ id: 'episodes', title: '问诊记录' }, { id: 'cases', title: '病例' }, { id: 'vitals', title: '体征' }, { id: 'medications', title: '用药记录' }, { id: 'trend', title: '趋势' }]
 const active = ref('episodes'), loading = ref(false), busy = ref(false), error = ref('')
 const caseArchive = ref<InstanceType<typeof QArchiveCases> | null>(null)
-async function confirmCaseLeave() { return await caseArchive.value?.confirmLeave() ?? true }
-function hasUnsavedCase() { return caseArchive.value?.hasUnsaved() ?? false }
-async function selectTab(tab: string) {
-  if (tab !== active.value && (active.value !== 'cases' || await confirmCaseLeave())) active.value = tab
+// 体征编辑器初值快照，只用于判 dirty：与当前输入不同就算有未保存改动
+const vitalInitial = ref<Record<string, string> | null>(null)
+function vitalSnapshot() { return { ...vital } }
+function hasUnsavedVital() {
+  const initial = vitalInitial.value
+  return Boolean(vitalOpen.value && initial && Object.entries(initial).some(([key, value]) => vital[key as keyof typeof vital] !== value))
 }
-defineExpose({ confirmCaseLeave, hasUnsavedCase })
+function hasUnsaved() { return (caseArchive.value?.hasUnsaved() ?? false) || hasUnsavedVital() }
+function confirm(title: string) {
+  return new Promise<boolean>((resolve) => uni.showModal({ title, confirmText: '放弃', success: (answer) => resolve(answer.confirm), fail: () => resolve(false) }))
+}
+async function confirmLeave() {
+  if (active.value === 'cases') return await caseArchive.value?.confirmLeave() ?? true
+  if (!hasUnsavedVital()) return true
+  if (!await confirm('放弃未保存的体征修改？')) return false
+  closeVital()
+  return true
+}
+async function selectTab(tab: string) {
+  if (tab !== active.value && await confirmLeave()) active.value = tab
+}
+defineExpose({ confirmLeave, hasUnsaved })
 const overview = ref<ArchiveOverview | null>(null), trend = ref<ArchiveTrend | null>(null), vitals = ref<VitalRecord[]>([]), medications = ref<Medication[]>([])
 const vitalPage = ref(1), vitalTotal = ref(0), vitalOpen = ref(false), vitalId = ref<number | undefined>(), vitalEditKind = ref<VitalRecord['kind']>(), medicationOpen = ref(false), medicationId = ref<number | undefined>()
 const episodes = ref<EpisodeSummary[]>([]), episodePage = ref(1), episodeTotal = ref(0)
@@ -99,13 +115,14 @@ async function load() {
   finally { if (version === loadVersion) loading.value = false }
 }
 async function perform(action: () => Promise<void>) { if (busy.value) return; busy.value = true; error.value = ''; try { await action(); await load() } catch (cause) { const text = cause instanceof Error ? cause.message : '保存失败，请重试。'; error.value = text; uni.showToast({ icon: 'none', title: text.slice(0, 30) }) } finally { busy.value = false } }
-watch(() => auth.user?.id, () => { loadVersion += 1; overview.value = null; trend.value = null; episodes.value = []; episodeTotal.value = 0; vitals.value = []; vitalTotal.value = 0; medications.value = []; vitalOpen.value = false; medicationOpen.value = false; loading.value = false; void load() })
+watch(() => auth.user?.id, () => { loadVersion += 1; overview.value = null; trend.value = null; episodes.value = []; episodeTotal.value = 0; vitals.value = []; vitalTotal.value = 0; medications.value = []; closeVital(); medicationOpen.value = false; loading.value = false; void load() })
 onMounted(() => { if (workspace.activeTab === 'archive') void load() })
 watch(() => workspace.activeTab, (tab) => { if (tab === 'archive') void load() })
 watch(() => workspace.accountOpen, (open, wasOpen) => { if (wasOpen && !open && workspace.activeTab === 'archive') void load() })
-function newVital() { vitalId.value = undefined; vitalEditKind.value = undefined; resetVital(); vitalOpen.value = true }
+function newVital() { vitalId.value = undefined; vitalEditKind.value = undefined; resetVital(); vitalInitial.value = vitalSnapshot(); vitalOpen.value = true }
+function closeVital() { vitalOpen.value = false; vitalInitial.value = null }
 function resetVital() { Object.assign(vital, { date: clock()[0], time: clock()[1], systolic: '', diastolic: '', pulse: '', height_cm: '', weight_kg: '', temperature_c: '', spo2: '' }) }
-function editVital(item: VitalRecord) { vitalId.value = item.id; vitalEditKind.value = item.kind; Object.assign(vital, { date: item.measured_at.slice(0, 10), time: item.measured_at.slice(11, 16), systolic: String(item.systolic ?? ''), diastolic: String(item.diastolic ?? ''), pulse: String(item.pulse ?? ''), height_cm: String(item.height_cm ?? ''), weight_kg: String(item.weight_kg ?? ''), temperature_c: String(item.temperature_c ?? ''), spo2: String(item.spo2 ?? '') }); vitalOpen.value = true }
+function editVital(item: VitalRecord) { vitalId.value = item.id; vitalEditKind.value = item.kind; Object.assign(vital, { date: item.measured_at.slice(0, 10), time: item.measured_at.slice(11, 16), systolic: String(item.systolic ?? ''), diastolic: String(item.diastolic ?? ''), pulse: String(item.pulse ?? ''), height_cm: String(item.height_cm ?? ''), weight_kg: String(item.weight_kg ?? ''), temperature_c: String(item.temperature_c ?? ''), spo2: String(item.spo2 ?? '') }); vitalInitial.value = vitalSnapshot(); vitalOpen.value = true }
 function numeric(value: string) { if (!value.trim() || !Number.isFinite(Number(value))) throw new Error('请输入有效数值。'); return Number(value) }
 function filled(value: string) { return Boolean(value.trim()) }
 function newVitalInputs(measured_at: string): VitalInput[] {
@@ -138,7 +155,7 @@ function clearVitalInput(kind: VitalInput['kind']) {
   else if (kind === 'temp') vital.temperature_c = ''
   else vital.spo2 = ''
 }
-function submitVital() { void perform(async () => { const measured_at = `${vital.date} ${vital.time}:00`; if (vitalId.value) await saveVital(editVitalInput(measured_at), vitalId.value); else for (const input of newVitalInputs(measured_at)) { await saveVital(input); clearVitalInput(input.kind) } vitalOpen.value = false }) }
+function submitVital() { void perform(async () => { const measured_at = `${vital.date} ${vital.time}:00`; if (vitalId.value) await saveVital(editVitalInput(measured_at), vitalId.value); else for (const input of newVitalInputs(measured_at)) { await saveVital(input); clearVitalInput(input.kind) } closeVital() }) }
 function newMedication() { medicationId.value = undefined; Object.assign(medication, { name: '', dosage_text: '', frequency_text: '', kind: 0, started_on: clock()[0], ended_on: '' }); medicationOpen.value = true }
 function editMedication(item: Medication) { medicationId.value = item.id; Object.assign(medication, { ...item, kind: item.kind === 'short_term' ? 1 : 0, dosage_text: item.dosage_text || '', frequency_text: item.frequency_text || '', ended_on: item.ended_on || '' }); medicationOpen.value = true }
 function submitMedication() { void perform(async () => { if (!medication.name.trim()) throw new Error('请填写药品名称。'); const fields = { name: medication.name.trim(), dosage_text: medication.dosage_text, frequency_text: medication.frequency_text, ended_on: medication.ended_on || null }; if (medicationId.value) await updateMedication(medicationId.value, fields); else await createMedication({ ...fields, kind: medication.kind ? 'short_term' : 'long_term', started_on: medication.started_on }); medicationOpen.value = false }) }
