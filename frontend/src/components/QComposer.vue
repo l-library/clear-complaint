@@ -6,7 +6,7 @@
         class="message-input"
         :value="modelValue"
         :placeholder="placeholder || '描述你的不适…'"
-        :maxlength="2000"
+        :maxlength="consultation ? -1 : 2000"
         :disabled="pending"
         :auto-height="false"
         :adjust-position="true"
@@ -18,21 +18,23 @@
       />
       <view class="composer-bottom">
         <view class="composer-controls">
-          <button role="button" tabindex="0" @keydown="activateButton" v-if="compact" class="utility-button" aria-label="查看健康档案" @click="$emit('openArchive')"><QIcon name="file" /></button>
+          <button v-if="openArchive" role="button" tabindex="0" @keydown="activateButton" class="utility-button" aria-label="查看健康档案" @click="$emit('openArchive')"><QIcon name="file" /></button>
         </view>
-        <button role="button" tabindex="0" @keydown="activateButton" class="send-button" :class="{ 'send-round': compact }" :disabled="pending" :aria-label="pending ? '正在整理' : '发送消息'" @click="$emit('send')">
-          <text v-if="!compact">{{ pending ? '正在整理…' : '开始交流' }}</text>
+        <text v-if="consultation" class="input-count" :class="{ 'input-error': tooLong }" :aria-label="`已输入 ${length} 字，上限 ${CONSULTATION_TEXT_LIMIT} 字`">{{ length }} / {{ CONSULTATION_TEXT_LIMIT }}</text>
+        <button role="button" tabindex="0" @keydown="activateButton" class="send-button" :class="{ 'send-round': compact }" :disabled="sendDisabled" :aria-label="pending ? '正在整理' : sendLabel || '发送消息'" @click="send">
+          <text v-if="!compact">{{ pending ? '正在整理…' : sendLabel || '开始交流' }}</text>
           <QIcon :name="pending ? 'clock' : compact ? 'send' : 'arrow-right'" />
         </button>
       </view>
     </view>
-    <text v-if="error" class="input-error" role="alert">{{ error }}</text>
+    <text v-if="tooLong || error" class="input-error" role="alert">{{ tooLong ? CONSULTATION_TOO_LONG : error }}</text>
   </view>
 </template>
 
 <script setup lang="ts">
 import { activateButton } from '@/components/buttonKeyboard'
-import { nextTick, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
+import { CONSULTATION_TEXT_LIMIT, CONSULTATION_TOO_LONG, consultationTextLength } from '@/stores/consultationText'
 import QIcon from '@/components/QIcon.vue'
 
 const props = defineProps<{
@@ -41,6 +43,9 @@ const props = defineProps<{
   placeholder?: string
   contextLabel?: string
   compact?: boolean
+  consultation?: boolean
+  openArchive?: boolean
+  sendLabel?: string
   pending?: boolean
   error?: string
 }>()
@@ -50,6 +55,10 @@ const emit = defineEmits<{
   (e: 'openArchive'): void
 }>()
 const focused = ref(false)
+const length = computed(() => consultationTextLength(props.modelValue))
+const tooLong = computed(() => props.consultation && length.value > CONSULTATION_TEXT_LIMIT)
+const sendDisabled = computed(() => props.pending || (props.consultation && (!length.value || tooLong.value)))
+function send() { if (!sendDisabled.value) emit('send') }
 
 function updateValue(event: unknown) {
   const input = event as { detail: { value: string } }
@@ -60,7 +69,7 @@ function handleKeydown(event: KeyboardEvent) {
   // #ifdef H5
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault()
-    if (!props.pending) emit('send')
+    send()
   }
   // #endif
 }
@@ -85,6 +94,7 @@ defineExpose({ focus })
 .message-input :deep(textarea:focus-visible) { outline: 0; }
 .message-input :deep(.uni-textarea-placeholder) { color: #767674; }
 .composer-bottom { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; gap: 12px; margin-top: max(9px, calc(12 * var(--u, 1px))); }
+.input-count { margin-left: auto; color: #676762; font-size: 13px; white-space: nowrap; }
 .composer-controls { display: flex; align-items: center; gap: max(10px, calc(18 * var(--u, 1px))); }
 .utility-button { display: flex; align-items: center; justify-content: center; width: max(28px, calc(46 * var(--u, 1px))); height: max(28px, calc(46 * var(--u, 1px))); padding: 0; margin: 0; border: 1px solid #ededE8; border-radius: 50%; background: #fff; }
 .utility-button .q-icon { width: max(21px, calc(28 * var(--u, 1px))); height: max(21px, calc(28 * var(--u, 1px))); }

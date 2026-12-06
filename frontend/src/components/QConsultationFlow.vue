@@ -11,19 +11,39 @@
       <view v-if="workspace.followUpResponse?.advice" class="result-section"><text class="live-label">复评建议</text><text class="live-preserve">{{ workspace.followUpResponse.advice.text }}</text><text v-for="item in workspace.followUpResponse.supplement?.watch_for || []" :key="item" class="prep-item">{{ item }}</text><text class="prep-item">{{ workspace.followUpResponse.supplement?.next_question || '' }}</text></view>
       <view v-if="workspace.followUpResponse?.supplement?.prepare_idx.length" class="result-section">
         <text class="live-label">就医准备</text><text class="live-muted">本次随访关联了 {{ workspace.followUpResponse.supplement.prepare_idx.length }} 项原问诊准备事项，请在原问诊清单中查看。</text>
-        <button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="workspace.openWorkspace('archive')">查看问诊记录</button>
+        <button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="$emit('openArchive')">查看问诊记录</button>
       </view>
     </view>
     <view v-if="workspace.safety" class="live-card crisis-card" role="alert">
       <text class="live-subtitle">这里有一份想对你说的</text>
       <text v-for="(line, index) in workspace.safety.copy" :key="index" class="crisis-line">{{ line }}</text>
     </view>
-    <view v-if="workspace.pendingQuestion" class="live-card clarification-card">
+    <view v-if="workspace.waitingForDetail && !workspace.streamActive" class="live-card" role="status">
+      <text class="live-subtitle">问诊状态待确认</text>
+      <text class="live-muted">还未确认本轮是否完成。可以查看最新状态；仍在处理中时，稍后再试。</text>
+      <view class="live-actions"><button role="button" tabindex="0" @keydown="activateButton" class="live-secondary" :disabled="workspace.pending" @click="workspace.checkConversation">查看最新状态</button></view>
+    </view>
+    <view v-if="workspace.failed || workspace.canRetryCreate" class="live-card" role="status">
+      <text class="live-subtitle">{{ workspace.failed ? '本轮问诊未能完成' : '未能确认问诊是否已创建' }}</text>
+      <text v-if="workspace.failed && workspace.recentFailedTurn" class="live-preserve">最近提交：{{ workspace.recentFailedTurn.text }}</text>
+      <text class="live-muted">{{ workspace.failed ? '可以沿用这次问诊的已提交内容重试，也可以修改完整主诉并新建问诊。' : '可以重试同一份描述，也可以修改完整主诉并新建问诊。' }}</text>
+      <view v-if="!workspace.editingReplacement" class="live-actions">
+        <button role="button" tabindex="0" @keydown="activateButton" class="live-primary" :disabled="workspace.pending" @click="workspace.retry">{{ workspace.failed ? '重试原问诊' : '重试原描述' }}</button>
+        <button role="button" tabindex="0" @keydown="activateButton" class="live-secondary" :disabled="workspace.pending" @click="editReplacement">修改后新建问诊</button>
+      </view>
+    </view>
+    <view v-if="workspace.editingReplacement" class="live-card">
+      <QComposer ref="replacementComposer" v-model="workspace.replacementDraft" consultation label="完整的新主诉" send-label="确认新建问诊" :pending="workspace.pending" :error="workspace.error" @send="workspace.sendReplacement" />
+      <button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="workspace.cancelReplacement">取消修改</button>
+    </view>
+    <view v-if="workspace.pendingQuestion && !workspace.failed && !workspace.waitingForDetail" class="live-card clarification-card">
       <text class="live-subtitle">{{ workspace.pendingQuestion.not_understood ? '没太听懂你的描述' : '想再确认一点' }}</text>
       <text class="question-text">{{ workspace.pendingQuestion.text }}</text>
-      <input id="clarify-answer" v-model="workspace.answerText" class="live-input" maxlength="500" :disabled="workspace.pending" placeholder="一句话说说就好，可以顺带提到别的感受" @keydown.enter="workspace.submitAnswer('answer')" />
+      <input id="clarify-answer" v-model="workspace.answerText" class="live-input" :maxlength="-1" :disabled="workspace.pending" placeholder="一句话说说就好，可以顺带提到别的感受" @keydown="answerKeydown" />
+      <text class="live-muted" :aria-label="`已输入 ${answerLength} 字，上限 ${CONSULTATION_TEXT_LIMIT} 字`">{{ answerLength }} / {{ CONSULTATION_TEXT_LIMIT }}</text>
+      <text v-if="answerTooLong || workspace.error" class="live-error" role="alert">{{ answerTooLong ? CONSULTATION_TOO_LONG : workspace.error }}</text>
       <view class="live-actions">
-        <button role="button" tabindex="0" @keydown="activateButton" class="live-primary" :disabled="workspace.pending" @click="workspace.submitAnswer('answer')">提交回答</button>
+        <button role="button" tabindex="0" @keydown="activateButton" class="live-primary" :disabled="answerDisabled" @click="sendAnswer">提交回答</button>
         <button role="button" tabindex="0" @keydown="activateButton" class="live-secondary" :disabled="workspace.pending" @click="workspace.submitAnswer('unknown')">不知道</button>
         <button v-if="workspace.pendingQuestion.can_skip" role="button" tabindex="0" @keydown="activateButton" class="live-secondary" :disabled="workspace.pending" @click="workspace.submitAnswer('skip')">跳过此问</button>
       </view>
@@ -49,20 +69,38 @@
     <view v-if="workspace.notice && workspace.notice.kind === 'not_understood' && !workspace.result" class="live-card">
       <text class="live-subtitle">这次没太听懂你的描述</text>
       <text class="live-preserve">{{ workspace.notice.text }}</text>
-      <view class="live-actions"><button role="button" tabindex="0" @keydown="activateButton" class="live-primary" @click="workspace.retry">重新描述</button></view>
+      <view class="live-actions"><button role="button" tabindex="0" @keydown="activateButton" class="live-primary" v-if="!workspace.editingReplacement" @click="editReplacement">重新描述</button></view>
     </view>
     <view v-if="workspace.noConclusionText" class="live-card">
       <text class="live-subtitle">这次没有核验出有依据的结论</text>
       <text class="live-preserve">{{ workspace.noConclusionText }}</text>
     </view>
-    <view v-if="workspace.error && !workspace.pending" class="live-actions"><button role="button" tabindex="0" @keydown="activateButton" class="live-secondary" @click="workspace.retry">重试／恢复问诊</button></view>
   </view>
 </template>
 
 <script setup lang="ts">
 import { activateButton } from '@/components/buttonKeyboard'
+import { computed, nextTick, ref } from 'vue'
+import QComposer from '@/components/QComposer.vue'
+import { CONSULTATION_TEXT_LIMIT, CONSULTATION_TOO_LONG, consultationTextLength } from '@/stores/consultationText'
 import { useLiveWorkspaceStore } from '@/stores/liveWorkspace'
+defineEmits<{ (e: 'openArchive'): void }>()
 const workspace = useLiveWorkspaceStore()
+const replacementComposer = ref<InstanceType<typeof QComposer> | null>(null)
+const answerLength = computed(() => consultationTextLength(workspace.answerText))
+const answerTooLong = computed(() => answerLength.value > CONSULTATION_TEXT_LIMIT)
+const answerDisabled = computed(() => workspace.pending || !answerLength.value || answerTooLong.value)
+function sendAnswer() { if (!answerDisabled.value) void workspace.submitAnswer('answer') }
+function answerKeydown(event: KeyboardEvent) {
+  // #ifdef H5
+  if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); sendAnswer() }
+  // #endif
+}
+async function editReplacement() {
+  workspace.editReplacement()
+  await nextTick()
+  replacementComposer.value?.focus()
+}
 const followUpQuestions = [
   { field: 'relieved', text: '症状是否缓解？', options: [{ value: 'yes', text: '已缓解' }, { value: 'no', text: '未缓解' }, { value: 'worse', text: '加重' }] },
   { field: 'visited', text: '是否已经就诊？', options: [{ value: 'yes', text: '是' }, { value: 'no', text: '否' }] },

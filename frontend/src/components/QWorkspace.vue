@@ -25,7 +25,7 @@
           <text class="intro-copy">描述你的不适，<text class="strong">一起把情况说清楚。</text></text>
         </view>
         <view class="landing-composer">
-          <QComposer v-model="draft" label="今天有什么想告诉我？" placeholder="描述你的不适，或写下想了解的健康问题…" :error="error" :pending="pending" @send="handleSend" @open-archive="navigate('archive')" />
+          <QComposer v-model="draft" consultation label="今天有什么想告诉我？" placeholder="描述你的不适，或写下想了解的健康问题…" :error="error" :pending="pending" @send="handleSend" @open-archive="navigate('archive')" />
           <view class="composer-footnote">
             <text>登录后可保存咨询记录</text>
           </view>
@@ -97,7 +97,7 @@
             </view>
             <view class="chat-entry-composer">
               <button role="button" tabindex="0" @keydown="activateButton" class="record-connector" @click="navigate('archive')"><text>查看我的健康档案</text><QIcon name="arrow-right" /></button>
-              <QComposer ref="entryComposer" v-model="draft" compact placeholder="描述你的不适，或写下想了解的健康问题…" :error="error" :pending="pending" @send="handleSend" @open-archive="navigate('archive')" />
+              <QComposer ref="entryComposer" v-model="draft" consultation compact open-archive placeholder="描述你的不适，或写下想了解的健康问题…" :error="error" :pending="pending" @send="handleSend" @open-archive="navigate('archive')" />
             </view>
             <view class="quick-start"><view class="prompt-list"><button role="button" tabindex="0" @keydown="activateButton" v-for="prompt in prompts" :key="prompt.title" class="prompt-chip" @click="choosePrompt(prompt.content)"><text>{{ prompt.title }}</text></button></view></view>
             <!-- 急救提示只在还没开始对话的首屏出现一次，不再压在每一次对话上方 -->
@@ -113,7 +113,7 @@
                     <view :id="`bubble-${message.id}`" class="message-bubble" :class="{ 'bubble-in-flight': message.id === flyingMessageId }"><text>{{ message.content }}</text></view>
                   </view>
                   <view v-if="pending" id="message-pending" class="pending-message" role="status"><view class="loading-dots"><text /><text /><text /></view><text>{{ store.stage || '正在整理你的描述…' }}</text></view>
-                  <QConsultationFlow />
+                  <QConsultationFlow @open-archive="navigate('archive')" />
                   <view id="message-end" class="message-end" />
                 </view>
               </scroll-view>
@@ -123,7 +123,7 @@
                   <button v-if="saved && !isFollowUp" role="button" tabindex="0" @keydown="activateButton" class="conversation-daily-link" @click="navigate('daily')">查看今日小结</button>
                 </view>
                 <view v-if="isCompletedFollowUp" class="completed-conversation"><QIcon name="check" /><text>本次随访已完成，记录已归档。出现新的不适可以新建问诊。</text><button role="button" tabindex="0" @keydown="activateButton" @click="requestNewConversation">新建问诊</button></view>
-                <QComposer v-else ref="replyComposer" v-model="draft" compact :context-label="isFollowUp ? '随访回复' : '问诊交流'" :placeholder="composerPlaceholder" :pending="pending" :error="error" @send="handleSend" @open-archive="navigate('archive')" />
+                <QComposer v-else-if="!store.failed && !store.waitingForDetail && !store.canRetryCreate && !store.editingReplacement && !store.pendingQuestion" ref="replyComposer" v-model="draft" compact open-archive :consultation="!isFollowUp" :context-label="isFollowUp ? '随访回复' : '问诊交流'" :placeholder="composerPlaceholder" :pending="pending" :error="error" @send="handleSend" @open-archive="navigate('archive')" />
               </view>
             </view>
             <view v-if="!store.accountOpen" class="context-column">
@@ -165,6 +165,10 @@
 <script setup lang="ts">
 import { activateButton } from '@/components/buttonKeyboard'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
+// #ifdef H5
+import { onUnmounted } from 'vue'
+// #endif
+import { trimConsultationText } from '@/stores/consultationText'
 import { storeToRefs } from 'pinia'
 import QIcon from '@/components/QIcon.vue'
 import QBrandMark from '@/components/QBrandMark.vue'
@@ -201,7 +205,6 @@ const isCompletedFollowUp = computed(() => Boolean(store.followUpReminder && sto
 const composerPlaceholder = computed(() => {
   if (isFollowUp.value) return '随访补充说明…'
   if (store.result) return '补充新情况，会更新这份建议…'
-  if (store.pendingQuestion) return '回答上方的问题…'
   if (pending.value) return '正在整理…'
   if (store.noConclusionText) return '本次问诊已结束，输入新的描述将开始新的问诊。'
   return '描述你的不适，或写下想了解的健康问题…'
@@ -254,7 +257,7 @@ async function handleSend() {
     store.sendMessage()
     return
   }
-  const text = draft.value.trim()
+  const text = trimConsultationText(draft.value)
   const originSelector = fromLanding ? '.landing-composer .composer' : '.chat-entry-composer .composer'
   transferring.value = true
   const origin = await measure(originSelector)
@@ -272,7 +275,7 @@ async function handleSend() {
 function finishTransfer() {
   transferring.value = false
   flyingMessageId.value = ''
-  if (screen.value === 'workspace' && activeTab.value === 'chat') navigate('chat')
+  if (screen.value === 'workspace' && activeTab.value === 'chat') navigate('chat', false)
 }
 
 function choosePrompt(content: string) {
@@ -281,8 +284,22 @@ function choosePrompt(content: string) {
   nextTick(() => (messages.value.length ? replyComposer.value : entryComposer.value)?.focus())
 }
 
+const leaveMessage = '问诊仍在处理中，离开可能中断本轮。之后可从最近对话查看状态。'
+function confirmConsultationLeave() {
+  if (!store.streamActive) return Promise.resolve(true)
+  return new Promise<boolean>((resolve) => {
+    uni.showModal({ title: '离开这次问诊？', content: leaveMessage, confirmText: '离开',
+      success: ({ confirm }) => resolve(confirm), fail: () => resolve(false) })
+  })
+}
 let navigating = false
-async function navigate(tab: WorkspaceTab) {
+function redirect(url: string) {
+  if (navigating) return
+  navigating = true
+  uni.redirectTo({ url, complete: () => { navigating = false } })
+}
+async function navigate(tab: WorkspaceTab, confirmLeave = true) {
+  if (confirmLeave && tab !== 'chat' && store.streamActive && activeTab.value === 'chat' && !await confirmConsultationLeave()) return
   if (tab !== 'archive' && hasUnsavedCase() && !await confirmCaseLeave()) return
   store.openWorkspace(tab)
   const path = workspacePaths[tab]
@@ -296,33 +313,34 @@ async function navigate(tab: WorkspaceTab) {
   const sameContext = tab === 'chat'
     ? store.followUpReminder ? page?.options?.reminder_id === String(store.followUpReminder.id) : (page?.options?.conversation_id || '') === (activeConversation.value?.id || '')
     : tab === 'plans' ? (page?.options?.tab || 'all') === store.selectedPlanTab : true
-  if (!navigating && (page?.route !== path || !sameContext)) {
-    navigating = true
-    uni.redirectTo({ url: `/${path}${query}`, complete: () => { navigating = false } })
-  }
+  if (page?.route !== path || !sameContext) redirect(`/${path}${query}`)
 }
 
 async function requestNewConversation() {
+  if (store.streamActive && !await confirmConsultationLeave()) return
   if (hasUnsavedCase() && !await confirmCaseLeave()) return
   store.newConversation()
   navigate('chat')
 }
 
 async function openConversation(id: string) {
+  if (id !== activeConversation.value?.id && store.streamActive && !await confirmConsultationLeave()) return
   if (hasUnsavedCase() && !await confirmCaseLeave()) return
   if (await store.openConversation(id)) navigate('chat')
 }
 
 async function openFollowUp(reminder: ReminderItem) {
+  if (store.streamActive && !await confirmConsultationLeave()) return
   if (hasUnsavedCase() && !await confirmCaseLeave()) return
   store.startFollowUp(reminder)
   navigate('chat')
 }
 
 async function goHome() {
+  if (store.streamActive && activeTab.value === 'chat' && !await confirmConsultationLeave()) return
   if (hasUnsavedCase() && !await confirmCaseLeave()) return
   screen.value = 'landing'
-  uni.redirectTo({ url: '/pages/index/index' })
+  redirect('/pages/index/index')
 }
 
 function showProfile() {
@@ -345,20 +363,50 @@ function handleDialogKey(event: KeyboardEvent) {
   // #endif
 }
 // #ifdef H5
+type ChatRoute = { path: string; query: Record<string, unknown> }
+type ChatRouter = { beforeEach: (guard: (to: ChatRoute, from: ChatRoute) => boolean | Promise<boolean>) => () => void }
+let removeChatGuard: (() => void) | undefined
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (!store.streamActive || activeTab.value !== 'chat' || screen.value !== 'workspace') return
+  event.preventDefault()
+  event.returnValue = ''
+}
+onMounted(() => {
+  const router = (getApp() as unknown as { $router?: ChatRouter }).$router
+  removeChatGuard = router?.beforeEach((to, from) => {
+    if (navigating || from.path !== '/pages/chat/index' ||
+        (to.path === from.path && to.query.conversation_id === from.query.conversation_id)) return true
+    return confirmConsultationLeave()
+  })
+  window.addEventListener('beforeunload', beforeUnload)
+})
+onUnmounted(() => {
+  removeChatGuard?.()
+  window.removeEventListener('beforeunload', beforeUnload)
+})
 let previousFocus: HTMLElement | null = null
 watch(() => store.accountOpen, async (open) => {
   if (open) { previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null; await nextTick(); document.querySelector<HTMLElement>('.account-dialog input, .account-dialog [tabindex="0"]')?.focus() }
   else if (previousFocus?.isConnected) previousFocus.focus()
 })
 // #endif
+// #ifdef MP-WEIXIN
+watch(() => store.streamActive && activeTab.value === 'chat' && screen.value === 'workspace', (busy) => {
+  // Only manage the native alert on the chat page; archive owns its own dirty-case alert.
+  const pages = getCurrentPages()
+  if (pages[pages.length - 1]?.route !== workspacePaths.chat) return
+  if (busy) uni.enableAlertBeforeUnload?.({ message: leaveMessage })
+  else uni.disableAlertBeforeUnload?.()
+}, { immediate: true, flush: 'sync' })
+// #endif
 onMounted(() => { void store.initialize() })
 
 watch(draft, () => { if (draft.value.trim()) error.value = '' })
 watch(activeTab, (tab) => {
   if (tab !== 'chat') evaluationOpen.value = false
-  if (screen.value === 'workspace' && !transferring.value) navigate(tab)
+  if (screen.value === 'workspace' && !transferring.value) navigate(tab, false)
 })
-watch(() => activeConversation.value?.id, () => { if (screen.value === 'workspace' && activeTab.value === 'chat' && !transferring.value && !store.followUpReminder) navigate('chat') })
+watch(() => activeConversation.value?.id, () => { if (screen.value === 'workspace' && activeTab.value === 'chat' && !transferring.value && !store.followUpReminder) navigate('chat', false) })
 watch([messageCount, pending, activeTab, () => activeConversation.value?.id], async () => {
   await nextTick()
   messageScrollTop.value += 100000

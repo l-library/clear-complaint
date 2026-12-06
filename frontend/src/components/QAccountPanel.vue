@@ -21,9 +21,10 @@
     <view v-else>
       <text v-if="!workspace.initialized" class="live-notice">尚未读取到账户档案。<button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="workspace.initialize(true)">重新读取</button></text>
       <view class="account-section"><text class="live-subtitle">基础信息</text>
+      <view v-if="rebuildPending" class="account-rebuild"><text class="live-muted">健康数据已清空，基础资料需要重新填写后才可以继续问诊。</text><button role="button" tabindex="0" @keydown="activateButton" class="live-primary" @click="startRebuild">重建基础资料</button></view>
       <view v-if="workspace.patientProfile && !workspace.patientProfile.required_missing.length && !editing" class="account-summary"><text class="live-subtitle">{{ workspace.patientProfile.name || '我的账户' }}</text><text class="live-muted">{{ workspace.patientProfile.age_years ?? '—' }} 岁 · {{ sexIndex >= 0 ? sexLabels[sexIndex] : '未填写性别' }}<text v-if="workspace.patientProfile.city_name"> · {{ workspace.patientProfile.city_name }}</text></text><text class="live-muted">身高 {{ measurements.height_cm || '—' }} cm · 体重 {{ measurements.weight_kg || '—' }} kg</text><button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="editing = true">编辑基础信息</button></view>
       <view v-if="editing || !workspace.patientProfile || workspace.patientProfile.required_missing.length" class="live-grid">
-        <view class="live-full"><label class="live-label" for="profile-name">称呼</label><input id="profile-name" v-model="form.name" class="live-input" maxlength="40" /></view>
+        <view class="live-full"><label class="live-label" for="profile-name">称呼</label><input id="profile-name" v-model="form.name" class="live-input" maxlength="40" :focus="nameFocused" /></view>
         <view><text class="live-label">出生日期 *</text><picker mode="date" :value="form.birth_date" :end="today" @change="form.birth_date = String($event.detail.value)"><view class="live-select">{{ form.birth_date || '选择日期' }}</view></picker></view>
         <view><text class="live-label">性别 *</text><picker :range="sexLabels" :value="sexIndex" @change="form.sex = sexes[Number($event.detail.value)]"><view class="live-select">{{ sexIndex < 0 ? '请选择' : sexLabels[sexIndex] }}</view></picker></view>
         <QCityPicker class="live-full" :code="form.city_code" :name="form.city_name" @change="form.city_code = $event.code; form.city_name = $event.name" />
@@ -55,7 +56,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import QCityPicker from '@/components/QCityPicker.vue'
 import { useProfileDraftStore } from '@/stores/profileDraft'
@@ -79,11 +80,13 @@ const privacy = ref<PrivacyMeta | null>(null), consent = ref<ConsentRecord | nul
 // 隐私政策读取失败单独占位，不灌进共享的 error（那是档案保存的报错位）
 const privacyError = ref('')
 const privacyAccepted = ref(false), sensitiveAccepted = ref(false), dangerOpen = ref(false), confirmation = ref(''), downloadUrl = ref('')
+// 清空数据后基础资料也一起没了：给出显式的重填入口，并把光标落到称呼输入框
+const rebuildPending = ref(false), nameFocused = ref(false)
 const sexes: Sex[] = ['male', 'female', 'undisclosed'], sexLabels = ['男', '女', '不便透露'], factLabels = ['未告知', '明确没有', '填写已知情况']
 const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
 const sexIndex = computed(() => sexes.indexOf(form.value.sex as Sex))
 watch(() => workspace.patientProfile, (profile) => editor.hydrate(profile), { immediate: true })
-watch(() => auth.user?.id, () => { password.value = ''; consent.value = null; downloadUrl.value = ''; confirmation.value = ''; notice.value = ''; editing.value = false; void loadConsent(); void loadMeasurements() })
+watch(() => auth.user?.id, () => { password.value = ''; consent.value = null; downloadUrl.value = ''; confirmation.value = ''; notice.value = ''; editing.value = false; rebuildPending.value = false; void loadConsent(); void loadMeasurements() })
 async function loadConsent() { const owner = auth.user?.id; if (auth.isLoggedIn) { try { const record = await getConsentRecord(); if (owner === auth.user?.id) consent.value = record } catch (cause) { if (owner === auth.user?.id) error.value = cause instanceof Error ? cause.message : '隐私记录读取失败' } } }
 async function loadPrivacy() { try { privacy.value = await getPrivacyMeta(); privacyError.value = '' } catch (cause) { privacyError.value = cause instanceof Error ? cause.message : '暂时无法连接，请稍后重试' } }
 async function loadMeasurements() {
@@ -146,9 +149,16 @@ function exportData() { void perform(async () => { const owner = auth.user?.id; 
 function openPolicy(section: 'privacy' | 'sensitive' | 'disclaimer') { uni.navigateTo({ url: `/pages/privacy/index?section=${section}` }) }
 function copyDownload() { const base = getApiBaseUrl().replace(/\/api\/?$/, ''); uni.setClipboardData({ data: `${base}${downloadUrl.value}` }) }
 function signOut() { void perform(async () => { await auth.logout(); notice.value = '已退出登录。' }) }
+function startRebuild() {
+  editing.value = true
+  rebuildPending.value = false
+  notice.value = ''
+  nameFocused.value = false
+  void nextTick(() => { nameFocused.value = true })
+}
 function confirmDestruction(removeAccount: boolean) {
   if (confirmation.value !== '删除') return
-  uni.showModal({ title: removeAccount ? '永久注销账户？' : '永久清空健康数据？', content: '此操作会删除账户中的相关数据，无法恢复。', confirmText: '确认删除', success: (answer) => { if (answer.confirm) void perform(async () => { if (removeAccount) { await deleteAccount(); auth.clearLocalSession() } else { await clearAccountData(); editor.reset(); busy.value = true; workspace.reset(); await workspace.initialize(true); await loadMeasurements() } confirmation.value = ''; dangerOpen.value = false; notice.value = '操作已完成。' }) } })
+  uni.showModal({ title: removeAccount ? '永久注销账户？' : '永久清空健康数据？', content: '此操作会删除账户中的相关数据，无法恢复。', confirmText: '确认删除', success: (answer) => { if (answer.confirm) void perform(async () => { if (removeAccount) { await deleteAccount(); auth.clearLocalSession() } else { await clearAccountData(); editor.reset(); busy.value = true; workspace.reset(); await workspace.initialize(true); await loadMeasurements(); rebuildPending.value = true } confirmation.value = ''; dangerOpen.value = false; notice.value = '操作已完成。' }) } })
 }
 </script>
 
@@ -164,6 +174,8 @@ function confirmDestruction(removeAccount: boolean) {
 .login-button { width: 100%; margin-top: 22px !important; }
 .account-section { margin-top: 25px; padding-top: 20px; border-top: 1px solid var(--glass-rule, #deded7); }
 .account-summary { margin-top: 20px; }
+.account-rebuild { margin-top: 16px; }
+.account-rebuild .live-primary { margin-top: 12px; }
 .measurement-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; }
 .fact-input { margin-top: 9px; }
 .policy-links { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; }
