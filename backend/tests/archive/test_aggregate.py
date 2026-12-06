@@ -182,6 +182,18 @@ def test_trend_points_and_keywords(
     assert keywords.get("流涕") == 1
 
 
+def test_trend_weight_day_uses_shanghai_date(db_client: TestClient, user: dict[str, Any]) -> None:
+    """上海 00:30 的体重在 UTC 还是前一天，日键必须按项目时区切。"""
+    _post_vital(
+        db_client, user, kind="weight", measured_at="2026-11-20 00:30:00+08:00", weight_kg=70.2
+    )
+
+    response = db_client.get("/api/archive/trend?days=90&limit=10", headers=_auth(user))
+    data = _body(response)["data"]
+
+    assert data["weight_points"] == [{"at": "2026-11-20", "weight_kg": 70.2}]
+
+
 def test_trend_validates_params(db_client: TestClient, user: dict[str, Any]) -> None:
     assert db_client.get("/api/archive/trend?days=400", headers=_auth(user)).status_code == 400
     assert db_client.get("/api/archive/trend?limit=99", headers=_auth(user)).status_code == 400

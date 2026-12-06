@@ -6,10 +6,10 @@
 
 from __future__ import annotations
 
-from datetime import date
 from typing import TYPE_CHECKING, Any
 
 from app.agent.departments import contains as department_ok
+from app.common.clock import now_shanghai
 
 if TYPE_CHECKING:
     from app.account.models import Profile
@@ -165,7 +165,8 @@ def map_profile_snapshot(profile: Profile) -> dict[str, Any]:
     conditions = profile.conditions if profile.conditions is not None else ["unknown"]
     allergies = profile.allergies if profile.allergies is not None else ["unknown"]
     assert profile.birth_date is not None  # 必填项在问诊入口已用 3001 拦下
-    today = date.today()
+    # 年龄按项目时区切日：服务器本地时区在境外主机上会把生日当天算成前一天
+    today = now_shanghai().date()
     age = today.year - profile.birth_date.year
     if (today.month, today.day) < (profile.birth_date.month, profile.birth_date.day):
         age -= 1

@@ -257,7 +257,8 @@ async def _triage_observations(
         )
         for row in rows
     ]
-    today = now.date()
+    # 设备日按上海切日：当前唯一调用方传的是 now_shanghai()，这里把口径钉在代码上
+    today = now.astimezone(SHANGHAI).date()
     device_days = [
         mock_watch.build_watch_data(user_id, today - timedelta(days=offset))
         for offset in range(observations.DEVICE_WINDOW_DAYS)
