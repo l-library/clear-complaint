@@ -820,6 +820,27 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 - `symptom_keywords` 取自结构化字段，按次数降序，最多 5 条。
 - 无数据时各数组为空，前端显示"数据不足"。
 
+### 9.3 病例 `GET /api/archive/cases` / `POST /api/archive/cases`
+
+仅读写当前账号手工确认的病例。列表按建档顺序由新到旧，返回 `{ records, total, page, size }`；`page` 从 1 开始，`size` 默认 20，最大 100。
+
+`POST` 新增病例。输入字段：
+
+| 字段 | 含义 |
+| --- | --- |
+| `visit_date` | 就诊日期，真实日历日期 `yyyy-MM-dd`；未知时留空，不用建档时间代替 |
+| `institution` | 医疗机构 |
+| `department` | 就诊科室 |
+| `chief_complaint` | 主诉 |
+| `medical_history` | 病史 |
+| `examinations` | 检查及结果 |
+| `original_diagnosis` | 原病历诊断 |
+| `original_management` | 原病历处理或医嘱 |
+
+字段值是字符串或 `null`，省略视为 `null`；前三项可空，后五项至少一项包含空白和 Unicode 格式字符（`Cf`）之外的内容，合法正文内的格式字符原样保留。七个文本字段合计最多 5000 Unicode 码点；超限或含 NUL、孤立代理码点均返回 400，不截断。不接收原文件、原文、预填草稿或来源片段。返回八字段以及 `id`、`created_at`、`updated_at`，两个时间戳按上海时区格式化，与就诊日期分开。
+
+`GET /api/archive/cases/{id}` 查询单条；`PUT /api/archive/cases/{id}` 按相同输入校验整条替换；`DELETE /api/archive/cases/{id}` 硬删除，返回 `data: null`。不存在或不属于当前账号均返回 404。
+
 ## 10. 提醒
 
 ### 10.1 `GET /api/reminders`
@@ -880,7 +901,7 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 { "url": "https://example.com/api/export/9f2b7c.zip", "expires_at": "2026-12-02 10:00:00", "size_bytes": 182734 }
 ```
 
-内容为全量 JSON（档案、体征、用药、计划、问诊、引用、随访、问答、提醒）与问诊记录 CSV。地址 24 小时有效。数据量过大（超过 50 MB）返回 3005。
+内容为全量 JSON（档案、病例、体征、用药、计划、问诊、引用、随访、问答、提醒）与问诊记录 CSV。`data.json` 中的 `cases` 仅含 9.3 的已确认病例字段及记录元数据。地址 24 小时有效。数据量过大（超过 50 MB）返回 3005。
 
 ### 11.2 `GET /api/export/{token}`
 
@@ -888,7 +909,7 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 
 ### 11.3 `DELETE /api/data`
 
-请求 `{ "confirm": "删除" }`。清空档案、体征、用药、计划、问诊、引用、随访、提醒、日报与事件记录，账号保留。响应 `{ "cleared": { "episodes": 3, "vitals": 5, "medications": 2, "reminders": 4 } }`。
+请求 `{ "confirm": "删除" }`。清空档案、病例、体征、用药、计划、问诊、引用、随访、提醒、日报与事件记录，账号保留。响应 `{ "cleared": { "cases": 1, "episodes": 3, "vitals": 5, "medications": 2, "reminders": 4 } }`。
 
 错误：3006 确认文本不匹配（HTTP 400）。
 

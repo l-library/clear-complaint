@@ -33,7 +33,7 @@ from app.account.schema import (
 from app.account.schema import (
     Profile as ProfileOut,
 )
-from app.archive.models import Medication, MedicationPlan, Vital
+from app.archive.models import CaseRecord, Medication, MedicationPlan, Vital
 from app.common.clock import format_shanghai, now_shanghai
 from app.common.codes import ErrorCode
 from app.common.errors import BizException
@@ -248,6 +248,9 @@ async def clear_user_data(session: AsyncSession, user: User, confirm: str) -> di
         raise BizException(ErrorCode.DELETE_CONFIRM_MISMATCH)
 
     counts = {
+        "cases": await session.scalar(
+            select(func.count()).select_from(CaseRecord).where(CaseRecord.user_id == user.id)
+        ),
         "episodes": await session.scalar(
             select(func.count()).select_from(Episode).where(Episode.user_id == user.id)
         ),
@@ -282,6 +285,7 @@ async def clear_user_data(session: AsyncSession, user: User, confirm: str) -> di
     await session.execute(delete(MedicationPlan).where(MedicationPlan.user_id == user.id))
     await session.execute(delete(Medication).where(Medication.user_id == user.id))
     await session.execute(delete(Vital).where(Vital.user_id == user.id))
+    await session.execute(delete(CaseRecord).where(CaseRecord.user_id == user.id))
     await session.execute(delete(DailyReport).where(DailyReport.user_id == user.id))
     await session.execute(delete(Profile).where(Profile.user_id == user.id))
     await session.commit()

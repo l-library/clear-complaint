@@ -24,7 +24,7 @@ function loader(overrides = {}, globals = {}) {
     if (name === 'pinia') return pinia
     if (!name.startsWith('@/')) return require(name)
     if (name.endsWith('.json')) return { default: JSON.parse(readFileSync(new URL(name.slice(2), src), 'utf8')) }
-    if (name.endsWith('.vue') && !['QWorkspace', 'QLiveArchive', 'QLivePlans', 'QDailyReport', 'QAccountPanel', 'QCityPicker', 'QEpisodeReview', 'QConsultationFlow', 'QSystemEvaluation'].some((component) => name === `@/components/${component}.vue`)) return {}
+    if (name.endsWith('.vue') && !['QWorkspace', 'QLiveArchive', 'QArchiveCases', 'QLivePlans', 'QDailyReport', 'QAccountPanel', 'QCityPicker', 'QEpisodeReview', 'QConsultationFlow', 'QSystemEvaluation'].some((component) => name === `@/components/${component}.vue`)) return {}
     if (cache.has(name)) return cache.get(name)
     let url = new URL(name.slice(2) + (name.endsWith('.vue') ? '' : '.ts'), src)
     if (!existsSync(url)) url = new URL(name.slice(2) + '/index.ts', src)
@@ -75,15 +75,20 @@ await Promise.all([api.request('/profile', { auth: true }), api.request('/profil
 assert.equal(refreshes, 1, 'Concurrent failures must share a single token rotation')
 assert.equal(sessions.getAccessToken(), 'SYNTHETIC-NEW')
 let finishOldRefresh
+const caseAttempts = []
 network = (options) => {
   if (options.url === '/api/auth/refresh') { finishOldRefresh = () => options.success({ statusCode: 200, data: { code: 0, data: { tokens: { ...tokens, access_token: 'SYNTHETIC-LATE-OLD' } } } }); return }
+  assert.equal(options.url, '/api/archive/cases')
+  assert.equal(options.method, 'POST')
+  caseAttempts.push(options.header.Authorization)
   options.success({ statusCode: 401, data: { code: 1004, message: 'expired' } })
 }
-const oldAccountRequest = api.request('/profile', { auth: true })
+const oldAccountRequest = loadRequest('@/api/archive').saveCase({ chief_complaint: 'SYNTHETIC OLD CASE' })
 for (let i = 0; i < 4; i += 1) await Promise.resolve()
 sessions.writeSession({ user: { id: 2, phone: '10000000001', is_demo: false, created_at: '2026-11-22 00:00:00' }, tokens: { ...tokens, access_token: 'SYNTHETIC-ACCOUNT-B', refresh_token: 'SYNTHETIC-B-REFRESH' }, profileComplete: true })
 finishOldRefresh()
 await assert.rejects(oldAccountRequest)
+assert.deepEqual(caseAttempts, ['Bearer SYNTHETIC-NEW'], 'A case write must never be retried with the new account token')
 assert.equal(sessions.getAccessToken(), 'SYNTHETIC-ACCOUNT-B', 'An old refresh must not overwrite or clear the new account')
 network = (options) => options.fail({ errMsg: 'network failed' })
 await assert.rejects(api.request('/profile', { auth: true }), (cause) => cause.code === -1)
@@ -354,6 +359,167 @@ releasePage()
 await stalePage
 assert.equal(archive.episodes.value.length, 0, 'A page response after logout must not restore health records')
 archiveScope.stop()
+
+const caseAuth = vue.reactive({ user: { id: 31 }, isLoggedIn: true })
+const caseWorkspace = vue.reactive({ auth: caseAuth, accountOpen: false })
+const caseWrites = [], caseDeletes = [], casePrompts = []
+let allowCaseLeave = false, failCaseSave = true, deferredCases = false, deferredSave = false
+let deferredDeleteConfirm = false, deferredDelete = false
+let releaseCases, releaseSave, releaseDeleteConfirm, releaseDelete
+const caseRecord = (id, values = {}) => ({ id, visit_date: null, institution: null, department: null, chief_complaint: 'SYNTHETIC CASE', medical_history: null, examinations: null, original_diagnosis: null, original_management: null, created_at: '2026-12-06 12:00:00', updated_at: '2026-12-06 12:00:00', ...values })
+const otherCase = caseRecord(73, { chief_complaint: 'SYNTHETIC OTHER CASE' })
+let ownCases = []
+const caseModules = loader({
+  '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => caseWorkspace },
+  '@/api/archive': {
+    listCases: async (page) => {
+      const records = caseAuth.user.id === 31 ? ownCases : [otherCase]
+      const result = { records, total: records.length, page, size: 20 }
+      return deferredCases ? new Promise((resolve) => { releaseCases = () => resolve(result) }) : result
+    },
+    saveCase: async (values, id) => {
+      caseWrites.push({ values, id })
+      if (failCaseSave) throw new Error('SYNTHETIC WRITE ERROR')
+      const saved = caseRecord(id ?? 72, values)
+      if (deferredSave) return new Promise((resolve) => { releaseSave = () => resolve(saved) })
+      ownCases = [saved]
+      return saved
+    },
+    deleteCase: async (id) => {
+      const ownerId = caseAuth.user.id
+      caseDeletes.push({ id, ownerId })
+      if (deferredDelete) await new Promise((resolve) => { releaseDelete = resolve })
+      if (ownerId === 31) ownCases = ownCases.filter((record) => record.id !== id)
+    },
+  },
+}, { uni: { showModal: (options) => {
+  casePrompts.push(options.confirmText)
+  if (deferredDeleteConfirm && options.confirmText === '删除') {
+    releaseDeleteConfirm = () => options.success({ confirm: true })
+    return
+  }
+  options.success({ confirm: allowCaseLeave })
+} } })
+const caseScope = vue.effectScope()
+const caseTab = caseScope.run(() => caseModules('@/components/QArchiveCases.vue').default.setup({}, { expose() {} }))
+await settle()
+caseTab.editCase()
+assert.equal(caseTab.editor.value.values.visit_date, '', 'Unknown visit date is not filled with the current date')
+caseTab.editor.value.values.institution = 'SYNTHETIC INSTITUTION'
+for (const blank of ['\u200b', '\ufeff', ' \u3000\u001c\u0085\u200d\u2060']) {
+  caseTab.editor.value.values.chief_complaint = blank
+  await caseTab.submitCase()
+  assert.equal(caseWrites.length, 0, 'Whitespace and format characters alone are not clinical content')
+  assert.equal(caseTab.actionError.value, '请至少填写一项病例内容')
+  assert.equal(caseTab.editor.value.values.chief_complaint, blank)
+}
+caseTab.editor.value.values.institution = ''
+caseTab.editor.value.values.chief_complaint = '🧪'.repeat(5000)
+assert.equal(caseTab.characterCount.value, 5000, 'Supplementary Unicode characters are counted once')
+caseTab.editor.value.values.original_diagnosis = '字'
+await caseTab.submitCase()
+assert.equal(caseWrites.length, 0, '5001 characters are rejected without truncation')
+caseTab.editor.value.values.original_diagnosis = ''
+await caseTab.submitCase()
+assert.equal(caseWrites[0].values.visit_date, null)
+assert.equal(caseTab.actionError.value, 'SYNTHETIC WRITE ERROR')
+assert.equal(caseTab.editor.value.values.chief_complaint, '🧪'.repeat(5000), 'Save failure retains the exact draft')
+assert.equal(await caseTab.confirmLeave(), false)
+assert.equal(caseTab.hasUnsaved(), true, 'Canceling the leave prompt retains edits')
+allowCaseLeave = true
+assert.equal(await caseTab.confirmLeave(), true)
+assert.equal(caseTab.editor.value, undefined)
+assert.equal(casePrompts.at(-1), '放弃')
+
+failCaseSave = false
+caseTab.editCase()
+const caseTextWithFormat = '\u200bSYNTHETIC NEW CASE\ufeff 👩\u200d🔬'
+caseTab.editor.value.values.chief_complaint = caseTextWithFormat
+await caseTab.submitCase()
+assert.equal(caseWrites.at(-1).values.chief_complaint, caseTextWithFormat)
+assert.equal(caseTab.editor.value, undefined)
+assert.equal(caseTab.detailId.value, 72)
+caseTab.editCase(caseTab.records.value[0])
+caseTab.editor.value.values.medical_history = 'SYNTHETIC EDIT'
+await caseTab.submitCase()
+assert.equal(caseWrites.at(-1).id, 72)
+assert.equal(caseTab.records.value[0].medical_history, 'SYNTHETIC EDIT')
+allowCaseLeave = false
+await caseTab.removeCase(72)
+assert.equal(casePrompts.at(-1), '删除')
+assert.deepEqual(caseDeletes, [], 'Canceling the delete prompt must not delete the record')
+allowCaseLeave = true
+await caseTab.removeCase(72)
+assert.deepEqual(caseDeletes, [{ id: 72, ownerId: 31 }])
+assert.equal(caseTab.records.value.length, 0)
+
+caseTab.editCase()
+caseTab.editor.value.values.examinations = 'SYNTHETIC PRIVATE DRAFT'
+deferredCases = true
+const staleCases = caseTab.loadCases()
+deferredSave = true
+const staleCaseSave = caseTab.submitCase()
+caseAuth.user = { id: 32 }
+assert.equal(caseTab.editor.value, undefined, 'An account switch immediately clears the form')
+assert.equal(caseTab.records.value.length, 0, 'An account switch immediately clears the list')
+deferredCases = false
+await settle()
+caseTab.editCase(otherCase)
+releaseCases()
+releaseSave()
+await Promise.all([staleCases, staleCaseSave])
+assert.deepEqual(caseTab.records.value.map(({ id }) => id), [73], 'Late reads and writes must not restore the old account')
+assert.equal(caseTab.editor.value.id, 73, 'A late write cannot close the new account editor')
+
+ownCases = [caseRecord(74)]
+caseAuth.user = { id: 31 }
+await settle()
+deferredDeleteConfirm = true
+const staleDeleteConfirm = caseTab.removeCase(74)
+assert.equal(casePrompts.at(-1), '删除')
+caseAuth.user = { id: 32 }
+await settle()
+deferredDeleteConfirm = false
+releaseDeleteConfirm()
+await staleDeleteConfirm
+assert.equal(caseDeletes.length, 1, 'Confirming after an account switch must not start the old deletion')
+assert.deepEqual(caseTab.records.value.map(({ id }) => id), [73])
+
+caseAuth.user = { id: 31 }
+await settle()
+deferredDelete = true
+const staleDelete = caseTab.removeCase(74)
+await settle()
+assert.deepEqual(caseDeletes.at(-1), { id: 74, ownerId: 31 }, 'Deletion already started with the old owner')
+caseAuth.user = { id: 32 }
+await settle()
+caseTab.detailId.value = 73
+const newOwnerRecords = caseTab.records.value
+releaseDelete()
+await staleDelete
+assert.equal(caseDeletes.length, 2, 'An old deletion must not be sent again after switching owners')
+assert.equal(caseTab.records.value, newOwnerRecords, 'A late deletion must not modify or reload the new account list')
+assert.equal(caseTab.total.value, 1)
+assert.equal(caseTab.detailId.value, 73)
+caseScope.stop()
+
+const guardedWorkspace = setup('pages/health-records/index')
+guardedWorkspace.store.openWorkspace('archive')
+await settle()
+let approveLeave = false, queriedLeave = 0
+let dirtyCase = true
+guardedWorkspace.component.healthArchive.value = {
+  hasUnsavedCase: () => dirtyCase,
+  confirmCaseLeave: async () => { queriedLeave += 1; if (approveLeave) dirtyCase = false; return approveLeave },
+}
+await guardedWorkspace.component.navigate('plans')
+await guardedWorkspace.component.requestNewConversation()
+assert.equal(guardedWorkspace.store.activeTab, 'archive', 'Workspace navigation and new conversation both respect canceled case edits')
+assert.equal(queriedLeave, 2)
+approveLeave = true
+await guardedWorkspace.component.navigate('plans')
+assert.equal(guardedWorkspace.store.activeTab, 'plans')
+guardedWorkspace.stop()
 
 const reviewProps = vue.reactive({ detail: { ...clone(detail), normalized: { symptom: ['SYNTHETIC SYMPTOM'], duration_text: 'unknown' }, self_attribution: 'SYNTHETIC ATTRIBUTION', gate: { red_flags: [{ rule_id: 'SYNTHETIC', name: 'SYNTHETIC FLAG' }], citations_verified: 0, citations_dropped: 2, clarify_rounds: 1 } }, pending: false })
 const review = loader()('@/components/QEpisodeReview.vue').default.setup(reviewProps, { expose() {} })
@@ -879,4 +1045,4 @@ for (const key of ['Enter', ' ', 'Tab']) keyboard.activateButton({ key, currentT
 control.disabled = true
 keyboard.activateButton({ key: 'Enter', currentTarget: control, preventDefault() {} })
 assert.equal(control.clicks, 2)
-console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion, supplement-failed and revision-updated cards, history turn replay, honest composer copy, evidence sections and disclaimer page, draft-keeping login, archive filters and pagination, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade, system evaluation toggle.')
+console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion, supplement-failed and revision-updated cards, history turn replay, honest composer copy, evidence sections and disclaimer page, draft-keeping login, archive filters and pagination, case forms and account isolation, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade, system evaluation toggle.')

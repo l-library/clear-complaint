@@ -28,7 +28,7 @@ RunDb = Callable[[Callable[[AsyncSession], Awaitable[Any]]], Any]
 Counts = Callable[[list[str]], dict[str, int]]
 
 # 清空数据保留账号，所以账号自身的两行留着：会话与隐私同意属于账号，
-# 不属于 api.md 11.3 列出的被清空内容（档案、体征、用药、计划、问诊、随访、提醒）
+# 不属于 api.md 11.3 列出的被清空内容（档案、病例、体征、用药、计划、问诊、随访、提醒）
 KEPT_BY_CLEAR = {"consent", "refresh_token"}
 
 

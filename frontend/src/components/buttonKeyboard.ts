@@ -1,4 +1,4 @@
-export function activateButton(event: KeyboardEvent) {
+export const activateButton = Object.assign((event: KeyboardEvent) => {
   // #ifdef H5
   if (event.key !== 'Enter' && event.key !== ' ') return
   const target = event.currentTarget
@@ -6,4 +6,9 @@ export function activateButton(event: KeyboardEvent) {
   event.preventDefault()
   if (!event.repeat) target.click()
   // #endif
-}
+}, {
+  // #ifdef H5
+  // uni-app otherwise normalizes the event, losing the DOM currentTarget and repeat.
+  __wwe: true,
+  // #endif
+})

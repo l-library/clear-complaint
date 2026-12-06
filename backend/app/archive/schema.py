@@ -1,4 +1,4 @@
-"""档案域的请求与响应模型，字段照 docs/api.md 第 2.4–2.6、7、8 节。"""
+"""档案域的请求与响应模型，字段照 docs/api.md 第 2.4–2.6、7–9 节。"""
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -130,3 +130,29 @@ class ArchiveTrend(BaseModel):
     temperature_points: list[dict[str, object]]
     spo2_points: list[dict[str, object]]
     symptom_keywords: list[dict[str, object]]
+
+
+class CaseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    visit_date: str | None = None
+    institution: str | None = None
+    department: str | None = None
+    chief_complaint: str | None = None
+    medical_history: str | None = None
+    examinations: str | None = None
+    original_diagnosis: str | None = None
+    original_management: str | None = None
+
+
+class CaseOut(CaseRequest):
+    id: int
+    created_at: str
+    updated_at: str
+
+
+class CasePage(BaseModel):
+    records: list[CaseOut]
+    total: int
+    page: int
+    size: int

@@ -1,8 +1,8 @@
-"""档案路由：体征、用药与用药计划。前缀只在 main.py 出现一次。"""
+"""档案路由：体征、用药、用药计划与病例。前缀只在 main.py 出现一次。"""
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.account import service as account_service
@@ -188,3 +188,43 @@ async def archive_trend(
     limit: Annotated[int, Query(ge=1, le=50)] = 10,
 ) -> ApiResponse[schema.ArchiveTrend]:
     return ok(schema.ArchiveTrend(**await service.trend(session, user.id, days, limit)))
+
+
+CaseId = Annotated[int, Path(ge=1, le=2**63 - 1)]
+
+
+@router.get("/archive/cases")
+async def list_cases(
+    session: SessionDep,
+    user: CurrentUser,
+    page: Annotated[int, Query(ge=1)] = 1,
+    size: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> ApiResponse[schema.CasePage]:
+    return ok(await service.list_cases(session, user.id, page, size))
+
+
+@router.post("/archive/cases")
+async def create_case(
+    payload: schema.CaseRequest, session: SessionDep, user: CurrentUser
+) -> ApiResponse[schema.CaseOut]:
+    return ok(await service.create_case(session, user.id, payload))
+
+
+@router.get("/archive/cases/{case_id}")
+async def get_case(
+    case_id: CaseId, session: SessionDep, user: CurrentUser
+) -> ApiResponse[schema.CaseOut]:
+    return ok(await service.get_case(session, user.id, case_id))
+
+
+@router.put("/archive/cases/{case_id}")
+async def update_case(
+    case_id: CaseId, payload: schema.CaseRequest, session: SessionDep, user: CurrentUser
+) -> ApiResponse[schema.CaseOut]:
+    return ok(await service.update_case(session, user.id, case_id, payload))
+
+
+@router.delete("/archive/cases/{case_id}")
+async def delete_case(case_id: CaseId, session: SessionDep, user: CurrentUser) -> ApiResponse[None]:
+    await service.delete_case(session, user.id, case_id)
+    return ok(None)

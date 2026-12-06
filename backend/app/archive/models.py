@@ -1,4 +1,4 @@
-"""档案域的 ORM 模型：体征、用药、用药计划。
+"""档案域的 ORM 模型：体征、用药、用药计划和病例。
 
 表结构只由 Alembic 迁移创建。体征按 kind 取用对应数值列，其余为 null；
 用药状态由业务层维护（expired 由定时任务置位，不在本层）。
@@ -16,6 +16,7 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
+    Text,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -90,3 +91,24 @@ class MedicationPlan(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
+
+
+class CaseRecord(Base):
+    __tablename__ = "case_record"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id"))
+    visit_date: Mapped[date | None] = mapped_column(Date)
+    institution: Mapped[str | None] = mapped_column(Text)
+    department: Mapped[str | None] = mapped_column(Text)
+    chief_complaint: Mapped[str | None] = mapped_column(Text)
+    medical_history: Mapped[str | None] = mapped_column(Text)
+    examinations: Mapped[str | None] = mapped_column(Text)
+    original_diagnosis: Mapped[str | None] = mapped_column(Text)
+    original_management: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (Index("ix_case_record_user_id_id", "user_id", "id"),)

@@ -1,4 +1,4 @@
-"""档案业务：体征与用药的校验、增删改查。
+"""档案业务：体征、用药与病例的校验、增删改查。
 
 数值边界是边界输入校验（非协商项），全部在服务层显式抛 3002/3003，
 不靠 pydantic 默认报错兜底——那样错误码与文案都对不上。
@@ -9,13 +9,15 @@ from collections import Counter
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from unicodedata import category
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.account.service import get_profile
 from app.agent.normalize import COLLOQUIAL_MAP
-from app.archive.models import Medication, MedicationPlan, Vital
+from app.archive.models import CaseRecord, Medication, MedicationPlan, Vital
+from app.archive.schema import CaseOut, CasePage, CaseRequest
 from app.common.clock import format_shanghai, now_shanghai
 from app.common.codes import ErrorCode
 from app.common.errors import BizException
@@ -680,3 +682,109 @@ async def trend(session: AsyncSession, user_id: int, days: int, limit: int) -> d
 
 
 __all__.extend(["overview", "trend"])
+
+
+# ---- 病例 ----
+
+# PostgreSQL UTF-8 text cannot store NUL or surrogate code points.
+_CASE_UNSUPPORTED_TEXT = re.compile(r"[\x00\ud800-\udfff]")
+
+
+def _case_values(payload: CaseRequest) -> dict[str, str | date | None]:
+    visit_date = None
+    if payload.visit_date is not None:
+        try:
+            visit_date = date.fromisoformat(payload.visit_date)
+        except ValueError:
+            raise BizException(ErrorCode.INVALID_PARAM, "就诊日期须为有效的 yyyy-MM-dd") from None
+        if visit_date.isoformat() != payload.visit_date:
+            raise BizException(ErrorCode.INVALID_PARAM, "就诊日期须为有效的 yyyy-MM-dd")
+
+    clinical = (
+        payload.chief_complaint,
+        payload.medical_history,
+        payload.examinations,
+        payload.original_diagnosis,
+        payload.original_management,
+    )
+    texts = (payload.institution, payload.department, *clinical)
+    if sum(len(value) for value in texts if value is not None) > 5000:
+        raise BizException(ErrorCode.INVALID_PARAM, "病例文本合计不能超过 5000 字")
+    if any(value and _CASE_UNSUPPORTED_TEXT.search(value) for value in texts):
+        raise BizException(ErrorCode.INVALID_PARAM, "病例文本包含不支持的字符")
+    if not any(
+        not char.isspace() and category(char) != "Cf" for value in clinical for char in value or ""
+    ):
+        raise BizException(ErrorCode.INVALID_PARAM, "请至少填写一项病例内容")
+
+    values: dict[str, str | date | None] = {
+        key: value if value and value.strip() else None
+        for key, value in payload.model_dump(exclude={"visit_date"}).items()
+    }
+    values["visit_date"] = visit_date
+    return values
+
+
+def _case_out(row: CaseRecord) -> CaseOut:
+    return CaseOut(
+        id=row.id,
+        visit_date=row.visit_date.isoformat() if row.visit_date else None,
+        institution=row.institution,
+        department=row.department,
+        chief_complaint=row.chief_complaint,
+        medical_history=row.medical_history,
+        examinations=row.examinations,
+        original_diagnosis=row.original_diagnosis,
+        original_management=row.original_management,
+        created_at=format_shanghai(row.created_at),
+        updated_at=format_shanghai(row.updated_at),
+    )
+
+
+async def list_cases(session: AsyncSession, user_id: int, page: int, size: int) -> CasePage:
+    owned = select(CaseRecord).where(CaseRecord.user_id == user_id)
+    total = await session.scalar(select(func.count()).select_from(owned.subquery())) or 0
+    offset = (page - 1) * size
+    records = (
+        await session.scalars(owned.order_by(CaseRecord.id.desc()).offset(offset).limit(size))
+        if offset < total
+        else ()
+    )
+    return CasePage(records=[_case_out(row) for row in records], total=total, page=page, size=size)
+
+
+async def _load_case(session: AsyncSession, user_id: int, case_id: int) -> CaseRecord:
+    row = await session.scalar(
+        select(CaseRecord).where(CaseRecord.id == case_id, CaseRecord.user_id == user_id)
+    )
+    if row is None:
+        raise BizException(ErrorCode.NOT_FOUND, "病例不存在")
+    return row
+
+
+async def get_case(session: AsyncSession, user_id: int, case_id: int) -> CaseOut:
+    return _case_out(await _load_case(session, user_id, case_id))
+
+
+async def create_case(session: AsyncSession, user_id: int, payload: CaseRequest) -> CaseOut:
+    row = CaseRecord(user_id=user_id, **_case_values(payload))
+    session.add(row)
+    await session.commit()
+    await session.refresh(row)
+    return _case_out(row)
+
+
+async def update_case(
+    session: AsyncSession, user_id: int, case_id: int, payload: CaseRequest
+) -> CaseOut:
+    row = await _load_case(session, user_id, case_id)
+    for key, value in _case_values(payload).items():
+        setattr(row, key, value)
+    await session.commit()
+    await session.refresh(row)
+    return _case_out(row)
+
+
+async def delete_case(session: AsyncSession, user_id: int, case_id: int) -> None:
+    await session.delete(await _load_case(session, user_id, case_id))
+    await session.commit()
