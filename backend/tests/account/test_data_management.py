@@ -131,6 +131,31 @@ def test_export_builds_and_downloads_once(
     assert db_client.get("/api/export/not-a-token").status_code == 404
 
 
+def test_export_token_survives_missing_file(
+    db_client: TestClient,
+    export_dir: Any,
+    user: dict[str, Any],
+) -> None:
+    """包文件丢了不能把令牌烧掉：404 之后同一令牌仍能下载一次。"""
+    built = db_client.get("/api/export", headers=_auth(user))
+    assert built.status_code == 200, built.text
+    token = _body(built)["data"]["url"].rsplit("/", 1)[-1]
+    path = export_dir / f"{token}.zip"
+    payload = path.read_bytes()
+    path.unlink()
+
+    missing = db_client.get(f"/api/export/{token}")
+    assert missing.status_code == 404
+
+    path.write_bytes(payload)
+    restored = db_client.get(f"/api/export/{token}")
+    assert restored.status_code == 200
+    assert restored.headers["cache-control"] == "no-store"
+
+    # 真正下载过之后才是一次性生效
+    assert db_client.get(f"/api/export/{token}").status_code == 404
+
+
 def test_export_requires_auth(db_client: TestClient) -> None:
     assert db_client.get("/api/export").status_code == 401
 
