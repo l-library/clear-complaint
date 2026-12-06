@@ -145,10 +145,19 @@ function setup(route = 'pages/index/index', options = {}) {
   const narrativeText = typeof options.narrative === 'string' ? options.narrative : null
   const auth = vue.reactive({ user: { id: 1 }, isLoggedIn: true, ensureFreshSession: async () => true })
   let failCreate = false, detailResolver, delayedDetail = false
-  const creations = [], routes = [], flights = [], answers = []
+  const creations = [], routes = [], flights = [], answers = [], retries = []
+  // 慢流夹具：建流停在原地，由用例手动发迟到事件再放行
+  let slowEvent, releaseSlow
+  // 详情队列：复现「流断了但终态还没落库」的连续拉取；最后一个值会一直重复
+  let detailQueue = Array.isArray(options.detailQueue) ? options.detailQueue.map(clone) : null
+  // 未入账夹具：提交被发出但详情里没有这一轮（后端没写进去）
+  let dropTurn = Boolean(options.dropTurn)
+  let currentProfile = clone(profile)
+  function nextDetail() { return detailQueue?.length ? (detailQueue.length > 1 ? detailQueue.shift() : detailQueue[0]) : currentDetail }
   let page = { route, options: {} }
   // 没听懂态只出现一次：重发后的第二次建流走正常单问分支，验证 retry 换了新 episode
   let notUnderstoodOnce = Boolean(options.notUnderstood)
+  // 失败问诊夹具：终态 failed，detail 里没有结论，重开应给失败卡与两个动作
   // 补充失败夹具（PR-C 修订失败）：result 保持上一版，gate.supplement_failed + 详情文案补回通知卡
   const supplementFailed = Boolean(options.supplementFailed)
   const supplementFailedNotice = 'SYNTHETIC SUPPLEMENT FAILED COPY'
@@ -162,6 +171,8 @@ function setup(route = 'pages/index/index', options = {}) {
     ? { ...clone(detail), clarify: null, turns: [clarifyTurn], episode: { ...clone(detail).episode, status: 'saved', saved_at: '2026-11-22 10:00:00', revision: 1 }, result: clone(detail).result, gate: { supplement_failed: true, degraded: false }, supplement_failed_notice: supplementFailedNotice }
     : resultUpdated
     ? { ...clone(detail), clarify: null, turns: [clarifyTurn], episode: { ...clone(detail).episode, status: 'saved', saved_at: '2026-11-22 10:00:00', revision: 1 }, result: clone(detail).result }
+    : options.failedEpisode
+    ? { ...clone(detail), clarify: null, result: null, turns: [clarifyTurn, { kind: 'clarify', question: 'SYNTHETIC QUESTION', action: 'answer', text: 'SYNTHETIC FAILED TURN' }], episode: { ...clone(detail).episode, status: 'failed' } }
     : options.notUnderstood
     ? { ...clone(detail), clarify: null, result: null, gate: { not_understood: true, degraded: false } }
     : detail
@@ -169,7 +180,16 @@ function setup(route = 'pages/index/index', options = {}) {
     listEpisodes: async () => ({ records: [], total: 0, page: 1, size: 20 }),
     createEpisodeStream: async (complaint, event, city, key) => {
       creations.push({ complaint, key })
+      // 后端把这次提交的主诉记进详情，重新描述据此取原文
+      currentDetail = { ...currentDetail, episode: { ...currentDetail.episode, complaint_text: complaint } }
+      if (detailQueue) detailQueue = detailQueue.map((item) => ({ ...item, episode: { ...item.episode, complaint_text: complaint } }))
       if (failCreate) throw new Error('SYNTHETIC transport failure')
+      if (options.slowCreate) {
+        slowEvent = event
+        event({ event: 'stage', data: { episode_id: 71, text: 'SYNTHETIC stage' } })
+        await new Promise((resolve) => { releaseSlow = resolve })
+        return
+      }
       if (notUnderstoodOnce) {
         notUnderstoodOnce = false
         event({ event: 'stage', data: { episode_id: 71, text: 'SYNTHETIC stage' } })
@@ -193,9 +213,11 @@ function setup(route = 'pages/index/index', options = {}) {
       event({ event: 'stage', data: { episode_id: 71, text: 'SYNTHETIC stage' } })
       event({ event: 'question', data: { episode_id: 71, question_id: 'q1', purpose: 'duration', text: 'SYNTHETIC QUESTION', can_skip: true } })
     },
-    getEpisode: () => delayedDetail ? new Promise((resolve) => { detailResolver = resolve }) : Promise.resolve(clone(currentDetail)),
+    getEpisode: () => delayedDetail ? new Promise((resolve) => { detailResolver = resolve }) : Promise.resolve(clone(nextDetail())),
     clarifyEpisodeStream: async (id, answer, event) => {
       answers.push({ id, answer })
+      // 后端把入账的轮次写进详情：未入账的提交不会出现在 turns 里
+      const recordTurn = (turn) => { currentDetail = { ...currentDetail, turns: [...(currentDetail.turns ?? []), turn] } }
       if (resultUpdated) {
         // 修订成功：后端发 notice result_updated，done 载荷带 revision
         event({ event: 'notice', data: { episode_id: id, kind: 'result_updated', text: resultUpdatedNotice, revision: 1 } })
@@ -214,8 +236,9 @@ function setup(route = 'pages/index/index', options = {}) {
         event({ event: 'done', data: { episode_id: id, triage: 'clinic', conditions_count: 0, gate: { degraded: false } } })
         return
       }
+      if (!dropTurn) recordTurn({ kind: answer.question_id === null ? 'supplement' : 'clarify', question: answer.question_id === null ? null : 'SYNTHETIC QUESTION', action: answer.action, text: answer.text })
       event({ event: 'question', data: { episode_id: id, question_id: 'q2', purpose: 'duration', text: 'SYNTHETIC NEXT', can_skip: true } })
-    }, retryEpisodeStream: async () => {},
+    }, retryEpisodeStream: async (id) => { retries.push({ id }) },
   }
   const uni = {
     ...baseUni,
@@ -225,8 +248,8 @@ function setup(route = 'pages/index/index', options = {}) {
   const modules = loader({
     '@/stores/auth': { useAuthStore: () => auth },
     '@/api/episodes': episodes,
-    '@/api/profile': { getProfile: async () => ({ profile: clone(profile) }) },
-    vue: { ...vue, onMounted() {} },
+    '@/api/profile': { getProfile: async () => ({ profile: clone(currentProfile) }) },
+    vue: { ...vue, onMounted() {}, onUnmounted() {} },
   }, { uni, getCurrentPages: () => [page], document: { activeElement: null, querySelector: () => null, querySelectorAll: () => [] }, HTMLElement: class {} })
   pinia.setActivePinia(pinia.createPinia())
   const scope = vue.effectScope()
@@ -234,7 +257,7 @@ function setup(route = 'pages/index/index', options = {}) {
   if (route !== 'pages/index/index') store.openWorkspace('chat')
   const component = scope.run(() => modules('@/components/QWorkspace.vue').default.setup({}, { expose() {} }))
   component.messageTransition.value = { play: (...args) => flights.push(args) }
-  return { auth, store, component, creations, answers, routes, flights, stop: () => scope.stop(), setFail: (value) => { failCreate = value }, delay: () => { delayedDetail = true }, resolve: () => detailResolver?.(clone(detail)), dropNarrative: () => { const revised = clone(currentDetail); delete revised.result.narrative; currentDetail = revised }, clearSupplement: () => { const revised = clone(currentDetail); delete revised.gate; delete revised.supplement_failed_notice; currentDetail = revised } }
+  return { auth, store, component, creations, answers, retries, routes, flights, stop: () => scope.stop(), setFail: (value) => { failCreate = value }, setProfile: (value) => { currentProfile = value }, emitLate: (event) => slowEvent?.(event), releaseSlow: () => releaseSlow?.(), keepTurn: () => { dropTurn = false }, delay: () => { delayedDetail = true }, resolve: () => detailResolver?.(clone(detail)), dropNarrative: () => { const revised = clone(currentDetail); delete revised.result.narrative; currentDetail = revised }, clearSupplement: () => { const revised = clone(currentDetail); delete revised.gate; delete revised.supplement_failed_notice; currentDetail = revised } }
 }
 for (const route of ['pages/index/index', 'pages/chat/index']) {
   const app = setup(route)
@@ -730,14 +753,20 @@ failed.setFail(true)
 failed.store.draft = 'SYNTHETIC RETRY'
 failed.store.sendMessage()
 await settle()
-assert.match(failed.store.error, /transport failure/)
+assert.equal(failed.store.error, '', 'A failed create must not leave a raw transport string on screen')
+assert.equal(failed.store.canRetryCreate, true, 'An unknown create outcome must offer the retry card')
+assert.equal(failed.store.draft, 'SYNTHETIC RETRY', 'A failed send must keep the typed complaint')
 assert.equal(failed.store.messages.length, 1)
 assert.equal(failed.store.result, null)
+const failedHtml = await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => failed.store } })
+assert.match(failedHtml, /未能确认问诊是否已创建/, 'A create without an episode id must explain the unknown outcome')
+assert.match(failedHtml, /重试原描述/, 'The retry card carries the reuse action')
+assert.match(failedHtml, /修改后新建问诊/, 'The retry card carries the edit-then-create action')
 const key = failed.creations[0].key
 await failed.store.retry()
 assert.equal(failed.creations[1].key, key, 'A network retry must reuse the original idempotency key')
 failed.stop()
-// 没听懂态（not_understood）：「重新描述」必须换新幂等键重发，不能落回只重拉详情的死分支
+// 没听懂态（not_understood）：「重新描述」进修改入口，改后新建必须换新幂等键，不能复用旧键
 const unclear = setup('pages/chat/index', { notUnderstood: true })
 await unclear.store.initialize()
 unclear.store.draft = 'SYNTHETIC UNCLEAR'
@@ -746,16 +775,22 @@ await settle()
 assert.equal(unclear.store.notice.kind, 'not_understood')
 assert.equal(unclear.store.result, null)
 assert.match(await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => unclear.store } }), /重新描述/, 'The not-understood notice card must render the redescription button')
+assert.equal(unclear.retries.length, 0, 'A not-understood episode is archived, so its retry action must not re-POST /retry')
 const unclearKey = unclear.creations[0].key
-await unclear.store.retry()
+unclear.store.editReplacement()
+assert.equal(unclear.store.editingReplacement, true, '重新描述 opens the replacement composer')
+assert.equal(unclear.store.replacementDraft, 'SYNTHETIC UNCLEAR', 'The replacement composer starts from the original complaint')
+unclear.store.replacementDraft = 'SYNTHETIC UNCLEAR, REWRITTEN'
+unclear.store.sendReplacement()
 await settle()
-assert.equal(unclear.creations.length, 2, 'A not-understood retry must resend the complaint as a new episode')
-assert.equal(unclear.creations[1].complaint, 'SYNTHETIC UNCLEAR')
-assert.notEqual(unclear.creations[1].key, unclearKey, 'A not-understood resend must take a fresh idempotency key: the same key would return the same episode')
+assert.equal(unclear.creations.length, 2, 'Redescribing must create a new episode')
+assert.equal(unclear.creations[1].complaint, 'SYNTHETIC UNCLEAR, REWRITTEN')
+assert.notEqual(unclear.creations[1].key, unclearKey, 'A redescription must take a fresh idempotency key: the same key would return the same episode')
 assert.equal(unclear.store.notice, null)
 assert.equal(unclear.store.error, '')
-assert.equal(unclear.store.messages.length, 1, 'The resend restarts the conversation with the original complaint')
-assert.equal(unclear.store.messages[0].content, 'SYNTHETIC UNCLEAR')
+assert.equal(unclear.store.editingReplacement, false, 'Sending the replacement closes the editor')
+assert.equal(unclear.store.messages.length, 1, 'The resend restarts the conversation with the rewritten complaint')
+assert.equal(unclear.store.messages[0].content, 'SYNTHETIC UNCLEAR, REWRITTEN')
 unclear.stop()
 // 删空不出档（约束四）：notice 渲染、诚实占位、不再假承诺提醒、历史重开恢复
 const closed = setup('pages/chat/index', { noConclusion: true })
@@ -776,7 +811,7 @@ assert.equal(await closed.store.openConversation('71'), true)
 await settle()
 assert.equal(closed.store.notice.kind, 'no_conclusion', 'Reopening a saved no-conclusion episode must restore the notice from the detail-provided copy')
 assert.match(closed.store.noConclusionText, /不提供分诊档位与就诊科室/, 'The reopen path renders the copy the detail endpoint provides')
-assert.deepEqual(Array.from(closed.store.messages, (message) => `${message.role}:${message.content}`), ['user:SYNTHETIC UI TEST', 'assistant:SYNTHETIC QUESTION', 'user:我不清楚'], 'Reopening replays the complaint and the clarification turn from the detail payload, with the same visible answer copy as submission')
+assert.deepEqual(Array.from(closed.store.messages, (message) => `${message.role}:${message.content}`), ['user:SYNTHETIC NO CONCLUSION', 'assistant:SYNTHETIC QUESTION', 'user:我不清楚'], 'Reopening replays the complaint and the clarification turn from the detail payload, with the same visible answer copy as submission')
 closed.stop()
 // N4 叙述主声部：流内叙述段先于表单段渲染、缺席时表单照常、历史重开恢复、修订降级清除
 const narrativeText = 'SYNTHETIC NARRATIVE 从你描述的腹痛和腹泻半天看，这次更像常见的急性胃肠问题……'
@@ -798,7 +833,7 @@ assert.equal(narrativeApp.store.narrative, null)
 assert.equal(await narrativeApp.store.openConversation('71'), true)
 await settle()
 assert.equal(narrativeApp.store.narrative, narrativeText, 'Reopening an episode must restore the narrative from the detail payload')
-assert.deepEqual(Array.from(narrativeApp.store.messages, (message) => `${message.role}:${message.content}`), ['user:SYNTHETIC UI TEST', 'assistant:SYNTHETIC QUESTION', 'user:我不清楚', 'user:SYNTHETIC SUPPLEMENT'], 'Replay covers both turn kinds: a clarification question with its answer, and a supplement answer with no question')
+assert.deepEqual(Array.from(narrativeApp.store.messages, (message) => `${message.role}:${message.content}`), ['user:腹痛、腹泻半天', 'assistant:SYNTHETIC QUESTION', 'user:我不清楚', 'user:SYNTHETIC SUPPLEMENT'], 'Replay covers both turn kinds: a clarification question with its answer, and a supplement answer with no question')
 narrativeApp.dropNarrative()
 narrativeApp.store.draft = '补充：夜里又腹泻了两次'
 await narrativeApp.store.sendMessage()
@@ -826,7 +861,7 @@ assert.equal(supplementApp.store.notice, null)
 assert.equal(await supplementApp.store.openConversation('71'), true)
 await settle()
 assert.equal(supplementApp.store.notice.kind, 'supplement_failed', 'Reopening must restore the notice from the detail copy')
-assert.deepEqual(Array.from(supplementApp.store.messages, (message) => `${message.role}:${message.content}`), ['user:SYNTHETIC UI TEST', 'assistant:SYNTHETIC QUESTION', 'user:我不清楚'], 'Replaying turns must not resurrect a transient notice: the supplement-failed card still owns the slot')
+assert.deepEqual(Array.from(supplementApp.store.messages, (message) => `${message.role}:${message.content}`), ['user:SYNTHETIC COMPLAINT', 'assistant:SYNTHETIC QUESTION', 'user:我不清楚'], 'Replaying turns must not resurrect a transient notice: the supplement-failed card still owns the slot')
 supplementApp.clearSupplement()
 supplementApp.store.newConversation()
 assert.equal(await supplementApp.store.openConversation('71'), true)
@@ -864,7 +899,7 @@ const composerSource = h5(readFileSync(new URL('components/QComposer.vue', src),
 assert.doesNotMatch(composerSource, /name="plus"/, 'The composer may not reuse the new-consultation plus icon')
 assert.match(composerSource, /aria-label="查看健康档案"/, 'The composer affordance must read as archive navigation, not adding')
 assert.doesNotMatch(composerSource, /privacy-button|showPrivacy|anonymous/, 'The ghost privacy button is gone: privacy lives on the account panel and policy pages')
-const compactComposer = await renderComponent('QComposer', { modelValue: '', compact: true })
+const compactComposer = await renderComponent('QComposer', { modelValue: '', compact: true, openArchive: true })
 assert.match(compactComposer, /aria-label="查看健康档案"/)
 assert.doesNotMatch(compactComposer, /隐私/, 'The compact composer must not carry a mute privacy button')
 assert.doesNotMatch(compactComposer, /aria-label="添加健康资料"/, 'The old upload-residue label must be gone')
@@ -1212,4 +1247,249 @@ for (const key of ['Enter', ' ', 'Tab']) keyboard.activateButton({ key, currentT
 control.disabled = true
 keyboard.activateButton({ key: 'Enter', currentTarget: control, preventDefault() {} })
 assert.equal(control.clicks, 2)
-console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion, supplement-failed and revision-updated cards, history turn replay, honest composer copy, evidence sections and disclaimer page, draft-keeping login, archive filters and pagination, case forms and account isolation, case prefill merge and late-response isolation, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade, system evaluation toggle.')
+// —— 失败恢复与输入防丢失 ——
+// 上限按码点算：500 个 emoji（1000 个 UTF-16 单元）可以发，501 个一个请求都不发、原文留在输入框
+const emoji = (count) => '😀'.repeat(count)
+const boundaryComposerHtml = (value) => renderComponent('QComposer', { modelValue: value, consultation: true, openArchive: true })
+const composer500 = await boundaryComposerHtml(emoji(500))
+assert.match(composer500, /500 \/ 500/, 'The counter counts code points, not UTF-16 units')
+assert.doesNotMatch(composer500, /请将内容缩短到/, '500 code points are allowed')
+const composer501 = await boundaryComposerHtml(emoji(501))
+assert.match(composer501, /请将内容缩短到 500 字以内/, '501 code points are refused with the limit copy')
+assert.match(composer501, /class="send-button"[^>]*disabled/, 'An over-limit input cannot be sent')
+const overLimit = setup('pages/chat/index')
+await overLimit.store.initialize()
+overLimit.store.draft = emoji(500)
+overLimit.store.sendMessage()
+await settle()
+assert.equal(overLimit.creations.length, 1, 'A 500-code-point complaint must reach the network')
+assert.equal(Array.from(overLimit.creations[0].complaint).length, 500)
+assert.equal(overLimit.store.error, '')
+overLimit.stop()
+const overLimitStop = setup('pages/chat/index')
+await overLimitStop.store.initialize()
+overLimitStop.store.draft = emoji(501)
+overLimitStop.store.sendMessage()
+// The composer clears the last error once the draft changes again, so read the refusal while it is fresh.
+assert.match(overLimitStop.store.error, /请将内容缩短到 500 字以内/, 'A 501-code-point complaint is refused with the limit copy')
+await settle()
+assert.equal(overLimitStop.creations.length, 0, 'A 501-code-point complaint must not reach the network')
+assert.equal(overLimitStop.store.messages.length, 0)
+assert.equal(overLimitStop.store.draft, emoji(501), 'The over-limit text stays in the composer')
+overLimitStop.stop()
+
+// 追问回答同样按码点算，超限时保留输入、不发请求
+const answerLimit = setup('pages/chat/index')
+await answerLimit.store.initialize()
+answerLimit.store.draft = 'SYNTHETIC COMPLAINT'
+answerLimit.store.sendMessage()
+await settle()
+assert.equal(answerLimit.store.pendingQuestion.question_id, 'q1')
+answerLimit.store.answerText = emoji(500)
+await answerLimit.store.submitAnswer('answer')
+await settle()
+assert.equal(answerLimit.answers.length, 1, 'A 500-code-point clarifying answer must reach the network')
+assert.equal(Array.from(answerLimit.answers[0].answer.text).length, 500)
+answerLimit.store.answerText = emoji(501)
+answerLimit.store.submitAnswer('answer')
+assert.match(answerLimit.store.error, /请将内容缩短到 500 字以内/, 'A 501-code-point answer is refused with the limit copy')
+await settle()
+assert.equal(answerLimit.answers.length, 1, 'A 501-code-point answer must not reach the network')
+assert.equal(answerLimit.store.answerText, emoji(501), 'The over-limit answer stays in the input')
+assert.match(await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => answerLimit.store } }), /请将内容缩短到 500 字以内/, 'The clarify card surfaces the limit copy next to the answer input')
+answerLimit.stop()
+
+// 结果后补充同样按码点算
+const supplementLimit = setup('pages/chat/index')
+await supplementLimit.store.initialize()
+supplementLimit.store.draft = 'SYNTHETIC COMPLAINT'
+supplementLimit.store.sendMessage()
+await settle()
+supplementLimit.store.pendingQuestion = null
+supplementLimit.store.draft = emoji(500)
+supplementLimit.store.sendMessage()
+await settle()
+assert.equal(supplementLimit.answers.at(-1).answer.question_id, null, 'A post-result answer goes out as a supplement')
+assert.equal(Array.from(supplementLimit.answers.at(-1).answer.text).length, 500, 'A 500-code-point supplement must reach the network')
+assert.equal(supplementLimit.store.error, '')
+const supplementCount = supplementLimit.answers.length
+supplementLimit.store.draft = emoji(501)
+supplementLimit.store.sendMessage()
+await settle()
+assert.equal(supplementLimit.answers.length, supplementCount, 'A 501-code-point supplement must not reach the network')
+assert.equal(supplementLimit.store.draft, emoji(501), 'The over-limit supplement stays in the composer')
+supplementLimit.stop()
+
+// 历史里的失败问诊：重开显示失败卡＋两个动作，重试原问诊只复用同一条 episode
+const failedHistory = setup('pages/chat/index', { failedEpisode: true })
+await failedHistory.store.initialize()
+assert.equal(await failedHistory.store.openConversation('71'), true)
+await settle()
+assert.equal(failedHistory.store.failed, true, 'A stored failed episode reopens as failed')
+const failedHistoryHtml = await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => failedHistory.store } })
+assert.match(failedHistoryHtml, /本轮问诊未能完成/, 'The card names the failure')
+assert.match(failedHistoryHtml, /重试原问诊/, 'Reopening a failed episode offers the same-episode retry')
+assert.match(failedHistoryHtml, /修改后新建问诊/, 'Reopening a failed episode offers edit-then-create')
+assert.match(failedHistoryHtml, /SYNTHETIC FAILED TURN/, 'The card shows what was submitted last')
+await failedHistory.store.retry()
+await settle()
+assert.deepEqual(Array.from(failedHistory.retries, (item) => item.id), [71], 'Retrying a failed episode re-POSTs that episode')
+assert.equal(failedHistory.creations.length, 0, 'Retrying a failed episode must not create another one')
+assert.equal(failedHistory.store.result, null)
+failedHistory.stop()
+
+// 建流后终态落库为 failed：停在失败态，重试复用同一条，改描述才新建（新幂等键、旧记录原样）
+const generatingDetail = { ...clone(detail), clarify: null, episode: { ...clone(detail).episode, status: 'generating' } }
+const failedDetail = { ...clone(detail), clarify: null, turns: [{ kind: 'clarify', question: 'SYNTHETIC QUESTION', action: 'answer', text: 'SYNTHETIC FAILED TURN' }], episode: { ...clone(detail).episode, status: 'failed' } }
+const failedRun = setup('pages/chat/index', { detailQueue: [generatingDetail, failedDetail] })
+await failedRun.store.initialize()
+failedRun.store.draft = 'SYNTHETIC FAILED COMPLAINT'
+failedRun.store.sendMessage()
+await settle()
+assert.equal(failedRun.store.waitingForDetail, true, 'A status still generating shows the unconfirmed card until the recheck lands')
+await new Promise((resolve) => setTimeout(resolve, 400))
+await settle()
+assert.equal(failedRun.store.failed, true, 'A stream that dies before the terminal write still settles on failed')
+assert.equal(failedRun.store.waitingForDetail, false)
+assert.equal(failedRun.store.streamActive, false)
+assert.equal(failedRun.store.draft, 'SYNTHETIC FAILED COMPLAINT', 'The typed complaint survives a failed run')
+assert.equal(failedRun.store.messages.length, 1, 'The unsent complaint stays as the only bubble')
+const failedKey = failedRun.creations[0].key
+failedRun.store.editReplacement()
+assert.equal(failedRun.store.replacementDraft, 'SYNTHETIC FAILED COMPLAINT', 'The replacement composer starts from the failed complaint')
+failedRun.store.replacementDraft = 'SYNTHETIC FAILED COMPLAINT, REWRITTEN'
+failedRun.store.sendReplacement()
+await settle()
+assert.equal(failedRun.creations.length, 2, 'Editing the description creates a new episode')
+assert.notEqual(failedRun.creations[1].key, failedKey, 'A rewritten complaint takes a fresh idempotency key: the old key would return the failed episode')
+assert.equal(failedRun.creations[1].complaint, 'SYNTHETIC FAILED COMPLAINT, REWRITTEN')
+assert.deepEqual(failedRun.creations[0], { complaint: 'SYNTHETIC FAILED COMPLAINT', key: failedKey }, 'The failed record keeps its own text and key')
+failedRun.stop()
+
+// 未入账的回答：气泡撤回、输入保留、同一条问题可以接着答
+const unrecorded = setup('pages/chat/index', { dropTurn: true })
+await unrecorded.store.initialize()
+unrecorded.store.draft = 'SYNTHETIC COMPLAINT'
+unrecorded.store.sendMessage()
+await settle()
+unrecorded.store.answerText = 'SYNTHETIC UNRECORDED ANSWER'
+await unrecorded.store.submitAnswer('answer')
+assert.match(unrecorded.store.error, /本次内容未提交/, 'An answer the backend did not record is reported as unsubmitted')
+assert.equal(unrecorded.store.answerText, 'SYNTHETIC UNRECORDED ANSWER', 'The unrecorded answer stays in the input')
+assert.equal(unrecorded.store.pendingQuestion?.question_id, 'q1', 'The same question stays answerable')
+assert.deepEqual(Array.from(unrecorded.store.messages, (item) => `${item.role}:${item.content}`), ['user:SYNTHETIC COMPLAINT'], 'The unrecorded bubble is withdrawn so the transcript does not lie')
+unrecorded.keepTurn()
+await unrecorded.store.submitAnswer('answer')
+await settle()
+assert.equal(unrecorded.answers.length, 2, 'The retained input can be submitted again')
+assert.equal(unrecorded.store.error, '')
+assert.equal(unrecorded.store.answerText, '', 'A recorded answer clears the input')
+unrecorded.stop()
+
+// 慢流：终态未落库时保持待确认，收敛后再展示结果
+const savedDetail = { ...clone(detail), clarify: null, episode: { ...clone(detail).episode, status: 'saved', saved_at: '2026-11-22 10:00:00' } }
+const slowReconcile = setup('pages/chat/index', { detailQueue: [generatingDetail, savedDetail] })
+await slowReconcile.store.initialize()
+slowReconcile.store.draft = 'SYNTHETIC SLOW STREAM'
+slowReconcile.store.sendMessage()
+await settle()
+assert.equal(slowReconcile.store.waitingForDetail, true, 'A poll that only sees generating keeps the unconfirmed card')
+await new Promise((resolve) => setTimeout(resolve, 400))
+await settle()
+assert.equal(slowReconcile.store.waitingForDetail, false, 'The recheck settles once the terminal state lands')
+assert.equal(slowReconcile.store.streamActive, false)
+assert.equal(slowReconcile.store.failed, false)
+assert.ok(slowReconcile.store.result, 'The settlement publishes the result')
+assert.equal(slowReconcile.store.messages.length, 1)
+slowReconcile.stop()
+
+// 慢流：离开后迟到的事件不得写进新会话
+const abandoned = setup('pages/chat/index', { slowCreate: true })
+await abandoned.store.initialize()
+abandoned.store.draft = 'SYNTHETIC ABANDONED'
+abandoned.store.sendMessage()
+await settle()
+assert.equal(abandoned.store.streamActive, true, 'The create stream is still open')
+assert.equal(abandoned.store.episodeId, 71)
+abandoned.store.newConversation()
+abandoned.emitLate({ event: 'question', data: { episode_id: 71, question_id: 'q9', purpose: 'duration', text: 'LATE QUESTION', can_skip: true } })
+abandoned.emitLate({ event: 'notice', data: { episode_id: 71, kind: 'no_conclusion', text: 'LATE NOTICE' } })
+abandoned.emitLate({ event: 'safety', data: { episode_id: 71, kind: 'crisis', rule_ids: ['LATE'], version: 1, copy: ['LATE COPY'] } })
+await settle()
+assert.equal(abandoned.store.pendingQuestion, null, 'A late question must not open on the new session')
+assert.equal(abandoned.store.notice, null, 'A late notice must not land on the new session')
+assert.equal(abandoned.store.safety, null, 'A late safety event must not land on the new session')
+assert.equal(abandoned.store.messages.length, 0)
+abandoned.releaseSlow()
+await settle()
+assert.equal(abandoned.store.messages.length, 0, 'Finishing the abandoned stream must not touch the new session')
+assert.equal(abandoned.store.episodeId, null)
+assert.equal(abandoned.store.pendingQuestion, null)
+abandoned.stop()
+
+// 清空→重建→可发送：清空后不重建已删数据，重建入口把光标落到基础资料表单，保存后能重新开始问诊
+const panelCalls = { cleared: 0, profile: [] }
+const rebuildAuth = vue.reactive({ user: { id: 1, phone: 'SYNTHETIC' }, isLoggedIn: true, loading: false, updateProfileComplete() {}, clearLocalSession() {}, logout: async () => {} })
+const clearedProfile = { ...clone(profile), birth_date: null, sex: null, age_years: null, required_missing: ['birth_date', 'sex'] }
+const editorForm = vue.ref({ name: '', birth_date: '', sex: '', city_code: null, city_name: '', conditions: '', allergies: '', condition_note: '', allergy_note: '', conditionState: 0, allergyState: 0 })
+const editorFake = {
+  form: editorForm, measurements: vue.ref({ height_cm: '', weight_kg: '' }), measurementsLoaded: vue.ref(true),
+  busy: vue.ref(false), error: vue.ref(''), notice: vue.ref(''), editing: vue.ref(false),
+  savedMeasurements: { height_cm: '', weight_kg: '' }, dirty: false,
+  hydrate(value) { editorForm.value = { ...editorForm.value, name: value?.name || '', birth_date: value?.birth_date || '', sex: value?.sex || '', city_code: value?.city_code || null, city_name: value?.city_name || '' } },
+  hydrateMeasurements() {}, accept() { editorFake.dirty = false }, acceptMeasurement() {}, reset() { editorForm.value = { ...editorForm.value, name: '', birth_date: '', sex: '', conditions: '', allergies: '', condition_note: '', allergy_note: '', conditionState: 0, allergyState: 0 } },
+}
+const panelWorkspace = setup('pages/chat/index')
+panelWorkspace.setProfile(clearedProfile)
+await panelWorkspace.store.initialize()
+await panelWorkspace.store.initialize(true)
+assert.equal(panelWorkspace.store.readyToSend, false, 'A cleared account cannot start a consult')
+panelWorkspace.store.draft = 'SYNTHETIC BEFORE REBUILD'
+assert.equal(panelWorkspace.store.sendMessage(), false, 'A cleared account gets the profile prompt instead of a request')
+assert.equal(panelWorkspace.creations.length, 0)
+const panelUni = { showModal: (options) => options.success({ confirm: true }), navigateTo() {}, setClipboardData() {}, getStorageSync: baseUni.getStorageSync }
+function mountAccountPanel() {
+  const modules = loader({
+    vue: { ...vue, onMounted() {}, onUnmounted() {} },
+    '@/stores/auth': { useAuthStore: () => rebuildAuth },
+    '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => panelWorkspace.store },
+    '@/stores/profileDraft': { useProfileDraftStore: () => editorFake },
+    '@/api/profile': { updateProfile: async (body) => { panelCalls.profile.push(body); return { ...clearedProfile, ...body, required_missing: [], age_years: 26 } } },
+    '@/api/account': { clearAccountData: async () => { panelCalls.cleared += 1 }, deleteAccount: async () => {}, exportAccountData: async () => ({ url: '/api/export/synthetic', expires_at: 'SYNTHETIC' }) },
+    '@/api/health': { getConsentRecord: async () => null, saveVital: async () => ({}) },
+    '@/api/archive': { getArchiveOverview: async () => ({ vitals: [] }) },
+    '@/api/meta': { getPrivacyMeta: async () => ({ current_version: 1 }) },
+    '@/request': { getApiBaseUrl: () => 'http://localhost:8000/api' },
+  }, { uni: panelUni })
+  const scope = vue.effectScope()
+  return scope.run(() => modules('@/components/QAccountPanel.vue').default.setup({}, { expose() {} }))
+}
+const panelComponent = mountAccountPanel()
+assert.equal(panelComponent.rebuildPending.value, false, 'A freshly opened panel does not claim the data was cleared')
+panelComponent.confirmation.value = '删除'
+panelComponent.confirmDestruction(false)
+await settle()
+assert.equal(panelCalls.cleared, 1, 'Clearing health data calls the account API once')
+assert.equal(panelComponent.rebuildPending.value, true, 'A successful clear offers the rebuild entry')
+assert.equal(panelComponent.error.value, '', 'A successful clear leaves no error behind')
+assert.equal(panelCalls.profile.length, 0, 'Clearing must not recreate a profile from the deleted data')
+assert.equal(panelWorkspace.store.readyToSend, false)
+panelComponent.startRebuild()
+assert.equal(panelComponent.rebuildPending.value, false, 'The entry hands over to the existing profile form')
+assert.equal(panelComponent.editing.value, true, 'The rebuild entry opens the existing profile form')
+await settle()
+assert.equal(panelComponent.nameFocused.value, true, 'The rebuild entry focuses the profile form')
+editorForm.value.birth_date = '2000-01-02'
+editorForm.value.sex = 'undisclosed'
+panelComponent.saveProfile()
+await settle()
+assert.equal(panelCalls.profile.length, 1, 'Rebuilding saves through the existing profile endpoint')
+assert.equal(JSON.stringify(panelCalls.profile[0]), JSON.stringify({ name: 'SYNTHETIC USER', birth_date: '2000-01-02', sex: 'undisclosed', city_code: null, city_name: null, conditions: null, allergies: null, condition_note: '', allergy_note: '' }), 'Rebuilding sends only the fields the profile form owns')
+assert.equal(panelWorkspace.store.readyToSend, true, 'Saved basics make the account able to start a consult again')
+panelWorkspace.store.draft = 'SYNTHETIC AFTER REBUILD'
+assert.equal(panelWorkspace.store.sendMessage(), true, 'After rebuilding basics the account can send a complaint again')
+await settle()
+assert.equal(panelWorkspace.creations.at(-1).complaint, 'SYNTHETIC AFTER REBUILD')
+panelWorkspace.stop()
+
+console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion, supplement-failed and revision-updated cards, history turn replay, honest composer copy, code-point limits, failed-episode recovery, unrecorded answers, slow-stream late events, cleared-account rebuild, evidence sections and disclaimer page, draft-keeping login, archive filters and pagination, case forms and account isolation, case prefill merge and late-response isolation, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade, system evaluation toggle.')

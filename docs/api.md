@@ -1262,4 +1262,4 @@ request.v2 新增唯一可选顶层字段 `observations`，由后端开关 `AGEN
 
 未知 `schema_version` 归 6003（输出不可用）而不是 4004：认不出 schema 就不知道这批字段该按哪套证据规则校验，猜版本会把 v2 的改写值按 v1 规则误杀；只有已知 schema 配错 `workflow_version` 才是版本对不上，按协议不合规处理。
 
-开关 `AGENTARTS_RECORD_PREFILL_ENABLED` 默认关闭，关闭时直接返回 6001，**不发起任何平台请求**，也不接受降级放行；上线前需注入 `AGENTARTS_RECORD_PREFILL_URL` 与 `AGENTARTS_RECORD_PREFILL_API_KEY`（与第 17 节的键各自独立）。单次调用总预算 60 秒，平台侧模型节点 45 秒、零重试；事件流累计上限 4 MB。
+开关 `AGENTARTS_RECORD_PREFILL_ENABLED` 默认关闭，关闭时直接返回 6001，**不发起任何平台请求**，也不接受降级放行；上线前需注入 `AGENTARTS_RECORD_PREFILL_URL` 与 `AGENTARTS_RECORD_PREFILL_API_KEY`（与第 17 节的键各自独立）。单次调用总预算 60 秒，平台侧模型节点 45 秒、零重试；事件流累计上限 4 MB。仓库默认保持关闭：目标环境需要显式设置 `AGENTARTS_RECORD_PREFILL_ENABLED=true` 并重启后端后生效。

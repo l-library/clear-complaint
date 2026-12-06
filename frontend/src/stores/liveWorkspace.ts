@@ -3,22 +3,28 @@ import { defineStore } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
 import { getProfile, type Profile } from '@/api/profile'
 import { respondReminder, type ReminderItem, type ReminderResponseResult } from '@/api/archive'
+import { CONSULTATION_TEXT_LIMIT, CONSULTATION_TOO_LONG, consultationTextLength, trimConsultationText } from '@/stores/consultationText'
 import { createIdempotencyKey } from '@/request/idempotency'
 import {
   createEpisodeStream, clarifyEpisodeStream, retryEpisodeStream,
   getEpisode, listEpisodes, type AnswerAction, type EpisodeDetail, type EpisodeSummary,
-  type EpisodeStreamEvent, type EpisodeTurn, type PendingQuestion, type SafetyPayload,
+  type EpisodeStreamEvent, type PendingQuestion, type SafetyPayload,
 } from '@/api/episodes'
 
 
 // 回答在对话里的可见文案唯一来源：answer 用用户原文，不知道/跳过各有固定说法，都不转成「没有」
 function answerCopy(action: AnswerAction, text: string) {
-  return action === 'answer' ? text.trim() : action === 'unknown' ? '我不清楚' : '已跳过此问'
+  return action === 'answer' ? trimConsultationText(text) : action === 'unknown' ? '我不清楚' : '已跳过此问'
 }
 
 export type WorkspaceTab = 'chat' | 'archive' | 'plans' | 'daily'
 
 interface Message { id: string; role: 'user' | 'assistant'; content: string }
+type TurnInput = Parameters<typeof clarifyEpisodeStream>[1]
+type Submission = { kind: 'complaint'; raw: string } | {
+  kind: 'clarify' | 'supplement'; raw: string; turn: TurnInput; turnIndex: number; bubble: string
+}
+const DETAIL_RECHECK_DELAYS = [0, 250, 700]
 
 export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   const auth = useAuthStore()
@@ -28,6 +34,11 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   const messages = ref<Message[]>([])
   const pending = ref(false)
   const error = ref('')
+  const streamActive = ref(false)
+  const needsDetail = ref(false)
+  const canRetryCreate = ref(false)
+  const editingReplacement = ref(false)
+  const replacementDraft = ref('')
   const stage = ref('')
   const patientProfile = ref<Profile | null>(null)
   const detail = ref<EpisodeDetail | null>(null)
@@ -50,10 +61,18 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   let generation = 0
   let messageId = 0
   let initialization: Promise<void> | null = null
-  let lastRequest: { complaint: string; key: string } | null = null
+  let lastRequest: { complaint: string; cityCode?: string; key: string } | null = null
+  let submission: Submission | null = null
   const saved = computed(() => Boolean(detail.value?.episode.saved_at))
   const reminderCreated = computed(() => Boolean(detail.value?.reminder_created))
   const result = computed(() => detail.value?.result ?? null)
+  const failed = computed(() => detail.value?.episode.status === 'failed' && !needsDetail.value)
+  const waitingForDetail = computed(() => needsDetail.value || detail.value?.episode.status === 'generating')
+  const recentFailedTurn = computed(() => {
+    const turns = detail.value?.turns ?? []
+    const turn = turns[turns.length - 1]
+    return turn?.action === 'answer' && turn.text ? turn : null
+  })
   const noConclusionText = computed(() => {
     if (result.value) return null
     return notice.value?.kind === 'no_conclusion' ? notice.value.text : null
@@ -66,7 +85,9 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   function newConversation() {
     generation += 1; pending.value = false; messages.value = []; detail.value = null; episodeId.value = null
     pendingQuestion.value = null; answerText.value = ''; safety.value = null; notice.value = null; narrative.value = null
-    error.value = ''; stage.value = ''; lastRequest = null
+    error.value = ''; stage.value = ''; lastRequest = null; submission = null
+    streamActive.value = false; needsDetail.value = false; canRetryCreate.value = false
+    editingReplacement.value = false; replacementDraft.value = ''; draft.value = ''
     followUpReminder.value = null; followUpResponse.value = null; followUpNote.value = ''
     followUpAnswers.value = { relieved: '', visited: '', new_symptom: '' }
     openWorkspace()
@@ -79,14 +100,16 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
     initialization = null
   }
   function addMessage(role: Message['role'], content: string) {
-    messages.value.push({ id: `live-${++messageId}`, role, content })
+    const id = `live-${++messageId}`
+    messages.value.push({ id, role, content })
+    return id
   }
-  async function loadHistory(more = false) {
+  async function loadHistory(more = false, current = () => true) {
     if (!auth.isLoggedIn) return
     const owner = auth.user?.id
     const page = more ? historyPage.value + 1 : 1
     const response = await listEpisodes(undefined, page)
-    if (owner !== auth.user?.id) return
+    if (owner !== auth.user?.id || !current()) return
     history.value = more ? [...history.value, ...response.records] : response.records
     historyPage.value = page; historyTotal.value = response.total
   }
@@ -111,6 +134,18 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   function message(cause: unknown) { return cause instanceof Error ? cause.message : '请求失败，请重试。' }
   // 修订成功的提示只是本次会话的瞬态反馈：详情里没有对应字段，重开历史或再拉详情都不应复现
   function clearTransientNotice() { if (notice.value?.kind === 'result_updated') notice.value = null }
+  function beginRun() {
+    const run = ++generation, owner = auth.user?.id
+    return () => run === generation && owner === auth.user?.id
+  }
+  function replayMessages(value: EpisodeDetail) {
+    messages.value = []; addMessage('user', value.episode.complaint_text)
+    for (const turn of value.turns ?? []) {
+      if (turn.question) addMessage('assistant', turn.question)
+      const text = answerCopy(turn.action, turn.text ?? '')
+      if (text) addMessage('user', text)
+    }
+  }
   function applyDetail(value: EpisodeDetail) {
     detail.value = value; episodeId.value = value.episode.id
     // N4：叙述随当前修订走（docs/narrative-layer.md 第 5 节）——详情是单一事实源，
@@ -119,11 +154,7 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
     narrative.value = typeof detailNarrative === 'string' && detailNarrative ? detailNarrative : null
     const pending = value.clarify?.pending || null
     // 恢复待答问题；同一编号不重复展示（后端台账幂等）
-    if (pending && pendingQuestion.value?.question_id !== pending.question_id) {
-      pendingQuestion.value = pending
-      answerText.value = ''
-    }
-    if (!pending) pendingQuestion.value = null
+    pendingQuestion.value = pending
     safety.value = value.gate?.crisis || null
     // 删空不出档（约束四）：历史重开没有 notice 事件，用详情下发的文案补回通知卡片
     // （文案只有一个事实源：后端 compose）；打开别的问诊时清掉残留的删空卡片，避免跨问诊串显
@@ -151,41 +182,91 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
     if (!auth.isLoggedIn) { accountOpen.value = true; return false }
     const numeric = Number(id)
     if (!Number.isSafeInteger(numeric) || numeric <= 0) return false
-    if (episodeId.value === numeric) { openWorkspace(); return true }
-    const run = ++generation
-    pending.value = true; error.value = ''
+    if (episodeId.value === numeric) {
+      openWorkspace()
+      if (waitingForDetail.value && !pending.value) await checkConversation()
+      return true
+    }
+    const current = beginRun()
+    if (streamActive.value) {
+      if (episodeId.value) needsDetail.value = true
+      else if (lastRequest) canRetryCreate.value = true
+    }
+    streamActive.value = false; stage.value = ''; pending.value = true; error.value = ''
     try {
       const value = await getEpisode(numeric)
-      if (run !== generation) return false
-      followUpReminder.value = null; followUpResponse.value = null
-      messages.value = []; addMessage('user', value.episode.complaint_text)
-      // 契约 #7：详情带回问诊轮次，按顺序重放追问与回答，重开历史不再只剩首句描述；
-      // 老 stub/老数据没有 turns 时保持现状
-      if (Array.isArray(value.turns)) {
-        value.turns.forEach((turn: EpisodeTurn) => {
-          if (turn.question) addMessage('assistant', turn.question)
-          const text = answerCopy(turn.action, turn.text ?? '')
-          if (text) addMessage('user', text)
-        })
-      }
-      clearTransientNotice(); applyDetail(value); openWorkspace()
+      if (!current()) return false
+      newConversation()
+      replayMessages(value); applyDetail(value)
       return true
-    } catch (cause) { if (run === generation) error.value = message(cause); return false }
-    finally { if (run === generation) pending.value = false }
+    } catch { if (current()) error.value = '无法读取这次问诊，请重试。'; return false }
+    finally { if (current()) pending.value = false }
+  }
+  function committedTurn(value: EpisodeDetail, submitted: Exclude<Submission, { kind: 'complaint' }>) {
+    const turn = value.turns?.[submitted.turnIndex]
+    return turn?.kind === submitted.kind && turn.action === submitted.turn.action && turn.text === submitted.turn.text
+  }
+  function settleSubmission(value: EpisodeDetail) {
+    const submitted = submission
+    if (!submitted) return
+    const hardFailure = value.episode.status === 'failed'
+    const input = submitted.kind === 'clarify' ? answerText : draft
+    if (submitted.kind !== 'complaint' && !committedTurn(value, submitted)) {
+      messages.value = messages.value.filter((item) => item.id !== submitted.bubble)
+      if (!hardFailure) error.value = '本次内容未提交，请核对后再发送。'
+    } else {
+      // 留着已入账但硬失败的快照；同一问诊重试成功后，只清空仍相同的输入。
+      if (hardFailure) return
+      if (!value.gate?.supplement_failed && input.value === submitted.raw) input.value = ''
+    }
+    submission = null
+  }
+  async function reconcile(id: number, current: () => boolean, delays: number[], interrupted = false) {
+    for (const [index, delay] of delays.entries()) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
+      if (!current()) return
+      try {
+        const value = await getEpisode(id)
+        if (!current()) return
+        if (value.episode.status === 'generating' || (interrupted && index < delays.length - 1 &&
+            submission && submission.kind !== 'complaint' && !committedTurn(value, submission))) {
+          applyDetail(value)
+          continue
+        }
+        applyDetail(value)
+        settleSubmission(value)
+        needsDetail.value = false
+        return
+      } catch { /* A disconnected stream can race the final database write. */ }
+    }
+    if (current()) needsDetail.value = true
+  }
+  async function refreshHistory(current: () => boolean) {
+    try { await loadHistory(false, current) } catch { /* Detail remains authoritative if history is unavailable. */ }
+  }
+  async function checkConversation() {
+    if (pending.value || !episodeId.value) return
+    const current = beginRun()
+    pending.value = true; error.value = ''
+    try {
+      await reconcile(episodeId.value, current, [0])
+      if (current()) await refreshHistory(current)
+    } finally { if (current()) pending.value = false }
   }
   async function runStream(action: (onEvent: (event: EpisodeStreamEvent) => void) => Promise<void>) {
-    const run = ++generation
-    pending.value = true; error.value = ''; stage.value = '正在连接服务…'
-    // 新一轮的 notice 由本轮事件重新给出，上一轮的修订提示不能留到这一轮
+    const current = beginRun()
+    pending.value = true; streamActive.value = true; needsDetail.value = false
+    error.value = ''; stage.value = '正在连接服务…'
     clearTransientNotice()
+    let interrupted = false
     try {
       await auth.ensureFreshSession()
-      if (run !== generation) return
+      if (!current()) return
       await action((event) => {
-        if (run !== generation) return
+        if (!current()) return
         const data = event.data
         const id = Number(data.episode_id)
-        if (Number.isSafeInteger(id) && id > 0) episodeId.value = id
+        if (Number.isSafeInteger(id) && id > 0) { episodeId.value = id; canRetryCreate.value = false }
         if (event.event === 'stage' && typeof data.text === 'string') stage.value = data.text
         if (event.event === 'question' && typeof data.question_id === 'string') {
           // 单问协议（io.6 / request.v2）：一次一问，后端赋稳定号
@@ -196,7 +277,6 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
             can_skip: Boolean(data.can_skip),
             not_understood: Boolean(data.not_understood),
           }
-          answerText.value = ''
         }
         if (event.event === 'safety' && data.kind === 'crisis') {
           safety.value = {
@@ -213,76 +293,98 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
         if (event.event === 'notice' && typeof data.text === 'string') {
           notice.value = { kind: String(data.kind || ''), text: data.text }
         }
-        if (event.event === 'error') error.value = typeof data.message === 'string' ? data.message : '生成失败，请重试。'
       })
-      if (run !== generation) return
-      if (!episodeId.value) throw new Error('服务未返回问诊编号，请重试。')
-      const value = await getEpisode(episodeId.value)
-      if (run !== generation) return
-      applyDetail(value)
-      if (run === generation) await loadHistory()
-    } catch (cause) {
-      if (run !== generation) return
-      error.value = message(cause)
-      if (episodeId.value) {
-        try { const value = await getEpisode(episodeId.value); if (run === generation) applyDetail(value) } catch { /* Keep the original error and user input for retry. */ }
+    } catch { interrupted = true }
+    try {
+      if (!current()) return
+      const id = episodeId.value
+      if (!id) {
+        canRetryCreate.value = true
+        return
       }
-    } finally { if (run === generation) { pending.value = false; stage.value = '' } }
+      await reconcile(id, current, DETAIL_RECHECK_DELAYS, interrupted)
+      if (current()) await refreshHistory(current)
+    } finally {
+      if (current()) { pending.value = false; streamActive.value = false; stage.value = '' }
+    }
+  }
+  function validateText(raw: string, empty: string) {
+    const length = consultationTextLength(raw)
+    if (!length || length > CONSULTATION_TEXT_LIMIT) {
+      error.value = length ? CONSULTATION_TOO_LONG : empty
+      return false
+    }
+    return true
+  }
+  function requireProfile() {
+    if (readyToSend.value) return true
+    error.value = auth.isLoggedIn ? '请先完善出生日期与性别，并保存档案。' : '请先登录，再开始问诊。'
+    accountOpen.value = true
+    return false
+  }
+  function createConversation(raw: string) {
+    newConversation()
+    const complaint = trimConsultationText(raw)
+    draft.value = raw
+    addMessage('user', complaint)
+    lastRequest = { complaint, cityCode: patientProfile.value?.city_code || undefined, key: createIdempotencyKey() }
+    submission = { kind: 'complaint', raw }
+    void sendOriginalComplaint()
+  }
+  function sendOriginalComplaint() {
+    const request = lastRequest
+    if (!request) return
+    return runStream((onEvent) => createEpisodeStream(request.complaint, onEvent, request.cityCode, request.key))
+  }
+  function submitTurn(id: number, turn: TurnInput, raw: string) {
+    const bubble = addMessage('user', answerCopy(turn.action, turn.text))
+    submission = { kind: turn.question_id === null ? 'supplement' : 'clarify', raw, turn, bubble, turnIndex: detail.value?.turns?.length ?? 0 }
+    return runStream((onEvent) => clarifyEpisodeStream(id, turn, onEvent))
   }
   function sendMessage() {
     if (pending.value) return false
-    const text = draft.value.trim()
-    if (!text) { error.value = '请先填写要描述的内容。'; return false }
-    if (!readyToSend.value) { error.value = auth.isLoggedIn ? '请先完善出生日期与性别，并保存档案。' : '请先登录，再开始问诊。'; accountOpen.value = true; return false }
-    if (followUpReminder.value) { followUpNote.value = text; void submitFollowUp(); return false }
-    if (pendingQuestion.value) { error.value = '请先回答上方的问题。'; return false }
-    // 结果后的继续补充沿用同一问诊（issue #23 修订机制），新建问诊走侧栏按钮
-    if (episodeId.value && result.value) {
-      addMessage('user', text); draft.value = ''
-      const id = episodeId.value
-      void runStream((onEvent) => clarifyEpisodeStream(id, { question_id: null, action: 'answer', text }, onEvent))
+    const raw = draft.value
+    if (followUpReminder.value) {
+      if (raw.trim()) { followUpNote.value = raw.trim(); void submitFollowUp() }
       return false
     }
-    newConversation(); addMessage('user', text); draft.value = ''
-    lastRequest = { complaint: text, key: createIdempotencyKey() }
-    const request = lastRequest
-    void runStream((onEvent) => createEpisodeStream(request.complaint, onEvent, patientProfile.value?.city_code || undefined, request.key))
+    if (editingReplacement.value || (screen.value === 'workspace' && (failed.value || waitingForDetail.value || canRetryCreate.value))) return false
+    if (!validateText(raw, '请先填写要描述的内容。') || !requireProfile()) return false
+    if (screen.value === 'workspace' && pendingQuestion.value) { error.value = '请先回答上方的问题。'; return false }
+    if (screen.value === 'workspace' && episodeId.value && result.value) {
+      void submitTurn(episodeId.value, { question_id: null, action: 'answer', text: trimConsultationText(raw) }, raw)
+      return false
+    }
+    createConversation(raw)
     return true
   }
   async function submitAnswer(action: AnswerAction, text?: string) {
     const question = pendingQuestion.value
-    if (!episodeId.value || !question || pending.value) return
-    if (action === 'answer' && !answerText.value.trim() && !text?.trim()) {
-      error.value = '请写下回答，或选择不知道。'; return
-    }
-    // 契约第 3 节：对话里显示「我不清楚」「已跳过此问」，都不转成「没有」
-    addMessage('user', answerCopy(action, text ?? answerText.value))
-    const id = episodeId.value
-    const questionId = question.question_id
-    pendingQuestion.value = null
-    const answer = action === 'answer'
-      ? { question_id: questionId, action, text: (text ?? answerText.value).trim() }
-      : { question_id: questionId, action, text: '' }
-    answerText.value = ''
-    await runStream((onEvent) => clarifyEpisodeStream(id, answer, onEvent))
+    if (!episodeId.value || !question || pending.value || waitingForDetail.value || failed.value) return
+    const raw = text ?? answerText.value
+    if (action === 'answer' && !validateText(raw, '请写下回答，或选择不知道。')) return
+    await submitTurn(episodeId.value, { question_id: question.question_id, action, text: action === 'answer' ? trimConsultationText(raw) : '' }, raw)
+  }
+  function editReplacement() {
+    if (pending.value) return
+    const complaint = detail.value?.episode.complaint_text ?? lastRequest?.complaint
+    if (!complaint) return
+    if (!editingReplacement.value) replacementDraft.value = complaint
+    editingReplacement.value = true
+    error.value = ''
+  }
+  function cancelReplacement() { editingReplacement.value = false; replacementDraft.value = ''; error.value = '' }
+  function sendReplacement() {
+    if (!editingReplacement.value || pending.value || !validateText(replacementDraft.value, '请填写完整的新主诉。') || !requireProfile()) return
+    createConversation(replacementDraft.value)
   }
   async function retry() {
-    if (pending.value) return
-    if (episodeId.value && detail.value?.episode.status === 'failed') {
-      const id = episodeId.value; await runStream((onEvent) => retryEpisodeStream(id, onEvent))
-    } else if (!episodeId.value && lastRequest) {
-      const request = lastRequest; await runStream((onEvent) => createEpisodeStream(request.complaint, onEvent, patientProfile.value?.city_code || undefined, request.key))
-    } else if (episodeId.value && detail.value?.gate?.not_understood && lastRequest) {
-      // 没听懂态重发必须换新幂等键：同键会被后端幂等命中返回同一个 episode
-      const complaint = lastRequest.complaint
-      newConversation(); addMessage('user', complaint)
-      lastRequest = { complaint, key: createIdempotencyKey() }
-      const request = lastRequest
-      await runStream((onEvent) => createEpisodeStream(request.complaint, onEvent, patientProfile.value?.city_code || undefined, request.key))
-    } else if (episodeId.value) {
-      try { applyDetail(await getEpisode(episodeId.value)); error.value = '' } catch (cause) { error.value = message(cause) }
-      // 没听懂但拿不到原始描述（历史重开）时只能退回重拉详情，至少把通知卡清掉别留死按钮
-      if (detail.value?.gate?.not_understood) notice.value = null
+    if (pending.value || editingReplacement.value) return
+    const id = episodeId.value
+    if (id && (failed.value || detail.value?.episode.status === 'generating')) {
+      await runStream((onEvent) => retryEpisodeStream(id, onEvent))
+    } else if (!id && lastRequest) {
+      await sendOriginalComplaint()
     }
   }
   function startFollowUp(reminder: ReminderItem) {
@@ -310,8 +412,8 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
     if (auth.isLoggedIn) void initialize()
   })
   return { auth, screen, activeTab, draft, messages, pending, error, stage, patientProfile, detail, result, episodeId,
-    pendingQuestion, answerText, safety, narrative, notice, noConclusionText, saved, reminderCreated, profile, activeConversation, recentConversations, history, historyTotal, historyPage,
+    pendingQuestion, answerText, safety, narrative, notice, noConclusionText, streamActive, failed, waitingForDetail, canRetryCreate, recentFailedTurn, editingReplacement, replacementDraft, saved, reminderCreated, profile, activeConversation, recentConversations, history, historyTotal, historyPage,
     accountOpen, initialized, readyToSend, selectedPlanTab,
     followUpReminder, followUpAnswers, followUpNote, followUpResponse, startFollowUp, submitFollowUp,
-    initialize, loadHistory, openWorkspace, newConversation, openConversation, sendMessage, submitAnswer, retry, reset }
+    initialize, loadHistory, openWorkspace, newConversation, openConversation, sendMessage, submitAnswer, retry, checkConversation, editReplacement, cancelReplacement, sendReplacement, reset }
 })
