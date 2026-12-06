@@ -34,6 +34,8 @@ class PrefillWire:
     """平台终态里的业务对象，只核对形状，字段内容一律视为不可信。"""
 
     status: PrefillStatus
+    # 命中的 schema_version 决定字段该怎么校验：v1 与 v2 的证据规则不同，不能靠 value 猜
+    schema_version: str
     fields: dict[str, object]
     error_code: str | None
 
@@ -112,23 +114,32 @@ def _business_object(terminal: dict[str, object]) -> PrefillWire:
     if not isinstance(result, dict):
         raise _invalid_output()
     payload = _mapping(result)
-    if (
-        payload.get("schema_version") != schema.SCHEMA_VERSION
-        or payload.get("workflow_version") != schema.WORKFLOW_VERSION
-    ):
+    schema_version = payload.get("schema_version")
+    if not isinstance(schema_version, str) or schema_version not in schema.PREFILL_WORKFLOWS:
+        # 不认识的 schema 意味着不知道这批字段该按哪套证据规则校验：平台输出不可用，
+        # 与「已知 schema 但 workflow 版本对不上」的协议错误分开报
+        raise BizException(ErrorCode.RECORD_PREFILL_OUTPUT_INVALID)
+    if payload.get("workflow_version") != schema.PREFILL_WORKFLOWS[schema_version]:
         raise _invalid_output()
     business_status = payload.get("status")
     if business_status == "failed":
         error_code = payload.get("error_code")
         if not isinstance(error_code, str) or not error_code:
             raise _invalid_output()
-        return PrefillWire(status="failed", fields={}, error_code=error_code)
+        return PrefillWire(
+            status="failed", schema_version=schema_version, fields={}, error_code=error_code
+        )
     if business_status != "prefill_ready":
         raise _invalid_output()
     fields = payload.get("fields")
     if not isinstance(fields, dict):
         raise _invalid_output()
-    return PrefillWire(status="prefill_ready", fields=_mapping(fields), error_code=None)
+    return PrefillWire(
+        status="prefill_ready",
+        schema_version=schema_version,
+        fields=_mapping(fields),
+        error_code=None,
+    )
 
 
 async def generate_record_prefill(

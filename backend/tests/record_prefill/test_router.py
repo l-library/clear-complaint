@@ -1,8 +1,8 @@
 """病例结构化预填（docs/api.md 第 18 节）。平台一律离线注入，不打真平台。
 
-证据校验是本域唯一的静默失效点：每个字段的每段 evidence 必须能在同一份正文里
-按下标切出同一段文字，任一段不成立只丢该字段。这里按字段逐个制造坏证据，
-断言「只丢一个字段」而不是整份结果。
+证据校验是本域唯一的静默失效点：v1 要求每个字段的每段 evidence 都能在同一份正文里
+按下标切出同一段文字，任一段不成立只丢该字段；v2 放宽为「value 可以是改写过的原文，
+坏锚点只丢那一条」。这里按字段逐个制造坏证据，断言「只丢一个字段」而不是整份结果。
 """
 
 import asyncio
@@ -22,6 +22,7 @@ from app.core.config import Settings, get_settings
 from app.db.session import get_session
 from app.main import create_app
 from app.record_prefill import platform, schema
+from record_prefill import v2_samples
 
 _PATH = "/api/record-prefill/generate"
 _URL = "https://runtime.test/record-prefill"
@@ -70,8 +71,8 @@ def _business(
     *,
     status: str = "prefill_ready",
     error_code: object = None,
-    schema_version: object = schema.SCHEMA_VERSION,
-    workflow_version: object = schema.WORKFLOW_VERSION,
+    schema_version: object = schema.SCHEMA_VERSION_V1,
+    workflow_version: object = schema.WORKFLOW_VERSION_V1,
     error: object = None,
     ensure_ascii: bool = False,
 ) -> str:
@@ -236,6 +237,21 @@ def test_every_evidence_segment_is_kept_in_order(endpoint: tuple[TestClient, _Up
     assert data["fields"]["examinations"] == {
         "value": "血常规正常",
         "quotes": ["血常规正常", "急性咽炎"],
+    }
+    assert data["dropped_fields"] == []
+
+
+def test_v1_value_need_not_equal_its_quote(endpoint: tuple[TestClient, _Upstream]) -> None:
+    # 证据规则只约束 quote 与原文：value 写成平台归一化后的样子是允许的，
+    # 本轮没有、也不该凭空加一条「value 必须等于 quote」的限制
+    client, upstream = endpoint
+    fields = _extracted()
+    fields["chief_complaint"] = {"value": "发热 3 天（自述）", "evidence": [_span("发热三天")]}
+    upstream.response = _stream(_business(fields))
+    data = client.post(_PATH, headers=_auth(), json={"record_text": _RECORD}).json()["data"]
+    assert data["fields"]["chief_complaint"] == {
+        "value": "发热 3 天（自述）",
+        "quotes": ["发热三天"],
     }
     assert data["dropped_fields"] == []
 
@@ -464,14 +480,23 @@ def test_all_fields_dropped_still_returns_prefill_ready(
 @pytest.mark.parametrize(
     ("schema_version", "workflow_version"),
     [
-        ("clear-complaint.record-prefill.workflow.v0", schema.WORKFLOW_VERSION),
-        (schema.SCHEMA_VERSION, "2025-01-01.record-prefill.1"),
-        (None, schema.WORKFLOW_VERSION),
-        (schema.SCHEMA_VERSION, 4),
+        (schema.SCHEMA_VERSION_V1, "2025-01-01.record-prefill.1"),
+        (schema.SCHEMA_VERSION_V1, schema.WORKFLOW_VERSION_V2),
+        (schema.SCHEMA_VERSION_V1, 4),
+        (schema.SCHEMA_VERSION_V2, schema.WORKFLOW_VERSION_V1),
+        (schema.SCHEMA_VERSION_V2, "2025-01-01.record-prefill.1"),
+        (schema.SCHEMA_VERSION_V2, None),
     ],
-    ids=["schema", "workflow", "schema-missing", "workflow-type"],
+    ids=[
+        "v1-unknown-workflow",
+        "v1-with-v2-workflow",
+        "workflow-type",
+        "v2-with-v1-workflow",
+        "v2-unknown-workflow",
+        "v2-workflow-missing",
+    ],
 )
-def test_version_mismatch_is_rejected(
+def test_known_schema_with_wrong_workflow_is_a_protocol_error(
     endpoint: tuple[TestClient, _Upstream], schema_version: object, workflow_version: object
 ) -> None:
     client, upstream = endpoint
@@ -481,6 +506,31 @@ def test_version_mismatch_is_rejected(
     _assert_error(
         client.post(_PATH, headers=_auth(), json={"record_text": _RECORD}),
         ErrorCode.AGENTARTS_DRAFT_INVALID,
+    )
+    assert len(upstream.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "schema_version",
+    [
+        "clear-complaint.record-prefill.workflow.v0",
+        "clear-complaint.record-prefill.workflow.v3",
+        "clear-complaint.record-prefill.workflow",
+        None,
+        4,
+        ["clear-complaint.record-prefill.workflow.v2"],
+    ],
+    ids=["unknown-v0", "unknown-v3", "unknown-bare", "missing", "int", "list"],
+)
+def test_unknown_schema_rejects_the_output_as_unusable(
+    endpoint: tuple[TestClient, _Upstream], schema_version: object
+) -> None:
+    # 认不出 schema 就不知道这批字段该按哪套证据规则校验：6003（输出不可用），不是猜版本
+    client, upstream = endpoint
+    upstream.response = _stream(_business(schema_version=schema_version))
+    _assert_error(
+        client.post(_PATH, headers=_auth(), json={"record_text": _RECORD}),
+        ErrorCode.RECORD_PREFILL_OUTPUT_INVALID,
     )
     assert len(upstream.calls) == 1
 
@@ -683,3 +733,434 @@ def test_stream_is_bounded_and_closed(
     _assert_error(client.post(_PATH, headers=_auth(), json={"record_text": _RECORD}), error)
     assert stream.closed
     assert len(upstream.calls) == 1
+
+
+# --- schema v2：value 允许改写，evidence 降为可选锚点 -------------------------
+#
+# 两份真实 v2 响应（脱敏后原样落成 tests/record_prefill/v2_samples.py）走同一条产品
+# 链路重放：平台声明的 value 与原文常常对不上字面（咽严→咽炎、口语→书面），
+# 这正是 v2 契约要的，所以这些用例断言 value 逐字保留，而证据只影响附带的 quotes。
+
+
+def _v2_fields() -> dict[str, object]:
+    fields: dict[str, object] = json.loads(v2_samples.PAYLOAD_1)["fields"]
+    return fields
+
+
+def _v2_null_fields() -> dict[str, object]:
+    # 键用平台侧的线上字段名（medical_institution/original_treatment），不是 API 名
+    return {name: {"value": None, "evidence": []} for name in _v2_fields()}
+
+
+def _v2_span(quote: str, body: str = v2_samples.RECORD_TEXT_1) -> dict[str, object]:
+    start = body.index(quote)
+    return {"quote": quote, "start": start, "end": start + len(quote)}
+
+
+def _v2_stream(
+    fields: object = None,
+    *,
+    status: str = "prefill_ready",
+    error_code: object = None,
+    schema_version: object = schema.SCHEMA_VERSION_V2,
+    workflow_version: object = schema.WORKFLOW_VERSION_V2,
+    ensure_ascii: bool = False,
+) -> httpx.Response:
+    return _stream(
+        _business(
+            _v2_fields() if fields is None else fields,
+            status=status,
+            error_code=error_code,
+            schema_version=schema_version,
+            workflow_version=workflow_version,
+            ensure_ascii=ensure_ascii,
+        )
+    )
+
+
+def _v2_post(client: TestClient, record: str = v2_samples.RECORD_TEXT_1) -> httpx.Response:
+    response: httpx.Response = client.post(_PATH, headers=_auth(), json={"record_text": record})
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    return response
+
+
+def _v2_expected(fields: dict[str, object]) -> dict[str, object]:
+    return {
+        "schema_version": "clear-complaint.record-prefill.workflow.v2",
+        "workflow_version": "2026-12-06.record-prefill.5",
+        "status": "prefill_ready",
+        "fields": fields,
+        "dropped_fields": [],
+        "backend_validation_required": True,
+        "persisted": False,
+    }
+
+
+_V2_EXPECTED_1 = _v2_expected(
+    {
+        "visit_date": {
+            "value": "2026-12-01",
+            "quotes": ["2026年12月1日就诊于合成医院内科"],
+        },
+        "institution": {"value": "合成医院", "quotes": ["合成医院"]},
+        "department": {"value": "内科", "quotes": ["内科"]},
+        "chief_complaint": {"value": "咽痛3天。", "quotes": ["主诉：咽痛3天"]},
+        "medical_history": {
+            "value": "咽痛3天，无呼吸困难。",
+            "quotes": ["主诉：咽痛3天。无呼吸困难"],
+        },
+        "examinations": _NULL_FIELD,
+        "original_diagnosis": {"value": "上呼吸道感染。", "quotes": ["原诊断：上呼吸道感染"]},
+        "original_management": {"value": "休息并复诊。", "quotes": ["原处理：休息并复诊"]},
+    }
+)
+
+_V2_EXPECTED_2 = _v2_expected(
+    {
+        "visit_date": _NULL_FIELD,
+        "institution": {"value": "市一", "quotes": ["后来去市一看的"]},
+        "department": _NULL_FIELD,
+        "chief_complaint": {
+            "value": "咽痛3～4天，伴低热，无呼吸困难。",
+            "quotes": ["嗓子疼了有三四天了吧，还有点低烧，没有喘不过气"],
+        },
+        "medical_history": {
+            "value": "咽痛3～4天，伴低热，无呼吸困难。",
+            "quotes": ["嗓子疼了有三四天了吧，还有点低烧，没有喘不过气"],
+        },
+        "examinations": _NULL_FIELD,
+        "original_diagnosis": {"value": "急性咽炎", "quotes": ["大夫说是急性咽严"]},
+        "original_management": {
+            "value": "嘱多休息，未嘱自行加药。",
+            "quotes": ["叫我多休息，没让我自己加药"],
+        },
+    }
+)
+
+
+@pytest.mark.parametrize(
+    ("record", "payload", "expected"),
+    [
+        (v2_samples.RECORD_TEXT_1, v2_samples.PAYLOAD_1, _V2_EXPECTED_1),
+        (v2_samples.RECORD_TEXT_2, v2_samples.PAYLOAD_2, _V2_EXPECTED_2),
+    ],
+    ids=["call1", "call2"],
+)
+def test_v2_real_responses_keep_rewritten_values(
+    endpoint: tuple[TestClient, _Upstream],
+    record: str,
+    payload: str,
+    expected: dict[str, object],
+) -> None:
+    # 只证明契约与证据规则，不证明医学语义：value 对不对由人工核对
+    client, upstream = endpoint
+    body = json.loads(payload)
+    assert body["schema_version"] == schema.SCHEMA_VERSION_V2
+    assert body["workflow_version"] == schema.WORKFLOW_VERSION_V2
+    upstream.response = _v2_stream(body["fields"])
+    response = client.post(_PATH, headers=_auth(), json={"record_text": record})
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    data = response.json()["data"]
+    assert data == expected
+    # 预填不落库、必须人工核对；下标不外泄
+    assert data["persisted"] is False
+    assert data["backend_validation_required"] is True
+    assert "start" not in json.dumps(data) and "evidence" not in json.dumps(data)
+    (request,) = upstream.calls
+    assert request.method == "POST"
+    assert json.loads(request.content) == {"inputs": {"query": _QUERY, "record_text": record}}
+
+
+@pytest.mark.parametrize("anchor", ["absent", "empty"], ids=["absent", "empty-list"])
+def test_v2_value_survives_without_any_anchor(
+    endpoint: tuple[TestClient, _Upstream], anchor: str
+) -> None:
+    client, upstream = endpoint
+    fields = _v2_fields()
+    fields["chief_complaint"] = (
+        {"value": "咽痛3天。"} if anchor == "absent" else {"value": "咽痛3天。", "evidence": []}
+    )
+    upstream.response = _v2_stream(fields)
+    data = _v2_post(client).json()["data"]
+    # 没有锚点就没有来源可显示：quotes 为空，但字段不算坏、不进 dropped_fields
+    assert data["fields"]["chief_complaint"] == {"value": "咽痛3天。", "quotes": []}
+    assert data["dropped_fields"] == []
+    assert data["fields"]["department"] == {"value": "内科", "quotes": ["内科"]}
+
+
+_V2_QUOTE = "主诉：咽痛3天"
+
+_V2_BAD_ANCHORS: list[object] = [
+    # end 越过正文末尾
+    {"quote": _V2_QUOTE, "start": 29, "end": 999},
+    # 切出来的字与 quote 对不上
+    {"quote": "主诉：咽痛4天", "start": 29, "end": 36},
+    # 负下标：不拦的话 body[-2:] 会切出正文末尾
+    {"quote": v2_samples.RECORD_TEXT_1[-2:], "start": -2, "end": len(v2_samples.RECORD_TEXT_1)},
+    # 反序
+    {"quote": _V2_QUOTE, "start": 36, "end": 29},
+    # 空跨度
+    {"quote": "主", "start": 29, "end": 29},
+    # bool 是 int 子类
+    {"quote": _V2_QUOTE, "start": True, "end": 36},
+    {"quote": _V2_QUOTE, "start": 29, "end": False},
+    # 浮点下标
+    {"quote": _V2_QUOTE, "start": 29.0, "end": 36},
+    # quote 不是字符串 / 是空串
+    {"quote": 1, "start": 29, "end": 36},
+    {"quote": "", "start": 29, "end": 36},
+    # 缺键 / 证据项不是对象
+    {"quote": _V2_QUOTE, "start": 29},
+    _V2_QUOTE,
+    None,
+]
+_V2_BAD_ANCHOR_IDS = [
+    "end-past-body",
+    "quote-mismatch",
+    "negative-index",
+    "reversed-span",
+    "empty-span",
+    "boolean-start",
+    "boolean-end",
+    "float-index",
+    "non-string-quote",
+    "empty-quote",
+    "missing-end",
+    "item-not-object",
+    "item-null",
+]
+
+
+@pytest.mark.parametrize("anchor", _V2_BAD_ANCHORS, ids=_V2_BAD_ANCHOR_IDS)
+def test_v2_bad_anchor_costs_only_the_anchor(
+    endpoint: tuple[TestClient, _Upstream], anchor: object
+) -> None:
+    client, upstream = endpoint
+    fields = _v2_fields()
+    fields["chief_complaint"] = {"value": "咽痛3天。", "evidence": [anchor]}
+    upstream.response = _v2_stream(fields)
+    data = _v2_post(client).json()["data"]
+    # 坏锚点只意味着「说不出这段改写后的 value 来自哪儿」，value 照样是可用预填
+    assert data["fields"]["chief_complaint"] == {"value": "咽痛3天。", "quotes": []}
+    assert data["dropped_fields"] == []
+    assert data["fields"]["medical_history"] == {
+        "value": "咽痛3天，无呼吸困难。",
+        "quotes": ["主诉：咽痛3天。无呼吸困难"],
+    }
+
+
+@pytest.mark.parametrize("bad_first", [True, False], ids=["bad-then-good", "good-then-bad"])
+def test_v2_mixed_anchors_keep_only_the_binding_ones(
+    endpoint: tuple[TestClient, _Upstream], bad_first: bool
+) -> None:
+    client, upstream = endpoint
+    good = _v2_span(_V2_QUOTE)
+    bad = {"quote": _V2_QUOTE, "start": 29, "end": 999}
+    fields = _v2_fields()
+    fields["chief_complaint"] = {
+        "value": "咽痛3天。",
+        "evidence": [bad, good] if bad_first else [good, bad],
+    }
+    upstream.response = _v2_stream(fields)
+    data = _v2_post(client).json()["data"]
+    # 一段坏锚点不连坐同一字段里的好锚点
+    assert data["fields"]["chief_complaint"] == {"value": "咽痛3天。", "quotes": [_V2_QUOTE]}
+    assert data["dropped_fields"] == []
+
+
+_V2_NON_BMP = "🧪发热三天，内科，急性咽炎。"
+
+
+def test_v2_anchor_offsets_are_codepoints_not_utf16(
+    endpoint: tuple[TestClient, _Upstream],
+) -> None:
+    client, upstream = endpoint
+    start = _V2_NON_BMP.index("发热三天")
+    # 非 BMP 字符在 UTF-16 里占两个码元：按 UTF-16 算出来的位置在码点坐标系里必然错位
+    codepoint_anchor = {"quote": "发热三天", "start": start, "end": start + 4}
+    utf16_anchor = {"quote": "发热三天", "start": start + 1, "end": start + 5}
+    fields = _v2_null_fields()
+    fields["chief_complaint"] = {"value": "发热三天", "evidence": [utf16_anchor, codepoint_anchor]}
+    upstream.response = _v2_stream(fields)
+    data = _v2_post(client, _V2_NON_BMP).json()["data"]
+    assert data["fields"]["chief_complaint"] == {"value": "发热三天", "quotes": ["发热三天"]}
+    assert data["dropped_fields"] == []
+
+    # 只有错位锚点时同样只丢锚点：value 不因此消失
+    fields["chief_complaint"] = {"value": "发热三天", "evidence": [utf16_anchor]}
+    upstream.response = _v2_stream(fields)
+    data = _v2_post(client, _V2_NON_BMP).json()["data"]
+    assert data["fields"]["chief_complaint"] == {"value": "发热三天", "quotes": []}
+    assert data["dropped_fields"] == []
+
+
+def test_v2_iso_date_without_anchor_is_kept(endpoint: tuple[TestClient, _Upstream]) -> None:
+    client, upstream = endpoint
+    fields = _v2_fields()
+    fields["visit_date"] = {"value": "2026-02-28"}
+    upstream.response = _v2_stream(fields)
+    data = _v2_post(client).json()["data"]
+    # v2 的 visit_date 由自身格式兜住，不再依赖锚点
+    assert data["fields"]["visit_date"] == {"value": "2026-02-28", "quotes": []}
+    assert data["dropped_fields"] == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2026-02-30",
+        "2026-13-01",
+        "2026-12-00",
+        "2026年12月1日",
+        "2026-12-01T08:00:00",
+        "20261201",
+        "2026-1-1",
+        "２０２６-１２-０１",
+    ],
+    ids=[
+        "day-out-of-range",
+        "month-out-of-range",
+        "day-zero",
+        "chinese-format",
+        "datetime",
+        "no-separators",
+        "unpadded",
+        "fullwidth-digits",
+    ],
+)
+def test_v2_invalid_date_drops_the_field(
+    endpoint: tuple[TestClient, _Upstream], value: str
+) -> None:
+    client, upstream = endpoint
+    fields = _v2_fields()
+    # 锚点再合法也救不回一个填不进日期框的 value
+    fields["visit_date"] = {
+        "value": value,
+        "evidence": [_v2_span("2026年12月1日就诊于合成医院内科")],
+    }
+    upstream.response = _v2_stream(fields)
+    data = _v2_post(client).json()["data"]
+    assert data["dropped_fields"] == ["visit_date"]
+    assert data["fields"]["visit_date"] == _NULL_FIELD
+    assert data["fields"]["department"] == {"value": "内科", "quotes": ["内科"]}
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        {"value": 42, "evidence": []},
+        {"value": "  ", "evidence": []},
+        {"evidence": []},
+        "咽痛3天。",
+        {"value": "\ud800", "evidence": []},
+    ],
+    ids=["value-not-string", "blank-value", "missing-value", "field-not-object", "lone-surrogate"],
+)
+def test_v2_value_bounds_are_not_relaxed(
+    endpoint: tuple[TestClient, _Upstream], field: object
+) -> None:
+    client, upstream = endpoint
+    fields = _v2_fields()
+    fields["chief_complaint"] = field
+    upstream.response = _v2_stream(fields, ensure_ascii=True)
+    data = _v2_post(client).json()["data"]
+    # v2 只放宽「value 与原文是否同一段字」，不放宽类型、空白与可编码性
+    assert data["dropped_fields"] == ["chief_complaint"]
+    assert data["fields"]["chief_complaint"] == _NULL_FIELD
+    assert data["fields"]["original_diagnosis"] == {
+        "value": "上呼吸道感染。",
+        "quotes": ["原诊断：上呼吸道感染"],
+    }
+
+
+@pytest.mark.parametrize("anchor", ["with-anchor", "without-anchor"])
+def test_v2_nul_in_value_drops_the_field(
+    endpoint: tuple[TestClient, _Upstream], anchor: str
+) -> None:
+    client, upstream = endpoint
+    fields = _v2_fields()
+    # NUL 会跟着 value 原样展示、并可能进确认保存：整字段丢掉，不等人工核对才发现
+    field: dict[str, object] = {"value": "咽痛\x003天。"}
+    if anchor == "with-anchor":
+        field["evidence"] = [_v2_span(_V2_QUOTE)]
+    fields["chief_complaint"] = field
+    upstream.response = _v2_stream(fields)
+    data = _v2_post(client).json()["data"]
+    # 锚点合不合法都不影响这条：含 NUL 的 value 不能下发给前端
+    assert data["dropped_fields"] == ["chief_complaint"]
+    assert data["fields"]["chief_complaint"] == _NULL_FIELD
+    assert data["fields"]["original_diagnosis"] == {
+        "value": "上呼吸道感染。",
+        "quotes": ["原诊断：上呼吸道感染"],
+    }
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [{"quote": _V2_QUOTE, "start": 29, "end": 36}, _V2_QUOTE, 3, None],
+    ids=["object", "string", "int", "null"],
+)
+def test_v2_illegal_evidence_container_drops_the_field(
+    endpoint: tuple[TestClient, _Upstream], evidence: object
+) -> None:
+    client, upstream = endpoint
+    fields = _v2_fields()
+    fields["chief_complaint"] = {"value": "咽痛3天。", "evidence": evidence}
+    upstream.response = _v2_stream(fields)
+    data = _v2_post(client).json()["data"]
+    # 缺席与 [] 才是「没有锚点」；容器类型错了仍是结构错误，与 v1 同一口径丢字段
+    assert data["dropped_fields"] == ["chief_complaint"]
+    assert data["fields"]["chief_complaint"] == _NULL_FIELD
+
+
+def test_v2_more_than_eight_anchors_drops_the_field(
+    endpoint: tuple[TestClient, _Upstream],
+) -> None:
+    client, upstream = endpoint
+    fields = _v2_fields()
+    fields["chief_complaint"] = {"value": "咽痛3天。", "evidence": [_v2_span("内科")] * 9}
+    upstream.response = _v2_stream(fields)
+    data = _v2_post(client).json()["data"]
+    assert data["dropped_fields"] == ["chief_complaint"]
+    assert data["fields"]["chief_complaint"] == _NULL_FIELD
+
+
+@pytest.mark.parametrize(
+    ("error_code", "expected"),
+    [
+        ("INVALID_RECORD_TEXT", ErrorCode.RECORD_PREFILL_TEXT_REJECTED),
+        ("INVALID_MODEL_OUTPUT", ErrorCode.RECORD_PREFILL_OUTPUT_INVALID),
+        ("MODEL_UNAVAILABLE", ErrorCode.RECORD_PREFILL_MODEL_UNAVAILABLE),
+        ("SOMETHING_ELSE", ErrorCode.AGENTARTS_DRAFT_INVALID),
+    ],
+    ids=["text", "model-output", "model-unavailable", "unknown"],
+)
+def test_v2_business_failure_maps_to_its_own_code(
+    endpoint: tuple[TestClient, _Upstream], error_code: str, expected: ErrorCode
+) -> None:
+    client, upstream = endpoint
+    upstream.response = _v2_stream(
+        fields={},
+        status="failed",
+        error_code=error_code,
+    )
+    response = client.post(_PATH, headers=_auth(), json={"record_text": v2_samples.RECORD_TEXT_1})
+    _assert_error(response, expected)
+
+
+def test_v2_gates_never_call_upstream(
+    endpoint: tuple[TestClient, _Upstream], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, upstream = endpoint
+    body = {"record_text": v2_samples.RECORD_TEXT_1}
+    # 多余输入（含想覆盖 query 的键）在入口就被挡掉
+    response = client.post(_PATH, headers=_auth(), json={**body, "query": "other"})
+    _assert_error(response, ErrorCode.INVALID_PARAM)
+    # 匿名
+    _assert_error(client.post(_PATH, headers={}, json=body), ErrorCode.UNAUTHORIZED)
+    # 开关关闭
+    monkeypatch.setattr(get_settings(), "agentarts_record_prefill_enabled", False)
+    _assert_error(client.post(_PATH, headers=_auth(), json=body), ErrorCode.RECORD_PREFILL_DISABLED)
+    assert not upstream.calls
