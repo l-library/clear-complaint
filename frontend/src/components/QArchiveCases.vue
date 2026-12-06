@@ -9,15 +9,27 @@
     </view>
     <view v-if="editor" class="live-card">
       <text class="live-subtitle">{{ editor.id === undefined ? '手填病例' : '编辑病例' }}</text>
+      <!-- #ifdef H5 -->
+      <QCasePrefill @filled="applyPrefill" />
+      <!-- #endif -->
+      <text v-if="prefillNotice" class="live-muted" role="status">{{ prefillNotice }}</text>
       <view ref="caseFields" class="live-grid">
         <view>
-          <label id="case-visit-date-label" class="live-label" for="case-visit-date">就诊日期（选填）</label>
+          <view class="live-row">
+            <label id="case-visit-date-label" class="live-label" for="case-visit-date">就诊日期（选填）</label>
+            <button v-if="prefillQuotes.visit_date" role="button" tabindex="0" class="live-link" :aria-expanded="quoteField === 'visit_date'" @keydown="activateButton" @click="toggleQuotes('visit_date')">来源</button>
+          </view>
           <input id="case-visit-date" v-model="editor.values.visit_date" class="live-input" placeholder="yyyy-MM-dd" :maxlength="-1" :disabled="busy" />
+          <text v-if="quoteField === 'visit_date'" class="live-muted live-preserve case-quote">{{ quotesText('visit_date') }}</text>
         </view>
         <view v-for="([key, label], index) in textFields" :key="key" :class="{ 'live-full': index >= 2 }">
-          <label :id="`case-${key}-label`" class="live-label" :for="`case-${key}`">{{ label }}</label>
+          <view class="live-row">
+            <label :id="`case-${key}-label`" class="live-label" :for="`case-${key}`">{{ label }}</label>
+            <button v-if="prefillQuotes[key]" role="button" tabindex="0" class="live-link" :aria-expanded="quoteField === key" @keydown="activateButton" @click="toggleQuotes(key)">来源</button>
+          </view>
           <input v-if="index < 2" :id="`case-${key}`" v-model="editor.values[key]" class="live-input" :maxlength="-1" :disabled="busy" />
           <textarea v-else :id="`case-${key}`" v-model="editor.values[key]" class="live-textarea" :maxlength="-1" :disabled="busy" />
+          <text v-if="quoteField === key" class="live-muted live-preserve case-quote">{{ quotesText(key) }}</text>
         </view>
       </view>
       <text class="live-muted" :class="{ 'live-error': characterCount > 5000 }">{{ characterCount }} / 5000 字</text>
@@ -61,8 +73,12 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, ref, watch, type ComponentPublicInstance } from 'vue'
-import { deleteCase, listCases, saveCase, type CaseInput, type CaseRecord } from '@/api/archive'
+import { deleteCase, listCases, saveCase, type CaseInput, type CasePrefillResult, type CaseRecord } from '@/api/archive'
 import { activateButton } from '@/components/buttonKeyboard'
+// 预填面板只在 H5 提供（chooseFile / FileReader 没有小程序实现），小程序本期不做。
+// #ifdef H5
+import QCasePrefill from '@/components/QCasePrefill.vue'
+// #endif
 import { useLiveWorkspaceStore } from '@/stores/liveWorkspace'
 
 const workspace = useLiveWorkspaceStore(), auth = workspace.auth
@@ -76,9 +92,16 @@ const editor = ref<{ id?: number; values: CaseForm; initial: CaseForm }>()
 const records = ref<CaseRecord[]>([]), detailId = ref<number>()
 const page = ref(1), total = ref(0), size = ref(20)
 const loading = ref(false), busy = ref(false), listError = ref(''), actionError = ref('')
+// 预填只填表里有的项：这两处的字段集合始终一致。
+const prefillKeys: ReadonlyArray<keyof CaseForm> = ['visit_date', ...textFields.map(([key]) => key)]
+const prefillQuotes = ref<Partial<Record<keyof CaseForm, string[]>>>({})
+const quoteField = ref<keyof CaseForm>()
+const prefillNotice = ref('')
 let ownerVersion = 0, loadVersion = 0
 
 const characterCount = computed(() => textFields.reduce((sum, [key]) => sum + Array.from(editor.value?.values[key] ?? '').length, 0))
+// 空白与 Cf 不算实质内容，所以只含这类字符的字段视为空字段、可被预填覆盖：保存校验是同一口径，
+// 用户看不见的字符不算他手填的内容。
 // Match Python str.isspace() (including U+001C–U+001F) and Unicode category Cf.
 const caseContent = /[^\p{White_Space}\p{Cf}\u001c-\u001f]/u
 const caseFields = ref<ComponentPublicInstance>()
@@ -96,9 +119,42 @@ function hasUnsaved() {
   const form = editor.value
   return Boolean(form && (form.values.visit_date !== form.initial.visit_date || textFields.some(([key]) => form.values[key] !== form.initial[key])))
 }
+function resetPrefill() {
+  prefillQuotes.value = {}
+  quoteField.value = undefined
+  prefillNotice.value = ''
+}
 function resetEditor() {
   editor.value = undefined
   actionError.value = ''
+  resetPrefill()
+}
+function applyPrefill(result: CasePrefillResult) {
+  const form = editor.value
+  if (!form) return
+  const quotes: Partial<Record<keyof CaseForm, string[]>> = {}
+  let filled = 0, returned = 0
+  // 手填内容优先：只写当前为空的项，跳过的项不解释、不弹窗。
+  for (const key of prefillKeys) {
+    const field = result.fields[key]
+    if (!field.value) continue
+    returned += 1
+    if (caseContent.test(form.values[key])) continue
+    form.values[key] = field.value
+    if (field.quotes.length) quotes[key] = field.quotes
+    filled += 1
+  }
+  prefillQuotes.value = quotes
+  quoteField.value = undefined
+  // 0 项时分开说：表单项都已有内容，和平台本身什么都没识别出来。
+  if (filled) prefillNotice.value = `已填入 ${filled} 项${result.dropped_fields.length ? `，${result.dropped_fields.length} 项未通过校验` : ''}`
+  else prefillNotice.value = returned ? '没有可填入的空字段' : '没有识别出可用信息'
+}
+function toggleQuotes(key: keyof CaseForm) {
+  quoteField.value = quoteField.value === key ? undefined : key
+}
+function quotesText(key: keyof CaseForm) {
+  return (prefillQuotes.value[key] ?? []).join('\n')
 }
 function editCase(item?: CaseRecord) {
   if (editor.value || busy.value) return
@@ -109,6 +165,7 @@ function editCase(item?: CaseRecord) {
     original_management: item?.original_management ?? '',
   }
   actionError.value = ''
+  resetPrefill()
   editor.value = { id: item?.id, values, initial: { ...values } }
 }
 function confirm(title: string, confirmText: string) {
@@ -205,4 +262,5 @@ onScopeDispose(() => { ownerVersion += 1; loadVersion += 1 })
 
 <style scoped>
 .case-archive { display: grid; gap: 12px; }
+.case-quote { margin-top: 6px; }
 </style>
