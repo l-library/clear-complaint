@@ -40,6 +40,12 @@ class Settings(BaseSettings):
     agentarts_invoke_mode: str = "published"
     agentarts_record_summary_url: str = ""
     agentarts_record_summary_api_key: str = ""
+    # 病例结构化预填（issue #108 平台交接）：与上面的病历正文整理是两条独立工作流，
+    # URL 与 Key 各自独立。默认关闭：关闭时不发任何平台请求，端点直接回 6001。
+    # 开关只认环境变量，代码里不提供自动开启的判断
+    agentarts_record_prefill_enabled: bool = False
+    agentarts_record_prefill_url: str = ""
+    agentarts_record_prefill_api_key: str = ""
 
     # 独立叙述子流（issue56 交接）：IAM AK/SK 签名，与上面 Bearer Key 工作流
     # 分开配置。AK/SK 或 URL 任一留空即视为未启用：不调用、不报错，本地与 CI

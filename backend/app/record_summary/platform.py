@@ -2,42 +2,19 @@
 
 import asyncio
 import json
-import re
-from collections.abc import AsyncIterator
 from uuid import uuid4
 
 import httpx
 
 from app.common.codes import ErrorCode
 from app.common.errors import BizException
+from app.common.sse import MAX_RESPONSE_BYTES, read_sse_lines
 from app.core.config import get_settings
 
 _TIMEOUT_SECONDS = 60.0
-_MAX_RESPONSE_BYTES = 4_000_000
-_LINE_ENDING = re.compile(rb"\r\n|[\r\n]")
+# 保留模块级名字：体积上限的用例按这个名字调小上限
+_MAX_RESPONSE_BYTES = MAX_RESPONSE_BYTES
 _ERROR_EVENTS = {"error", "exception", "workflow_error", "node_wait"}
-
-
-async def _sse_lines(response: httpx.Response) -> AsyncIterator[str]:
-    """Limit bytes before waiting for a line; even comments and partial lines count."""
-    size = 0
-    pending = bytearray()
-    previous_cr = False
-    async for chunk in response.aiter_bytes():
-        size += len(chunk)
-        if size > _MAX_RESPONSE_BYTES:
-            raise BizException(ErrorCode.AGENTARTS_UNAVAILABLE)
-        # A CR at the end of one chunk already terminated the line; skip its paired LF.
-        start = int(previous_cr and chunk.startswith(b"\n"))
-        for ending in _LINE_ENDING.finditer(chunk, start):
-            pending.extend(chunk[start : ending.start()])
-            yield pending.decode("utf-8")
-            pending.clear()
-            start = ending.end()
-        pending.extend(chunk[start:])
-        previous_cr = chunk.endswith(b"\r")
-    if pending:
-        raise BizException(ErrorCode.AGENTARTS_UNAVAILABLE)
 
 
 def _mapping(value: object) -> dict[str, object]:
@@ -48,11 +25,7 @@ async def _read_summary(response: httpx.Response) -> str:
     summary: str | None = None
     data: list[str] = []
     event_name: str | None = None
-    first_line = True
-    async for line in _sse_lines(response):
-        if first_line:
-            line = line.removeprefix("\ufeff")
-            first_line = False
+    async for line in read_sse_lines(response, max_bytes=_MAX_RESPONSE_BYTES):
         if line:
             field, _, value = line.partition(":")
             if field == "data":
