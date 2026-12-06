@@ -170,11 +170,15 @@ def build_v2_request(
     skipped: bool,
     base_revision: int,
     observations: dict[str, Any] | None = None,
+    clinical_records: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """组装 request.v2。删除项：normalized 七字段、self_attribution、env——
     理解与归因归理解节点，后端不再预提取。体征与设备聚合只走 issue #96 的
     `observations`：为 None 时整个键不出现（关闭时请求与接入前逐字节相同）；
     平台数值阈值仍由后端本地执行（app/agent/vitals.py）。
+
+    issue #108 的 `clinical_records` 同理：只在非空时追加到顶层键序列末尾，
+    保证既有键顺序不变、空列表与 None 都不出现。
     """
     request: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
@@ -201,6 +205,8 @@ def build_v2_request(
     }
     if observations is not None:
         request["observations"] = observations
+    if clinical_records:
+        request["clinical_records"] = clinical_records
     return request
 
 

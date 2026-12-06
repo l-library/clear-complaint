@@ -36,6 +36,7 @@ from app.agent import (
 from app.agent.citation import Condition as CitationCondition
 from app.agent.citation import verify as verify_citations
 from app.agent.vocab import resolve as vocab_resolve
+from app.archive import service as archive_service
 from app.archive.models import Vital
 from app.common.clock import SHANGHAI, format_shanghai, now_shanghai
 from app.common.codes import ErrorCode
@@ -790,6 +791,16 @@ async def _pipeline(
             "device_days": len(_mapping_list(days.get("days"))) if isinstance(days, dict) else 0,
         }
         episode.gate = gate
+    # issue #108：每次真实出站前重查当前账号病例，不缓存；开关关闭或没有合格
+    # 病例时请求不多任何键。审计只记条数、每次覆盖：病例内容属于健康数据，
+    # 不进 gate，而上一版留下的条数不能冒充本次出站的条数
+    clinical_records: list[dict[str, object]] = []
+    if get_settings().agentarts_triage_clinical_records:
+        clinical_records = await archive_service.select_clinical_records(
+            session, episode.user_id, now=now_shanghai()
+        )
+        gate["clinical_records"] = {"count": len(clinical_records)}
+        episode.gate = gate
     request = v2.build_v2_request(
         episode_id=episode.id,
         request_id=f"ep{episode.id}-{uuid.uuid4().hex[:12]}",
@@ -808,6 +819,7 @@ async def _pipeline(
         skipped=skipped,
         base_revision=int(episode.revision or 0),
         observations=observations_block,
+        clinical_records=clinical_records,
     )
     result: dict[str, object] = {}
     task = asyncio.create_task(platform.call_triage(request, platform.fresh_session_id()))
