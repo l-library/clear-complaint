@@ -46,7 +46,7 @@ async function renderComponent(name, props = {}, overrides = {}) {
   const result = {}
   vm.runInNewContext(compiled, { exports: result, require: loader({ '@/components/QIcon.vue': { default: { render: () => null } }, ...overrides }), Date })
   const app = vue.createSSRApp(result.default, props)
-  for (const tag of ['picker', 'checkbox', 'checkbox-group']) app.component(tag, { setup: (_, { slots }) => () => vue.h(tag, slots.default?.()) })
+  for (const tag of ['picker', 'checkbox', 'checkbox-group', 'scroll-view']) app.component(tag, { setup: (_, { slots }) => () => vue.h(tag, slots.default?.()) })
   return require('@vue/server-renderer').renderToString(app)
 }
 
@@ -396,8 +396,13 @@ assert.doesNotMatch(archive.error.value, /systolic|diastolic|pulse|temperature_c
 assert.match(archive.vitalText({ kind: 'temp', temperature_c: 36.5 }), /36\.5 ℃/, 'A temperature row shows one decimal and the unit')
 assert.match(archive.vitalText({ kind: 'spo2', spo2: 97 }), /97 %/, 'A spo2 row shows the unit')
 const vitalSource = h5(readFileSync(new URL('components/QLiveArchive.vue', src), 'utf8'))
-assert.match(vitalSource, /<label class="live-label" for="temperature_c">[^<]*℃[^<]*<\/label><input id="temperature_c"[^>]*type="digit" step="0\.1"/, 'Body temperature has a labelled one-decimal input')
-assert.match(vitalSource, /<label class="live-label" for="spo2">[^<]*%[^<]*<\/label><input id="spo2"[^>]*type="number" step="1"/, 'Blood oxygen has a labelled whole-number input')
+assert.match(vitalSource, /<label id="temperature_c-label" class="live-label" for="temperature_c">[^<]*℃[^<]*<\/label><input id="temperature_c"[^>]*type="digit" step="0\.1"/, 'Body temperature has a labelled one-decimal input')
+assert.match(vitalSource, /<label id="spo2-label" class="live-label" for="spo2">[^<]*%[^<]*<\/label><input id="spo2"[^>]*type="number" step="1"/, 'Blood oxygen has a labelled whole-number input')
+// H5 的 label 组件不保留 for，可访问名称靠脚本按 wrapper id 注入 aria-labelledby：两边 id 必须对得上
+for (const fieldId of ['systolic', 'diastolic', 'pulse', 'vital-height', 'vital-weight', 'temperature_c', 'spo2', 'medicine-name', 'medicine-dosage', 'medicine-frequency']) {
+  assert.match(vitalSource, new RegExp(`<label id="${fieldId}-label" class="live-label" for="${fieldId}">`), `Field ${fieldId} has a label carrying its own id`)
+  assert.match(vitalSource, new RegExp(`<input id="${fieldId}" `), `Field ${fieldId} is the control the label points at`)
+}
 deferPage = true
 const stalePage = archive.moreEpisodes()
 archiveAuth.user = null; archiveAuth.isLoggedIn = false
@@ -1228,9 +1233,12 @@ const plans = planScope.run(() => planModules('@/components/QLivePlans.vue').def
 plans.day.value = planDue
 await plans.load()
 assert.match(plansSource, /v-if="reminder\.source_excerpt"[^>]*>来源问诊：/, 'A reminder with a source excerpt renders it, reminders without one render nothing')
+// 复查卡按钮说的是它真正做的事：改期，不是“计划就诊”
+assert.match(plansSource, />改回诊时间<\/button>/, 'The recheck card names the reschedule it performs')
+assert.doesNotMatch(plansSource, /计划就诊/, 'The recheck card no longer promises a plan')
 assert.equal(plans.filteredReminders.value[0].source_excerpt, '血压偏高两周')
 plans.planVisit(plans.filteredReminders.value[0])
-assert.equal(planWrites.length, 0, '计划就诊 only opens the date picker, it does not respond yet')
+assert.equal(planWrites.length, 0, '改回诊时间 only opens the date picker, it does not respond yet')
 const rescheduled = plans.planDeadline
 plans.planDate.value = rescheduled
 await plans.confirmPlan()
@@ -1239,6 +1247,16 @@ assert.equal(JSON.stringify(planWrites.at(-1)), JSON.stringify([77, { action: 'p
 assert.equal(planToasts.at(-1), `已改到 ${rescheduled}`, 'The reschedule reports the new date')
 assert.equal(plans.planTarget.value, null)
 assert.equal(plans.reminders.value[0].due_at, `${rescheduled} 09:00:00`, 'The reloaded card shows the new date')
+
+// 已就诊/已好转：卡片从列表消失是唯一的视觉变化，成功也要说一声（改期提示在 confirmPlan 里，不重复）
+plans.respond(plans.reminders.value[0], 'visited')
+await settle()
+assert.equal(JSON.stringify(planWrites.at(-1)), JSON.stringify([77, { action: 'visited' }]), 'Visited is sent as the action')
+assert.equal(planToasts.at(-1), '已标记为已就诊', 'Marking a reminder as visited reports it')
+plans.respond(plans.reminders.value[0], 'improved')
+await settle()
+assert.equal(JSON.stringify(planWrites.at(-1)), JSON.stringify([77, { action: 'improved' }]), 'Improved is sent as the action')
+assert.equal(planToasts.at(-1), '已标记为已好转', 'Marking a reminder as improved reports it')
 
 // 计划表单：dirty 时离开要确认，取消留下且输入不丢，保存或放弃后不再拦
 plans.newSchedule()
@@ -1671,4 +1689,66 @@ await settle()
 assert.equal(panelWorkspace.creations.at(-1).complaint, 'SYNTHETIC AFTER REBUILD')
 panelWorkspace.stop()
 
-console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion, supplement-failed and revision-updated cards, history turn replay, honest composer copy, code-point limits, failed-episode recovery, unrecorded answers, slow-stream late events, cleared-account rebuild, evidence sections and disclaimer page, draft-keeping login, archive filters and pagination, case forms and account isolation, case prefill merge and late-response isolation, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade, system evaluation toggle.')
+
+// ---- 地标、标题层级、未登录提示与手机号脱敏 ----
+const shellSource = h5(readFileSync(new URL('components/QWorkspace.vue', src), 'utf8'))
+assert.match(shellSource, /v-if="!store\.auth\.isLoggedIn" class="composer-footnote"/, 'The save hint belongs to the logged-out state')
+assert.equal(shellSource.match(/role="main"/g).length, 2, 'The shell marks exactly two main containers, one per view')
+assert.match(shellSource, /class="landing-main" role="main"/, 'The landing view owns main')
+assert.match(shellSource, /class="workspace-main" role="main"/, 'The workspace view owns main')
+assert.equal(shellSource.match(/role="navigation"/g).length, 2, 'The sidebar and the mobile bar are both navigation')
+assert.match(shellSource, /class="sidebar" role="navigation"/, 'The sidebar is navigation')
+assert.match(shellSource, /class="mobile-nav" role="navigation" aria-label="主要导航"/, 'The mobile bar keeps its name')
+assert.match(shellSource, /<text role="status">\{\{ savedLine \}\}<\/text>/, 'The saved line is announced as a status update')
+assert.equal(shellSource.match(/role="heading" aria-level="1"/g).length, 2, 'Each view title is a level-one heading')
+for (const view of ['QLiveArchive', 'QLivePlans', 'QDailyReport']) {
+  assert.match(h5(readFileSync(new URL(`components/${view}.vue`, src), 'utf8')), /class="live-title" role="heading" aria-level="1"/, `${view} marks its title as a level-one heading`)
+}
+assert.match(h5(readFileSync(new URL('pages/privacy/index.vue', src), 'utf8')), /class="live-title" role="heading" aria-level="1"/, 'The policy page marks its title as a level-one heading')
+const shellStubs = {}
+for (const name of ['QIcon', 'QBrandMark', 'QComposer', 'QHealthArchive', 'QHealthPlans', 'QDailyReport', 'QAccountPanel', 'QEpisodeReview', 'QSystemEvaluation', 'QConsultationFlow', 'QMessageTransition']) shellStubs[`@/components/${name}.vue`] = { default: { render: () => null } }
+const shellView = (patch) => vue.reactive({ screen: 'landing', activeTab: 'chat', auth: { isLoggedIn: false, user: null }, draft: '', messages: [], pending: false, error: '', saved: false, activeConversation: null, recentConversations: [], accountOpen: false, stage: '', result: null, detail: null, followUpReminder: null, noConclusionText: '', ...patch })
+const renderShell = (patch) => renderComponent('QWorkspace', {}, { ...shellStubs, pinia: { ...pinia, storeToRefs: vue.toRefs }, '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => shellView(patch) } })
+const landingGuest = await renderShell({ screen: 'landing' })
+assert.equal(landingGuest.match(/role="main"/g).length, 1, 'The landing view renders a single main landmark')
+assert.equal(landingGuest.match(/role="navigation"/g)?.length ?? 0, 0, 'The landing view has no navigation landmark')
+assert.equal(landingGuest.match(/aria-level="1"/g).length, 1, 'The landing view has one level-one heading')
+assert.match(landingGuest, /登录后可保存咨询记录/, 'A guest is told the conversation is not saved yet')
+assert.doesNotMatch(await renderShell({ screen: 'landing', auth: { isLoggedIn: true, user: { id: 1 } } }), /登录后可保存咨询记录/, 'A signed-in account is not told to log in')
+const workspaceChat = await renderShell({ screen: 'workspace', activeTab: 'chat', auth: { isLoggedIn: true, user: { id: 1 } } })
+assert.equal(workspaceChat.match(/role="main"/g).length, 1, 'The workspace renders a single main landmark')
+assert.equal(workspaceChat.match(/role="navigation"/g).length, 2, 'The workspace offers the sidebar and the mobile bar')
+assert.equal(workspaceChat.match(/aria-level="1"/g).length, 1, 'The workspace has one level-one heading')
+assert.doesNotMatch(workspaceChat, /你好，我是/, 'The landing copy never renders next to the workspace')
+
+// 城市入口进 Tab 序列；生日/性别由 uni 的 picker 包住，触发 view 用同一手法（既往/过敏仍按现状，见批次报告）
+assert.match(citySource, /<view class="live-select" tabindex="0" role="button" aria-haspopup="listbox" @keydown="activateButton">/, 'The city trigger is a focusable button that opens a listbox')
+assert.match(accountSource, /<picker mode="date"[^>]*><view class="live-select" tabindex="0" role="button" aria-haspopup="listbox" :aria-label="`出生日期：/, 'The birthday trigger is a focusable button named by its field')
+assert.match(accountSource, /<picker :range="sexLabels"[^>]*><view class="live-select" tabindex="0" role="button" aria-haspopup="listbox" :aria-label="`性别：/, 'The sex trigger is a focusable button named by its field')
+// 趋势三段平铺没有表头：每段自带类型词
+assert.match(vitalSource, /<text>血压 \{\{ point\.systolic \}\}\/\{\{ point\.diastolic \}\} mmHg<\/text>/, 'The blood-pressure trend names its type')
+assert.match(vitalSource, /<text>体重 \{\{ point\.weight_kg \}\} kg<\/text>/, 'The weight trend names its type')
+assert.match(vitalSource, /<text>分诊 \{\{ triageLabel\(point\.triage\) \}\}<\/text>/, 'The triage trend names its type')
+// 按钮文字必须是被插入那句话的简称：用同一串字，标题承诺的动作不能超出“只填不发送”
+const inOrder = (needle, haystack) => { let at = 0; for (const char of needle) { at = haystack.indexOf(char, at); if (at < 0) return false; at += 1 } return true }
+const promptChips = [...shellSource.matchAll(/\{ title: '([^']+)', content: '([^']+)' \}/g)]
+assert.equal(promptChips.length, 3, 'The empty chat still offers three starting sentences')
+for (const [, title, content] of promptChips) assert.ok(inOrder(title, content), `The chip "${title}" is worded from the sentence it inserts`)
+// 离开输入区时，字数提示不该留到档案页/计划页上
+const noticeNav = setup('pages/index/index')
+await noticeNav.store.initialize()
+noticeNav.store.draft = 'A'.repeat(501)
+assert.equal(noticeNav.store.sendMessage(), false, 'An over-long draft is refused')
+assert.equal(noticeNav.store.error, '请将内容缩短到 500 字以内。')
+noticeNav.store.openWorkspace('archive')
+assert.equal(noticeNav.store.error, '', 'Switching panes clears the input-length hint')
+noticeNav.stop()
+
+const maskMatch = accountSource.match(/auth\.user\.phone\.replace\((\/\^.*?\/), '([^']+)'\)/)
+assert.ok(maskMatch, 'The account header masks the phone number in the template')
+assert.equal('13800000091'.replace(new RegExp(maskMatch[1].slice(1, -1)), maskMatch[2]), '138****0091', 'A stored phone renders as 138****0091')
+assert.match(accountSource, /<label id="account-phone-label" class="live-label" for="account-phone">手机号<\/label>/, 'The phone label carries the id the control will point at')
+assert.match(accountSource, /<label id="account-password-label" class="live-label password-label" for="account-password">密码<\/label>/, 'The password label carries the id the control will point at')
+assert.match(accountSource, /setAttribute\('aria-labelledby', `\$\{wrapper\.id\}-label`\)/, 'H5 injects the label name onto the inner control')
+
+console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion, supplement-failed and revision-updated cards, history turn replay, honest composer copy, code-point limits, failed-episode recovery, unrecorded answers, slow-stream late events, cleared-account rebuild, evidence sections and disclaimer page, draft-keeping login, archive filters and pagination, case forms and account isolation, case prefill merge and late-response isolation, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade, system evaluation toggle, landmarks, heading levels, the logged-out save hint, masked phone, keyboard-openable city, birthday and sex pickers, and the type words on the trend rows.')

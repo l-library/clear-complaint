@@ -1,11 +1,11 @@
 <template>
   <view class="account-panel live-ui">
     <view class="live-row"><text class="account-title">账户信息</text><text class="live-pill">{{ auth.isLoggedIn ? '已登录' : '未登录' }}</text></view>
-    <text v-if="auth.user" class="account-phone">{{ auth.user.phone }}</text>
-    <view v-if="!auth.isLoggedIn">
+    <text v-if="auth.user" class="account-phone">{{ auth.user.phone.replace(/^(\d{3})\d{4}(\d{4})$/, '$1****$2') }}</text>
+    <view v-if="!auth.isLoggedIn" ref="loginBlock">
       <view class="live-tabs" role="tablist" aria-label="账户操作"><button v-for="item in modes" :key="item.id" role="tab" tabindex="0" @keydown="activateButton" :aria-selected="mode === item.id" :class="{ active: mode === item.id }" @click="mode = item.id">{{ item.title }}</button></view>
-      <label class="live-label" for="account-phone">手机号</label><input id="account-phone" v-model="phone" class="live-input" type="number" maxlength="11" placeholder="11 位手机号" />
-      <label class="live-label password-label" for="account-password">密码</label><input id="account-password" v-model="password" class="live-input" password maxlength="32" placeholder="8–32 位，包含字母与数字" />
+      <label id="account-phone-label" class="live-label" for="account-phone">手机号</label><input id="account-phone" v-model="phone" class="live-input" type="number" maxlength="11" placeholder="11 位手机号" />
+      <label id="account-password-label" class="live-label password-label" for="account-password">密码</label><input id="account-password" v-model="password" class="live-input" password maxlength="32" placeholder="8–32 位，包含字母与数字" />
       <view v-if="mode === 'register'">
         <checkbox-group @change="privacyAccepted = $event.detail.value.includes('privacy')"><label class="live-check"><checkbox value="privacy" :checked="privacyAccepted" /><text>我已阅读并同意隐私政策</text></label></checkbox-group>
         <checkbox-group @change="sensitiveAccepted = $event.detail.value.includes('sensitive')"><label class="live-check"><checkbox value="sensitive" :checked="sensitiveAccepted" /><text>我同意为健康服务处理我提交的敏感个人信息</text></label></checkbox-group>
@@ -25,8 +25,8 @@
       <view v-if="workspace.patientProfile && !workspace.patientProfile.required_missing.length && !editing" class="account-summary"><text class="live-subtitle">{{ workspace.patientProfile.name || '我的账户' }}</text><text class="live-muted">{{ workspace.patientProfile.age_years ?? '—' }} 岁 · {{ sexIndex >= 0 ? sexLabels[sexIndex] : '未填写性别' }}<text v-if="workspace.patientProfile.city_name"> · {{ workspace.patientProfile.city_name }}</text></text><text class="live-muted">身高 {{ measurements.height_cm || '—' }} cm · 体重 {{ measurements.weight_kg || '—' }} kg</text><button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="editing = true">编辑基础信息</button></view>
       <view v-if="editing || !workspace.patientProfile || workspace.patientProfile.required_missing.length" class="live-grid">
         <view class="live-full"><label class="live-label" for="profile-name">称呼</label><input id="profile-name" v-model="form.name" class="live-input" maxlength="40" :focus="nameFocused" /></view>
-        <view><text class="live-label">出生日期 *</text><picker mode="date" :value="form.birth_date" :start="earliestBirth" :end="today" @change="form.birth_date = String($event.detail.value)"><view class="live-select">{{ form.birth_date || '选择日期' }}</view></picker></view>
-        <view><text class="live-label">性别 *</text><picker :range="sexLabels" :value="sexIndex" @change="form.sex = sexes[Number($event.detail.value)]"><view class="live-select">{{ sexIndex < 0 ? '请选择' : sexLabels[sexIndex] }}</view></picker></view>
+        <view><text class="live-label">出生日期 *</text><picker mode="date" :value="form.birth_date" :start="earliestBirth" :end="today" @change="form.birth_date = String($event.detail.value)"><view class="live-select" tabindex="0" role="button" aria-haspopup="listbox" :aria-label="`出生日期：${form.birth_date || '未选择'}`" @keydown="activateButton">{{ form.birth_date || '选择日期' }}</view></picker></view>
+        <view><text class="live-label">性别 *</text><picker :range="sexLabels" :value="sexIndex" @change="form.sex = sexes[Number($event.detail.value)]"><view class="live-select" tabindex="0" role="button" aria-haspopup="listbox" :aria-label="`性别：${sexIndex < 0 ? '未选择' : sexLabels[sexIndex]}`" @keydown="activateButton">{{ sexIndex < 0 ? '请选择' : sexLabels[sexIndex] }}</view></picker></view>
         <QCityPicker class="live-full" :code="form.city_code" :name="form.city_name" @change="form.city_code = $event.code; form.city_name = $event.name" />
         <view class="live-full measurement-grid">
           <view><label class="live-label" for="profile-height">身高（cm）</label><input id="profile-height" v-model="measurements.height_cm" class="live-input" type="digit" :disabled="busy || !measurementsLoaded" placeholder="选填" /></view>
@@ -56,7 +56,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch, type ComponentPublicInstance } from 'vue'
 import { storeToRefs } from 'pinia'
 import QCityPicker from '@/components/QCityPicker.vue'
 import { useProfileDraftStore } from '@/stores/profileDraft'
@@ -74,6 +74,18 @@ const auth = useAuthStore()
 const workspace = useLiveWorkspaceStore()
 const modes = [{ id: 'login', title: '登录' }, { id: 'register', title: '注册' }]
 const mode = ref('login'), phone = ref(''), password = ref('')
+const loginBlock = ref<ComponentPublicInstance>()
+// #ifdef H5
+// uni 的 H5 label 不保留 for，控件本体在内层 wrapper 里：把标签名直接挂到内层控件上，
+// 与 QArchiveCases 给字段设 aria-labelledby 的做法一致。
+watch(loginBlock, (block) => {
+  const root: unknown = block?.$el
+  if (!root || !(root instanceof HTMLElement)) return
+  root.querySelectorAll('.live-input').forEach((wrapper) => {
+    wrapper.querySelector('input')?.setAttribute('aria-labelledby', `${wrapper.id}-label`)
+  })
+}, { flush: 'post' })
+// #endif
 const editor = useProfileDraftStore()
 const { form, measurements, measurementsLoaded, busy, error, notice, editing } = storeToRefs(editor)
 const privacy = ref<PrivacyMeta | null>(null), consent = ref<ConsentRecord | null>(null)
