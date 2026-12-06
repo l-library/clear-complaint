@@ -788,3 +788,70 @@ async def update_case(
 async def delete_case(session: AsyncSession, user_id: int, case_id: int) -> None:
     await session.delete(await _load_case(session, user_id, case_id))
     await session.commit()
+
+
+# ---- Triage 请求的病例上下文（issue #108 契约） ----
+
+# 平台硬约束：最多 5 条、近 12 个月、按就诊日倒序，全部记录的非 null 字符串
+# 码点数合计不超过 10000。超预算就停在下一条，不截断单条
+CLINICAL_RECORD_LIMIT = 5
+CLINICAL_RECORD_WINDOW_DAYS = 365
+CLINICAL_RECORD_TEXT_BUDGET = 10000
+
+
+def _clinical_record(row: CaseRecord) -> dict[str, object]:
+    """一条病例的白名单七键：只发平台认得的字段，机构名、主键与时间戳不出域。
+
+    白名单构造而不是 model_dump()：后者会带上 id/created_at/institution。
+    空白文本折成 None——平台不接受空白字符串充当缺失。
+    """
+    assert row.visit_date is not None  # 选材谓词已过滤掉没有就诊日的记录
+    return {
+        "visit_date": row.visit_date.isoformat(),
+        "department": _text_or_none(row.department),
+        "chief_complaint": _text_or_none(row.chief_complaint),
+        "medical_history": _text_or_none(row.medical_history),
+        "examinations": _text_or_none(row.examinations),
+        "original_diagnosis": _text_or_none(row.original_diagnosis),
+        # 档案侧字段名是 original_management，平台侧叫 original_treatment
+        "original_treatment": _text_or_none(row.original_management),
+    }
+
+
+async def select_clinical_records(
+    session: AsyncSession, user_id: int, *, now: datetime | None = None
+) -> list[dict[str, object]]:
+    """当前账号可进 Triage 请求的已确认病例，按平台硬约束裁剪后返回。
+
+    每次出站前重查，不缓存：病例被删改后下一次请求就是新状态。预算用独立
+    累加器算所有实际发送的非 null 字符串（含 visit_date 与 department）；
+    institution 不发送也不计数。下一条超预算即停，不部分截断某条。
+    """
+    today = (now or now_shanghai()).date()
+    rows = (
+        (
+            await session.execute(
+                select(CaseRecord)
+                .where(
+                    CaseRecord.user_id == user_id,
+                    CaseRecord.visit_date.is_not(None),
+                    CaseRecord.visit_date >= today - timedelta(days=CLINICAL_RECORD_WINDOW_DAYS),
+                )
+                .order_by(CaseRecord.visit_date.desc(), CaseRecord.id.desc())
+                .limit(CLINICAL_RECORD_LIMIT)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    records: list[dict[str, object]] = []
+    used = 0
+    for row in rows:
+        record = _clinical_record(row)
+        cost = sum(len(value) for value in record.values() if isinstance(value, str))
+        if used + cost > CLINICAL_RECORD_TEXT_BUDGET:
+            break
+        used += cost
+        records.append(record)
+    return records

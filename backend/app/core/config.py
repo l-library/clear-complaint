@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     # 是模型层证据）。置 false 是应急开关，关闭时请求与接入前逐字节相同；
     # 平台数值规则仍由后端本地执行（app/agent/vitals.py），不受此开关影响
     agentarts_triage_observations: bool = True
+    # issue #108：把当前账号已确认病例（近 12 个月、最多 5 条）作为 Triage 请求
+    # 顶层 clinical_records 发送。默认关闭：开启即改变出站内容，需先确认平台侧
+    # 已上线对应 workflow_version。关闭或无合格病例时整个键不出现，请求与接入前
+    # 逐字节相同
+    agentarts_triage_clinical_records: bool = False
     agentarts_daily_companion_api_key: str = ""
     agentarts_invoke_mode: str = "published"
     agentarts_record_summary_url: str = ""
