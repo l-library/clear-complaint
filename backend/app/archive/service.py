@@ -48,6 +48,17 @@ _VALUE_COLUMNS = (
     "spo2",
 )
 
+# 列名只对数据库和管理员有意义：面向用户的报错带中文名与单位，范围数字仍只来自 _VITAL_FIELDS
+_VITAL_LABELS: dict[str, tuple[str, str]] = {
+    "height_cm": ("身高", "cm"),
+    "weight_kg": ("体重", "kg"),
+    "systolic": ("收缩压", "mmHg"),
+    "diastolic": ("舒张压", "mmHg"),
+    "pulse": ("脉搏", "次/分"),
+    "temperature_c": ("体温", "℃"),
+    "spo2": ("血氧", "%"),
+}
+
 
 def _parse_date(raw: str, field: str) -> date:
     try:
@@ -80,22 +91,25 @@ def _check_vital_values(
         raise BizException(ErrorCode.VITAL_OUT_OF_RANGE, "kind 须为 height/weight/bp/temp/spo2")
     unexpected = sorted(set(fields) & (set(_VALUE_COLUMNS) - set(_VITAL_FIELDS[kind])))
     if unexpected:
-        raise BizException(
-            ErrorCode.VITAL_OUT_OF_RANGE, f"kind={kind} 不接受 {', '.join(unexpected)}"
-        )
+        names = "、".join(_VITAL_LABELS[field][0] for field in unexpected)
+        raise BizException(ErrorCode.VITAL_OUT_OF_RANGE, f"该记录类型不接受{names}")
     cleaned: dict[str, object] = {column: None for column in _VALUE_COLUMNS}
     for field, limits in _VITAL_FIELDS[kind].items():
         value = values.get(field)
         if value is None:
             # 脉搏选填；其余在各自 kind 下必填
             if limits is not None and field != "pulse":
-                raise BizException(ErrorCode.VITAL_OUT_OF_RANGE, f"{field} 不能为空")
+                raise BizException(
+                    ErrorCode.VITAL_OUT_OF_RANGE, f"{_VITAL_LABELS[field][0]}不能为空"
+                )
             continue
         # 声明类型是 object（update 会合并 ORM 的 Decimal），运行时是数字，float() 无法静态证明
         number = float(value)  # type: ignore[arg-type]
         if limits is not None and not limits[0] <= number <= limits[1]:
+            label, unit = _VITAL_LABELS[field]
             raise BizException(
-                ErrorCode.VITAL_OUT_OF_RANGE, f"{field} 须在 {limits[0]} 到 {limits[1]} 之间"
+                ErrorCode.VITAL_OUT_OF_RANGE,
+                f"{label}须在 {limits[0]} 到 {limits[1]} {unit} 之间",
             )
         cleaned[field] = value
     return cleaned
