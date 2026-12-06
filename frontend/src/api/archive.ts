@@ -134,3 +134,38 @@ export function saveCase(payload: CaseInput, id?: number): Promise<CaseRecord> {
 export function deleteCase(id: number): Promise<null> {
   return request(`/archive/cases/${id}`, { method: 'DELETE', auth: true })
 }
+
+export interface CasePrefillField {
+  value: string | null
+  quotes: string[]
+}
+
+// 八项与 docs/api.md 18.1 的 fields 一一对应，键用项目字段名（不是平台的
+// medical_institution / original_treatment）。
+export interface CasePrefillFields {
+  visit_date: CasePrefillField
+  institution: CasePrefillField
+  department: CasePrefillField
+  chief_complaint: CasePrefillField
+  medical_history: CasePrefillField
+  examinations: CasePrefillField
+  original_diagnosis: CasePrefillField
+  original_management: CasePrefillField
+}
+
+export interface CasePrefillResult {
+  schema_version: string
+  workflow_version: string
+  status: 'prefill_ready'
+  fields: CasePrefillFields
+  dropped_fields: string[]
+  backend_validation_required: boolean
+  persisted: boolean
+}
+
+export function generateCasePrefill(recordText: string): Promise<CasePrefillResult> {
+  // 平台单次调用总预算 60 秒（docs/api.md 18.3），全局 15 秒会先把慢调用判死。
+  return request('/record-prefill/generate', {
+    method: 'POST', data: { record_text: recordText }, auth: true, timeout: 60000,
+  })
+}

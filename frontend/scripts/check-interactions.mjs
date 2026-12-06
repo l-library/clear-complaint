@@ -24,7 +24,7 @@ function loader(overrides = {}, globals = {}) {
     if (name === 'pinia') return pinia
     if (!name.startsWith('@/')) return require(name)
     if (name.endsWith('.json')) return { default: JSON.parse(readFileSync(new URL(name.slice(2), src), 'utf8')) }
-    if (name.endsWith('.vue') && !['QWorkspace', 'QLiveArchive', 'QArchiveCases', 'QLivePlans', 'QDailyReport', 'QAccountPanel', 'QCityPicker', 'QEpisodeReview', 'QConsultationFlow', 'QSystemEvaluation'].some((component) => name === `@/components/${component}.vue`)) return {}
+    if (name.endsWith('.vue') && !['QWorkspace', 'QLiveArchive', 'QArchiveCases', 'QCasePrefill', 'QLivePlans', 'QDailyReport', 'QAccountPanel', 'QCityPicker', 'QEpisodeReview', 'QConsultationFlow', 'QSystemEvaluation'].some((component) => name === `@/components/${component}.vue`)) return {}
     if (cache.has(name)) return cache.get(name)
     let url = new URL(name.slice(2) + (name.endsWith('.vue') ? '' : '.ts'), src)
     if (!existsSync(url)) url = new URL(name.slice(2) + '/index.ts', src)
@@ -501,6 +501,173 @@ assert.equal(caseDeletes.length, 2, 'An old deletion must not be sent again afte
 assert.equal(caseTab.records.value, newOwnerRecords, 'A late deletion must not modify or reload the new account list')
 assert.equal(caseTab.total.value, 1)
 assert.equal(caseTab.detailId.value, 73)
+
+// —— 病例结构化预填：只填空字段、5001 码点拦截、6001 文案、迟到响应丢弃 ——
+// MP 预处理会整段丢掉 #ifdef H5：按同一行级规则过滤源码（本文件只用 H5 条件），确认入口不残留。
+function mp(source) {
+  const flags = [true]
+  return source.split('\n').filter((line) => {
+    const match = line.match(/(?:\/\/|<!--)\s*#(ifdef|ifndef)\s+H5\b/)
+    if (match) { flags.push(flags[flags.length - 1] && match[1] === 'ifndef'); return false }
+    if (/#endif/.test(line)) { flags.pop(); return false }
+    return flags[flags.length - 1]
+  }).join('\n')
+}
+const caseSource = readFileSync(new URL('components/QArchiveCases.vue', src), 'utf8')
+assert.match(h5(caseSource), /<QCasePrefill @filled="applyPrefill" \/>/, 'H5 编辑表单带预填入口')
+assert.doesNotMatch(mp(caseSource), /QCasePrefill/, 'MP 构建里没有预填面板')
+const prefillCalls = []
+let prefillFailure, deferPrefill, releasePrefill
+let chosenFiles = []
+const prefillResult = () => ({
+  schema_version: 'clear-complaint.record-prefill.workflow.v1',
+  workflow_version: '2026-12-06.record-prefill.4',
+  status: 'prefill_ready',
+  fields: {
+    visit_date: { value: '2026-12-01', quotes: ['2026-12-01'] },
+    institution: { value: 'SYNTHETIC HOSPITAL', quotes: ['SYNTHETIC HOSPITAL'] },
+    department: { value: null, quotes: [] },
+    chief_complaint: { value: 'SYNTHETIC COMPLAINT', quotes: ['SYNTHETIC COMPLAINT'] },
+    medical_history: { value: 'SYNTHETIC HISTORY', quotes: ['SYNTHETIC HISTORY'] },
+    examinations: { value: null, quotes: [] },
+    original_diagnosis: { value: null, quotes: [] },
+    original_management: { value: null, quotes: [] },
+  },
+  dropped_fields: ['examinations'],
+  backend_validation_required: true,
+  persisted: false,
+})
+// 合成 FileReader：只用 Node 自带的 File/Blob，不碰真实文件系统
+class SyntheticFileReader {
+  result = null
+  onload = null
+  onerror = null
+  readAsText(file) {
+    file.text().then((text) => { this.result = text; this.onload?.() }, () => { this.onerror?.() })
+  }
+}
+const prefillModules = loader({
+  '@/api/archive': {
+    generateCasePrefill: async (recordText) => {
+      prefillCalls.push(recordText)
+      if (deferPrefill) return new Promise((resolve) => { releasePrefill = () => resolve(prefillResult()) })
+      if (prefillFailure) throw prefillFailure
+      return prefillResult()
+    },
+  },
+  // 同一个 ApiError 类，面板的 error instanceof ApiError 判定才有效
+  '@/request': api,
+}, {
+  uni: { chooseFile: (options) => options.success({ tempFiles: chosenFiles, tempFilePaths: [] }) },
+  File,
+  FileReader: SyntheticFileReader,
+})
+const prefillScope = vue.effectScope()
+const prefillEmitted = []
+const prefill = prefillScope.run(() => prefillModules('@/components/QCasePrefill.vue').default.setup({}, { expose() {}, emit: (event, payload) => prefillEmitted.push({ event, payload }) }))
+
+// 契约一：值非空且表单该项为空才写入，已有内容一律跳过，来源只挂本次填入的项
+caseTab.editCase()
+caseTab.editor.value.values.chief_complaint = 'SYNTHETIC MANUAL COMPLAINT'
+caseTab.applyPrefill(prefillResult())
+assert.equal(caseTab.editor.value.values.chief_complaint, 'SYNTHETIC MANUAL COMPLAINT', '预填不覆盖手填内容')
+assert.equal(caseTab.editor.value.values.institution, 'SYNTHETIC HOSPITAL', '空字段被填入')
+assert.equal(caseTab.editor.value.values.visit_date, '2026-12-01', '空就诊日期被填入')
+assert.equal(caseTab.editor.value.values.department, '', 'value 为 null 的字段保持为空')
+assert.deepEqual(Object.keys(caseTab.prefillQuotes.value).sort(), ['institution', 'medical_history', 'visit_date'], '只有本次填入的字段挂来源')
+assert.deepEqual([...caseTab.prefillQuotes.value.institution], ['SYNTHETIC HOSPITAL'])
+assert.equal(caseTab.prefillNotice.value, '已填入 3 项，1 项未通过校验')
+assert.equal(caseTab.quotesText('medical_history'), 'SYNTHETIC HISTORY')
+assert.equal(caseTab.quoteField.value, undefined, '默认不展开原文')
+caseTab.toggleQuotes('institution')
+assert.equal(caseTab.quoteField.value, 'institution')
+caseTab.toggleQuotes('institution')
+assert.equal(caseTab.quoteField.value, undefined, '再点一次收起')
+
+// 契约二：5001 码点在面板里被拦住，一次请求都不发
+prefill.open.value = true
+prefill.recordText.value = `\ufeff${'🧪'.repeat(5000)}`
+assert.equal(prefill.codePoints.value, 5000, '开头 BOM 不计入，代理对按一个码点计')
+assert.equal(prefill.overflow.value, false)
+prefill.recordText.value += '字'
+assert.equal(prefill.codePoints.value, 5001)
+assert.equal(prefill.overflow.value, true)
+await prefill.recognize()
+assert.equal(prefillCalls.length, 0, '超长正文不发请求')
+
+// 契约三：选 TXT 读进同一个 textarea；读失败保留原文本并给一句功能性提示
+// Blob.text/FileReader 的 UTF-8 解码本身就吃掉 BOM，所以这里保存的是剥掉 BOM 的正文
+chosenFiles = [new File(['\ufeffSYNTHETIC FILE TEXT'], 'case.txt', { type: 'text/plain' })]
+prefill.chooseTxt()
+await settle()
+assert.equal(prefill.recordText.value, 'SYNTHETIC FILE TEXT', '文件正文替换草稿')
+assert.equal(prefill.codePoints.value, 19)
+assert.equal(prefill.message.value, '')
+chosenFiles = [{ path: 'synthetic-case.txt', size: 8 }]
+prefill.chooseTxt()
+await settle()
+assert.equal(prefill.recordText.value, 'SYNTHETIC FILE TEXT', '读失败保留原文本')
+assert.equal(prefill.message.value, '文件读取失败，请改用粘贴')
+
+// 契约四：6001 只给固定文案，textarea 与已填字段都不动
+prefill.recordText.value = '\ufeffSYNTHETIC PREFILL DRAFT'
+prefillFailure = new api.ApiError(6001, 'SYNTHETIC RECORD PREFILL DISABLED')
+await prefill.recognize()
+assert.equal(prefillCalls.at(-1), 'SYNTHETIC PREFILL DRAFT', '发给后端前先剥掉开头 BOM')
+assert.equal(prefill.message.value, '该功能暂未开放')
+assert.equal(prefill.recordText.value, '\ufeffSYNTHETIC PREFILL DRAFT', '失败不动 textarea')
+assert.equal(prefillEmitted.length, 0, '失败不回传表单')
+assert.equal(caseTab.editor.value.values.chief_complaint, 'SYNTHETIC MANUAL COMPLAINT', '失败不动已填字段')
+assert.equal(caseTab.editor.value.values.institution, 'SYNTHETIC HOSPITAL')
+prefillFailure = null
+
+// 契约五：请求中不重复提交；账号切换卸载面板后，迟到响应不得写进新账号的表单
+deferPrefill = true
+const latePrefill = prefill.recognize()
+await settle()
+assert.equal(prefill.submitting.value, true, '请求期间按钮保持进行中')
+await prefill.recognize()
+assert.equal(prefillCalls.length, 2, '请求期间不会重复提交')
+caseAuth.user = { id: 33 }
+assert.equal(caseTab.editor.value, undefined, '账号切换立即清空编辑器')
+// 面板挂在 v-if="editor" 上：编辑器没了面板就卸载，这里用停止作用域等价模拟
+prefillScope.stop()
+deferPrefill = false
+releasePrefill()
+await latePrefill
+assert.equal(prefillEmitted.length, 0, '迟到的识别结果不回传给表单')
+caseTab.applyPrefill(prefillResult())
+assert.equal(caseTab.prefillNotice.value, '', '没有编辑器时合并不写任何东西')
+caseTab.editCase(otherCase)
+await settle()
+assert.equal(caseTab.editor.value.values.institution, '', '新账号的表单里没有上个账号的识别结果')
+assert.equal(caseTab.editor.value.values.visit_date, '')
+
+// 契约六：只含空白 / 零宽字符的初值算空字段（与保存校验同一口径），含实质字符的不动
+caseTab.editor.value.values.visit_date = '   '
+caseTab.editor.value.values.institution = '\u3000'
+caseTab.editor.value.values.chief_complaint = '\u200b'
+caseTab.editor.value.values.medical_history = '手填'
+caseTab.applyPrefill(prefillResult())
+assert.equal(caseTab.editor.value.values.visit_date, '2026-12-01', '只含普通空格的字段视为空字段，可被预填覆盖')
+assert.equal(caseTab.editor.value.values.institution, 'SYNTHETIC HOSPITAL', '只含全角空格的字段视为空字段，可被预填覆盖')
+assert.equal(caseTab.editor.value.values.chief_complaint, 'SYNTHETIC COMPLAINT', '只含零宽空格的字段视为空字段，可被预填覆盖')
+assert.equal(caseTab.editor.value.values.medical_history, '手填', '含实质字符的字段不被预填覆盖')
+
+// 契约七：0 项时两种文案分开——表单项都已有内容 vs 平台没识别出可用字段
+caseTab.editor.value.values.visit_date = '2026-11-01'
+caseTab.editor.value.values.institution = '手填机构'
+caseTab.editor.value.values.chief_complaint = '手填主诉'
+caseTab.editor.value.values.medical_history = '手填病史'
+caseTab.applyPrefill(prefillResult())
+assert.equal(caseTab.prefillNotice.value, '没有可填入的空字段', '平台有字段但表单项都已有内容时的文案')
+assert.doesNotMatch(caseTab.prefillNotice.value, /已填入 0 项/)
+const allDropped = prefillResult()
+for (const field of Object.values(allDropped.fields)) { field.value = null; field.quotes = [] }
+allDropped.dropped_fields = ['institution', 'chief_complaint']
+caseTab.applyPrefill(allDropped)
+assert.equal(caseTab.prefillNotice.value, '没有识别出可用信息', '平台没返回可用字段时的文案')
+assert.doesNotMatch(caseTab.prefillNotice.value, /已填入 0 项/)
 caseScope.stop()
 
 const guardedWorkspace = setup('pages/health-records/index')
@@ -1045,4 +1212,4 @@ for (const key of ['Enter', ' ', 'Tab']) keyboard.activateButton({ key, currentT
 control.disabled = true
 keyboard.activateButton({ key: 'Enter', currentTarget: control, preventDefault() {} })
 assert.equal(control.clicks, 2)
-console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion, supplement-failed and revision-updated cards, history turn replay, honest composer copy, evidence sections and disclaimer page, draft-keeping login, archive filters and pagination, case forms and account isolation, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade, system evaluation toggle.')
+console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion, supplement-failed and revision-updated cards, history turn replay, honest composer copy, evidence sections and disclaimer page, draft-keeping login, archive filters and pagination, case forms and account isolation, case prefill merge and late-response isolation, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade, system evaluation toggle.')
