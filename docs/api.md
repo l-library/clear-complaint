@@ -353,7 +353,7 @@ SSE `question` 事件（详情 `clarify.pending` 同构）：
 | 没听懂 | `not_understood=true` 时 `question` 事件为温和澄清；无问可发时 `notice` 事件温和结束，不吐分诊模板 |
 | 内容拒收（INVALID_DRAFT / INVALID_UNDERSTANDING） | 非医疗输入的平台内容拒收同样走没听懂出口：`gate.content_rejected=true`，追问一轮、两轮后温和结束，不出门诊兜底；已有结果的补充遇此错保留旧结果 |
 | 空检索 / 平台故障 | 兜底 + `degraded` 标记（io.5 语义不变），`gate.retrieval` 带检索诊断；传输层故障仍走此行，不因内容拒收语义改变 |
-| 危机文本 | `safety` 事件带固定应对与求助渠道，无分诊段落；后端确定性识别、不调工作流 |
+| 危机文本 | `safety` 事件带固定应对与求助渠道，后端确定性识别、不调工作流。只命中危机时无分诊段落；与词面/数值体征红旗双命中时保留急诊结果，`safety` 先于急诊段落，`gate.crisis` 与红旗并存 |
 
 `normalized` 是理解输出的回填（展示用），不再是请求输入；平台契约与字段差异见 `api-agentarts.md` 16.3-v2。
 
