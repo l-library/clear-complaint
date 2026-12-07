@@ -42,7 +42,7 @@ _PREFIXES = (
 _SUFFIXES = ("的通知", "的通告", "的函")
 _ATTACHMENT = re.compile(r"^附件\s*[\d一二三四五六七八九十]+[-—]?\d*\s*")
 
-MANIFESTS = ("manifest.json", "manifest_govcn.json")
+MANIFESTS = ("manifest.json", "manifest_govcn.json", "manifest_route1.json")
 
 
 @dataclass
@@ -82,7 +82,37 @@ TITLE_HINTS: tuple[tuple[str, str], ...] = (
     ("咬伤", "伤口与动物致伤"),
     ("分级诊疗", "慢病随访"),
     ("健康服务规范", "慢病随访"),
+    ("肺结核", "呼吸道症状"),
+    ("基本公共卫生服务", "慢病随访"),
+    ("高血压防治管理", "慢病随访"),
+    ("禽流感", "呼吸道症状"),
+    ("登革热", "皮疹"),
 )
+
+# 发热是这些病的共同主诉。只按病名挂「呼吸道 / 皮疹 / 腹泻」会让「发烧」
+# 这个入口搜不到常见病，只剩罕见病；补一个发热标签，让检索能按主诉召回。
+FEVER_HINTS = (
+    "流行性感冒",
+    "新型冠状病毒",
+    "人偏肺",
+    "支原体",
+    "百日咳",
+    "麻疹",
+    "水痘",
+    "猩红热",
+    "手足口",
+    "诺如",
+    "细菌性痢疾",
+    "肺结核",
+    "登革热",
+    "禽流感",
+)
+
+# 手工下载的文件里，有一个标题在抽取时丢了病名，只剩「分级诊疗技术方案」。
+# 文件名和标签都依赖标题，先在入口处改回真实标题。
+TITLE_OVERRIDES = {
+    "分级诊疗技术方案": "县域冠状动脉粥样硬化性心脏病分级诊疗技术方案",
+}
 
 
 def _vocab_domains() -> list[tuple[str, str]]:
@@ -103,13 +133,25 @@ def tags_for(title: str, chunk_tags: set[str]) -> list[str]:
     就被标成慢病随访；而「手足口病诊疗指南」因为全是儿科描述，反而一个标签都没有。
     标题里的病名是这份文件到底在讲什么的直接证据。
     """
-    by_title = {domain for surface, domain in _vocab_domains() if surface and surface in title}
-    by_title.update(domain for hint, domain in TITLE_HINTS if hint in title)
-    if by_title:
-        return sorted(by_title)
-    if chunk_tags:
-        return sorted(chunk_tags)
-    return ["未标注"]
+    matches = sorted(
+        ((surface, domain) for surface, domain in _vocab_domains() if surface and surface in title),
+        key=lambda pair: len(pair[0]),
+        reverse=True,
+    )
+    tags: set[str] = set()
+    covered: list[tuple[int, int]] = []
+    for surface, domain in matches:
+        start = title.find(surface)
+        if any(left <= start < right for left, right in covered):
+            continue
+        tags.add(domain)
+        covered.append((start, start + len(surface)))
+    tags.update(domain for hint, domain in TITLE_HINTS if hint in title)
+    if not tags:
+        tags = set(chunk_tags)
+    if any(hint in title for hint in FEVER_HINTS):
+        tags.add("发热待查")
+    return sorted(tags) if tags else ["未标注"]
 
 
 def _documents() -> list[Document]:
@@ -134,7 +176,7 @@ def _documents() -> list[Document]:
     used: set[str] = set()
     for entry in entries:
         slug = str(entry["slug"])
-        title = str(entry["title"])
+        title = TITLE_OVERRIDES.get(str(entry["title"]), str(entry["title"]))
         status = str(entry["status"])
         if status not in {"ok", "ocr"}:
             continue

@@ -63,7 +63,11 @@ def _is_citable(heading: str) -> bool:
 
 def main() -> int:
     sources: list[Source] = []
-    for batch, name in (("manual", "manifest.json"), ("govcn", "manifest_govcn.json")):
+    for batch, name in (
+        ("manual", "manifest.json"),
+        ("govcn", "manifest_govcn.json"),
+        ("route1", "manifest_route1.json"),
+    ):
         path = CORPUS / name
         if not path.exists():
             continue

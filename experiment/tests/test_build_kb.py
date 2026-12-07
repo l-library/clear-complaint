@@ -27,7 +27,13 @@ def test_title_evidence_beats_keyword_cooccurrence() -> None:
     """流感的高危人群一节提到高血压，不该因此被标成慢病随访。"""
     tags = build_kb.tags_for("流行性感冒诊疗方案（2025年版）", {"慢病随访"})
 
-    assert tags == ["呼吸道症状"]
+    assert tags == ["发热待查", "呼吸道症状"]
+
+
+def test_longer_term_wins_over_alias_substring() -> None:
+    tags = build_kb.tags_for("非新生儿破伤风诊疗规范（2024年版）", set())
+
+    assert tags == ["伤口与动物致伤"]
 
 
 def test_keyword_tags_are_only_a_fallback() -> None:
@@ -38,7 +44,8 @@ def test_keyword_tags_are_only_a_fallback() -> None:
 def test_exported_filenames_are_readable_and_unique() -> None:
     files = sorted(path.name for path in KB.glob("*.txt"))
 
-    assert len(files) >= 50
+    # 平台单库最多 50 份；路线 1 只收基层常见病与慢病，数量可以少，但不能空。
+    assert 20 <= len(files) <= 50
     assert len(files) == len(set(files))
     # 数字开头的名字在引用里会直接露给用户
     assert not [name for name in files if name[0].isdigit()]

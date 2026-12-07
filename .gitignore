@@ -12,6 +12,11 @@ Thumbs.db
 .env.local
 *.local
 
+# ---- 阶段二路线 2：版权正文不入仓库 ----
+experiment/corpus/kb-route2/
+experiment/corpus/text-route2/
+experiment/corpus/manifest_route2.json
+
 # ---- 后端：uv / Python ----
 .venv/
 .tools/

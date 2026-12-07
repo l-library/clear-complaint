@@ -1,0 +1,208 @@
+[
+  {
+    "slug": "route2-asthma-2018",
+    "title": "支气管哮喘基层诊疗指南（实践版·2018）",
+    "tags": ["呼吸道症状"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "支气管哮喘基层诊疗指南（实践版·2018）",
+    "suffix": ".html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-copd-2018",
+    "title": "慢性阻塞性肺疾病基层诊疗指南（实践版·2018）",
+    "tags": ["呼吸道症状"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "慢性阻塞性肺疾病基层诊疗指南（实践版·2018）",
+    "suffix": ".html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-cor-pulmonale-2018",
+    "title": "慢性肺源性心脏病基层诊疗指南（实践版·2018）",
+    "tags": ["呼吸道症状", "胸痛心悸"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "慢性肺源性心脏病基层诊疗指南（实践版·2018）",
+    "suffix": ".html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-osa-2018",
+    "title": "成人阻塞性睡眠呼吸暂停基层诊疗指南（实践版·2018）",
+    "tags": ["呼吸道症状"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "成人阻塞性睡眠呼吸暂停基层诊疗指南（实践版·2018）",
+    "suffix": ".html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-cap-2018",
+    "title": "成人社区获得性肺炎基层诊疗指南（实践版·2018）",
+    "tags": ["呼吸道症状", "发热待查"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "成人社区获得性肺炎基层诊疗指南（实践版·2018）",
+    "suffix": ".html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-cough-2018",
+    "title": "咳嗽基层诊疗指南（2018年）",
+    "tags": ["呼吸道症状"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "咳嗽基层诊疗指南（2018年）",
+    "suffix": ".html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-bronchitis-2018",
+    "title": "急性气管-支气管炎基层诊疗指南（实践版·2018）",
+    "tags": ["呼吸道症状", "发热待查"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "急性气管-支气管炎基层诊疗指南（实践版·2018）",
+    "suffix": ".html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-urti-2018",
+    "title": "急性上呼吸道感染基层诊疗指南（实践版·2018）",
+    "tags": ["呼吸道症状", "发热待查"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "急性上呼吸道感染基层诊疗指南（实践版·2018）",
+    "suffix": ".html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-tb-2018",
+    "title": "肺结核基层诊疗指南（实践版·2018）",
+    "tags": ["呼吸道症状", "发热待查"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "肺结核基层诊疗指南（实践版·2018）",
+    "suffix": ".html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-htn-2019",
+    "title": "高血压基层诊疗指南（实践版·2019）",
+    "tags": ["慢病随访", "头晕与意识改变"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "高血压基层诊疗指南（实践版·2019）",
+    "suffix": ".html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-chest-pain-2019",
+    "title": "胸痛基层诊疗指南（实践版·2019）",
+    "tags": ["胸痛心悸"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "胸痛基层诊疗指南（实践版·2019）",
+    "suffix": ".html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-chf-2019",
+    "title": "慢性心力衰竭基层诊疗指南（实践版·2019）",
+    "tags": ["胸痛心悸", "乏力与水肿"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "慢性心力衰竭基层诊疗指南（实践版·2019）",
+    "suffix": ".html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-ahf-2019",
+    "title": "急性心力衰竭基层诊疗指南（实践版·2019）",
+    "tags": ["胸痛心悸"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "急性心力衰竭基层诊疗指南（实践版·2019）",
+    "suffix": ".html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-abd-pain-2019",
+    "title": "慢性腹痛基层诊疗指南（实践版·2019）",
+    "tags": ["腹泻呕吐"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "慢性腹痛基层诊疗指南（实践版·2019）",
+    "suffix": ".html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-gerd-2019",
+    "title": "胃食管反流病基层诊疗指南（实践版·2019）",
+    "tags": ["腹泻呕吐", "胸痛心悸"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "胃食管反流病基层诊疗指南（实践版·2019）",
+    "suffix": ".html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-pancreatitis-2019",
+    "title": "急性胰腺炎基层诊疗指南（2019年）",
+    "tags": ["腹泻呕吐", "发热待查"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "急性胰腺炎基层诊疗指南（2019年）",
+    "suffix": " - 中华全科医师杂志.html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-t2dm-2019",
+    "title": "2型糖尿病基层诊疗指南（实践版·2019）",
+    "tags": ["慢病随访", "乏力与水肿"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "2型糖尿病基层诊疗指南（实践版·2019）",
+    "suffix": " - 中华全科医师杂志.html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-hyperthyroid-2019",
+    "title": "甲状腺功能亢进症基层诊疗指南（2019年）",
+    "tags": ["慢病随访", "胸痛心悸"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "甲状腺功能亢进症基层诊疗指南（2019年）",
+    "suffix": " - 中华全科医师杂志.html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-hypothyroid-2019",
+    "title": "甲状腺功能减退症基层诊疗指南（实践版·2019）",
+    "tags": ["慢病随访", "乏力与水肿"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "甲状腺功能减退症基层诊疗指南（实践版·2019）",
+    "suffix": ".html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-dyslipidemia-2019",
+    "title": "血脂异常基层诊疗指南（实践版·2019）",
+    "tags": ["慢病随访"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "血脂异常基层诊疗指南（实践版·2019）",
+    "suffix": ".html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-obesity-2019",
+    "title": "肥胖症基层诊疗指南（实践版·2019）",
+    "tags": ["慢病随访"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "肥胖症基层诊疗指南（实践版·2019）",
+    "suffix": ".html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-parkinson-2019",
+    "title": "帕金森病基层诊疗指南（2019年）",
+    "tags": ["头晕与意识改变"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "page": "帕金森病基层诊疗指南（2019年）",
+    "suffix": " - 中华全科医师杂志.html",
+    "extractor": "content_box"
+  },
+  {
+    "slug": "route2-vertigo-2019",
+    "title": "头晕/眩晕基层诊疗指南（2019年）",
+    "tags": ["头晕与意识改变"],
+    "origin": "中华医学会《中华全科医师杂志》",
+    "url": "https://www.sohu.com/a/399760982_99895572",
+    "extractor": "mp-editor"
+  }
+]
