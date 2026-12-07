@@ -255,6 +255,31 @@ def test_create_requires_auth(db_client: TestClient) -> None:
     assert response.status_code == 401
 
 
+def test_outdated_consent_does_not_block_consultation(
+    db_client: TestClient,
+    user: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    db_execute: Callable[[str], None],
+) -> None:
+    """决策记录：版本过期只提示与重同意，不拦截业务提交（AGENTS.md §8）。"""
+    fake = Platform([_draft_ready()])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    db_execute(f"UPDATE consent SET version = '2026-11-01' WHERE user_id = {user['user']['id']}")
+    record = _body(db_client.get("/api/profile/privacy", headers=_auth(user)))["data"]
+    assert record["outdated"] is True
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes",
+        json={"complaint": "流鼻涕三天了"},
+        headers=_sse_headers(user, "22222222-3333-4444-8555-666666666666"),
+    ) as stream:
+        events = _parse_events(stream.read().decode())
+
+    assert len(fake.calls) == 1
+    assert _names(events)[-1] == "done"
+
+
 # ---- 红旗短路 ----
 
 

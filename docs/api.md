@@ -416,12 +416,12 @@ SSE `question` 事件（详情 `clarify.pending` 同构）：
 
 ### 3.3 `GET /api/meta/privacy`
 
-返回当前隐私政策版本与链接，无需鉴权。注册前用它取 `consent_version`。默认使用随前端交付的站内隐私说明地址，部署时可通过环境变量覆盖。显式配置为空表示尚未提供政策页面，前端应隐藏对应入口，不得展示占位地址。
+返回当前隐私政策版本与链接，无需鉴权。注册前用它取 `consent_version`，老账号重新同意时同样用它取 `current_version`。默认使用随前端交付的站内隐私说明地址，部署时可通过环境变量覆盖。显式配置为空表示尚未提供政策页面，前端应隐藏对应入口，不得展示占位地址。
 
 `carry_cases` 是本部署是否会把病例放进问诊请求（取 `AGENTARTS_TRIAGE_CLINICAL_RECORDS`，属披露而非秘密）。默认 `true`，可用 `AGENTARTS_TRIAGE_CLINICAL_RECORDS=false` 关闭。为 `false` 时问诊请求里不会出现任何病例，前端不得渲染「携带我的病例数据」开关：开着却一份都不带的开关是误导。`true` 只说明能力开启，本次实际带上与否由 `gate.clinical_records` 回执说实话。
 
 ```json
-{ "current_version": "2026-11-01", "policy_url": "/#/pages/privacy/index?section=privacy", "sensitive_policy_url": "/#/pages/privacy/index?section=sensitive", "carry_cases": true }
+{ "current_version": "2026-12-07", "policy_url": "/#/pages/privacy/index?section=privacy", "sensitive_policy_url": "/#/pages/privacy/index?section=sensitive", "carry_cases": true }
 ```
 
 ## 4. 认证
@@ -436,7 +436,7 @@ SSE `question` 事件（详情 `clarify.pending` 同构）：
 {
   "phone": "13800138000",
   "password": "abc12345",
-  "consent_version": "2026-11-01",
+  "consent_version": "2026-12-07",
   "accept_privacy": true,
   "accept_sensitive": true
 }
@@ -685,14 +685,39 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 
 ```json
 {
-  "current_version": "2026-11-01",
-  "consented_version": "2026-11-01",
-  "consented_at": "2026-11-20 10:00:00",
+  "current_version": "2026-12-07",
+  "consented_version": "2026-12-07",
+  "consented_at": "2026-12-07 10:00:00",
   "outdated": false
 }
 ```
 
-`outdated` 为 `true` 时前端在首次进入时提示重新确认，未确认前提交主诉返回 1006。
+`outdated` 为 `true` 表示用户最近同意的版本与 `current_version` 不一致（老账号在升版后即如此）。前端在账户面板展示「政策有更新，需要你重新确认」与重新同意入口，见 6.2.1。这是有意的「仅提示」决定：版本过期**不拦截**任何业务提交路径（例如提交主诉照常受理），拦截属于产品行为变更，未纳入本次实现（见 AGENTS.md 第 8 节）。最新一条同意记录按 `created_at DESC, id DESC` 判定，同秒并列时以 id 兜底。
+
+### 6.2.1 `POST /api/profile/privacy/consent`
+
+老账号重新同意当前版本。需鉴权（`Authorization: Bearer <access_token>`）。
+
+请求：
+
+```json
+{
+  "consent_version": "2026-12-07",
+  "accept_privacy": true,
+  "accept_sensitive": true
+}
+```
+
+| 字段 | 规则 |
+| --- | --- |
+| `consent_version` | 必须等于当前 `current_version`，否则 1006 |
+| `accept_privacy` / `accept_sensitive` | 必须同时为 `true`，否则 1006 |
+
+成功返回与 `GET /api/profile/privacy` 完全一致的记录，此时 `outdated` 为 `false`、`consented_version` 为新版本。`consent` 按版本存行：新版本追加一行，历史行保留，不覆盖旧记录。
+
+幂等：若该用户最新一条记录已是当前版本，直接返回既有记录，不新增行；最新一条按 `created_at DESC, id DESC` 判定。
+
+**仅提示、不拦截**：版本过期只影响账户面板的提示与重新同意入口，不影响任何业务提交路径，`POST /api/episodes` 等照常受理。拦截属于产品行为变更，未纳入本次实现。
 
 ### 6.3 `PUT /api/profile`
 

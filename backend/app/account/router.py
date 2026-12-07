@@ -117,3 +117,10 @@ async def profile_privacy(
     session: SessionDep, user: CurrentUser
 ) -> ApiResponse[schema.PrivacyRecord]:
     return ok(await service.privacy_record(session, user.id))
+
+
+@router.post("/profile/privacy/consent")
+async def accept_privacy_consent(
+    payload: schema.ConsentUpdateRequest, session: SessionDep, user: CurrentUser
+) -> ApiResponse[schema.PrivacyRecord]:
+    return ok(await service.accept_privacy_consent(session, user, payload))

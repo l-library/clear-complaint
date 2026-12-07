@@ -69,3 +69,6 @@ export interface ConsentRecord {
 export function getConsentRecord(): Promise<ConsentRecord> {
   return request('/profile/privacy', { auth: true })
 }
+export function acceptConsentVersion(consent_version: string): Promise<ConsentRecord> {
+  return request('/profile/privacy/consent', { method: 'POST', data: { consent_version, accept_privacy: true, accept_sensitive: true }, auth: true })
+}

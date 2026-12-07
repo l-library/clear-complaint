@@ -15,7 +15,7 @@ from typing import Annotated, Any
 
 import jwt
 from fastapi import Depends, Header
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +23,7 @@ from app.account.export import purge_export_tokens
 from app.account.models import Consent, Profile, RefreshToken, User
 from app.account.schema import (
     AuthData,
+    ConsentUpdateRequest,
     LoginRequest,
     PrivacyRecord,
     ProfileUpdate,
@@ -465,11 +466,17 @@ async def update_profile(session: AsyncSession, user: User, payload: ProfileUpda
     return _profile_out(row)
 
 
-async def privacy_record(session: AsyncSession, user_id: int) -> PrivacyRecord:
-    current = get_settings().privacy_version
-    row = await session.scalar(
-        select(Consent).where(Consent.user_id == user_id).order_by(Consent.created_at.desc())
+async def _latest_consent(session: AsyncSession, user_id: int) -> Consent | None:
+    # 同秒重同意会并列 created_at，id 兜底取真正最后写入的那行
+    return await session.scalar(
+        select(Consent)
+        .where(Consent.user_id == user_id)
+        .order_by(Consent.created_at.desc(), Consent.id.desc())
+        .limit(1)
     )
+
+
+def _privacy_record(current: str, row: Consent | None) -> PrivacyRecord:
     consented = row.version if row is not None else None
     return PrivacyRecord(
         current_version=current,
@@ -477,3 +484,34 @@ async def privacy_record(session: AsyncSession, user_id: int) -> PrivacyRecord:
         consented_at=format_shanghai(row.created_at) if row is not None else None,
         outdated=consented != current,
     )
+
+
+async def privacy_record(session: AsyncSession, user_id: int) -> PrivacyRecord:
+    current = get_settings().privacy_version
+    return _privacy_record(current, await _latest_consent(session, user_id))
+
+
+async def accept_privacy_consent(
+    session: AsyncSession, user: User, payload: ConsentUpdateRequest
+) -> PrivacyRecord:
+    """老账号重新同意：按版本追加一行，历史行保留；版本已是当前时不重复写。"""
+    settings = get_settings()
+    if not payload.accept_privacy or not payload.accept_sensitive:
+        raise BizException(ErrorCode.PRIVACY_CONSENT_REQUIRED)
+    if payload.consent_version != settings.privacy_version:
+        raise BizException(ErrorCode.PRIVACY_CONSENT_REQUIRED, "隐私政策版本不是当前版本")
+    # 两个并发同意会各自读到旧行、各插一行同一版本；事务级 advisory lock 把
+    # 「读最新行 + 插入」串行化，使「同版本只留一行」可证明。namespace 7301 为本域专用。
+    await session.execute(text("SELECT pg_advisory_xact_lock(7301, :uid)"), {"uid": user.id})
+    row = await _latest_consent(session, user.id)
+    if row is None or row.version != payload.consent_version:
+        session.add(
+            Consent(
+                user_id=user.id,
+                version=payload.consent_version,
+                sensitive_accepted=payload.accept_sensitive,
+            )
+        )
+        await session.commit()
+        row = await _latest_consent(session, user.id)
+    return _privacy_record(settings.privacy_version, row)

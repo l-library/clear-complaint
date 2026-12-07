@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agent import frozen
 from app.common.clock import now_shanghai
 from app.common.errors import BizException
+from app.core.config import get_settings
 from app.episode import models as episode_models
 from app.episode import v2
 
@@ -157,7 +158,7 @@ def test_history_context_limits_and_exclusion(
         json={
             "phone": "13800000123",
             "password": "passw0rd",
-            "consent_version": "2026-11-01",
+            "consent_version": get_settings().privacy_version,
             "accept_privacy": True,
             "accept_sensitive": True,
         },
@@ -246,7 +247,7 @@ def test_active_medications_brief_shape_and_limit(
         json={
             "phone": "13800000124",
             "password": "passw0rd",
-            "consent_version": "2026-11-01",
+            "consent_version": get_settings().privacy_version,
             "accept_privacy": True,
             "accept_sensitive": True,
         },
@@ -294,7 +295,7 @@ def test_history_context_ids_are_strings(
         json={
             "phone": "13800000125",
             "password": "passw0rd",
-            "consent_version": "2026-11-01",
+            "consent_version": get_settings().privacy_version,
             "accept_privacy": True,
             "accept_sensitive": True,
         },

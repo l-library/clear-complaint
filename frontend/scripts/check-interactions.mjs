@@ -1010,6 +1010,9 @@ assert.match(accountSource, /<a v-if="downloadUrl" class="download-link" :href="
 assert.match(mp(readFileSync(new URL('components/QAccountPanel.vue', src), 'utf8')), /<button v-if="downloadUrl" class="live-link" @click="copyDownload">复制下载地址<\/button>/, 'The mini program offers a copy action instead of a bare link')
 assert.doesNotMatch(mp(readFileSync(new URL('components/QAccountPanel.vue', src), 'utf8')), /<a /, 'The mini program side has no anchor element to tap')
 assert.doesNotMatch(mp(readFileSync(new URL('components/QAccountPanel.vue', src), 'utf8')), /window\.|document\./, 'The mini program side never touches a DOM API')
+assert.match(accountSource, /隐私政策有更新，需要你重新确认/, 'An outdated consent renders the reconsent prompt')
+assert.match(accountSource, /v-if="consent\?\.outdated"/, 'The reconsent block only renders for an outdated consent')
+assert.match(accountSource, />同意并继续<\/button>/, 'The reconsent action reads as agreeing and continuing')
 const late = setup()
 await late.store.initialize()
 late.delay()
@@ -1718,8 +1721,40 @@ await settle()
 assert.equal(panelWorkspace.creations.at(-1).complaint, 'SYNTHETIC AFTER REBUILD')
 panelWorkspace.stop()
 
-
-// ---- 地标、标题层级、未登录提示与手机号脱敏 ----
+// 老账号升版后重新同意：outdated 渲染 banner，双击只发一次 POST，成功后 banner 消退
+let consentState = { current_version: '2026-12-07', consented_version: '2026-11-01', consented_at: '2026-11-20 10:00:00', outdated: true }
+const reconsentCalls = []
+let consentReads = 0
+const reconsentAuth = vue.reactive({ user: { id: 88 }, isLoggedIn: true, loading: false, updateProfileComplete() {}, clearLocalSession() {}, logout: async () => {} })
+const reconsentWorkspace = vue.reactive({ patientProfile: clone(clearedProfile), initialized: true, error: '', accountOpen: true })
+const reconsentModules = loader({
+  vue: { ...vue, onMounted() {}, onUnmounted() {} },
+  '@/stores/auth': { useAuthStore: () => reconsentAuth },
+  '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => reconsentWorkspace },
+  '@/stores/profileDraft': { useProfileDraftStore: () => editorFake },
+  '@/api/profile': { updateProfile: async (body) => ({ ...clearedProfile, ...body, required_missing: [] }) },
+  '@/api/account': { clearAccountData: async () => {}, deleteAccount: async () => {}, exportAccountData: async () => ({ url: '/api/export/synthetic', expires_at: 'SYNTHETIC' }) },
+  '@/api/health': {
+    getConsentRecord: async () => { consentReads += 1; return consentState },
+    acceptConsentVersion: async (version) => { reconsentCalls.push(version); consentState = { ...consentState, consented_version: version, outdated: false }; return consentState },
+    saveVital: async () => ({}),
+  },
+  '@/api/archive': { getArchiveOverview: async () => ({ vitals: [] }) },
+  '@/api/meta': { getPrivacyMeta: async () => ({ current_version: '2026-12-07' }) },
+  '@/request': { getApiBaseUrl: () => 'http://localhost:8000/api' },
+}, { uni: panelUni })
+const reconsentScope = vue.effectScope()
+const reconsentPanel = reconsentScope.run(() => reconsentModules('@/components/QAccountPanel.vue').default.setup({}, { expose() {} }))
+await reconsentPanel.loadConsent()
+assert.equal(reconsentPanel.consent.value.outdated, true, 'An upgraded account starts with an outdated consent')
+reconsentPanel.reconsent()
+reconsentPanel.reconsent()
+await settle()
+assert.equal(reconsentCalls.length, 1, 'A double click must send only one consent request')
+assert.equal(reconsentCalls[0], '2026-12-07', 'The reconsent request carries the current version')
+assert.equal(reconsentPanel.consent.value.outdated, false, 'A successful reconsent clears the banner')
+assert.equal(consentReads, 2, 'A successful reconsent re-reads the consent record once')
+reconsentScope.stop()
 const shellSource = h5(readFileSync(new URL('components/QWorkspace.vue', src), 'utf8'))
 assert.match(shellSource, /v-if="!store\.auth\.isLoggedIn" class="composer-footnote"/, 'The save hint belongs to the logged-out state')
 assert.equal(shellSource.match(/role="main"/g).length, 2, 'The shell marks exactly two main containers, one per view')
