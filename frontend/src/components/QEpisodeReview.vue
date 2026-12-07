@@ -9,6 +9,21 @@
         <text v-else class="live-muted">暂无已整理的信息。</text>
       </view>
       <view class="review-section"><text class="live-label">你对原因的推测</text><text class="live-preserve">{{ detail.self_attribution || '未记录原因推测' }}</text></view>
+      <view v-if="observations" class="review-section">
+        <text class="live-label">本次参考</text>
+        <text class="live-muted">问诊请求带入以下记录，供模型辅助判断。</text>
+        <view class="observation-list">
+          <view v-if="observations.vitals" class="observation-item">
+            <text class="live-muted">近 30 天体征</text>
+            <text>{{ observations.vitals }} 条</text>
+          </view>
+          <view v-if="observations.deviceDays" class="observation-item">
+            <text class="live-muted">近 7 天设备</text>
+            <text>{{ observations.deviceDays }} 天</text>
+          </view>
+        </view>
+        <text v-if="observations.deviceDays" class="observation-note">设备记录只作辅助参考，不能单独判断病情变化。</text>
+      </view>
       <view class="review-section">
         <text class="live-label">校验记录</text>
         <template v-if="hasGate">
@@ -42,6 +57,13 @@ const fields = computed(() => Object.entries(labels).flatMap(([key, label]) => {
 }))
 const gate = computed(() => props.detail?.gate)
 const hasGate = computed(() => Boolean(gate.value && Object.keys(gate.value).length))
+const observations = computed(() => {
+  const source = gate.value?.observations
+  if (!source) return null
+  const vitals = typeof source.vitals === 'number' && source.vitals > 0 ? source.vitals : 0
+  const deviceDays = typeof source.device_days === 'number' && source.device_days > 0 ? source.device_days : 0
+  return vitals || deviceDays ? { vitals, deviceDays } : null
+})
 </script>
 
 <style scoped>
@@ -54,4 +76,11 @@ const hasGate = computed(() => Boolean(gate.value && Object.keys(gate.value).len
 .normalized-field + .normalized-field { margin-top: 14px; }
 .red-flag-list { margin-top: 15px; }
 .red-flag { display: block; margin-top: 8px; color: #a14136; }
+.observation-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.observation-item { display: grid; gap: 5px; padding: 12px; border: 1px solid rgba(255,255,255,.9); border-radius: 12px; background: rgba(255,255,255,.48); }
+.observation-item text:last-child { font-variant-numeric: tabular-nums; font-weight: 600; }
+.observation-note { display: block; margin-top: 10px; color: var(--muted); font-size: 11px; line-height: 1.65; }
+@media (max-width: 420px) {
+  .observation-list { grid-template-columns: 1fr; }
+}
 </style>

@@ -587,15 +587,6 @@ const prefillResult = () => ({
   backend_validation_required: true,
   persisted: false,
 })
-// 合成 FileReader：只用 Node 自带的 File/Blob，不碰真实文件系统
-class SyntheticFileReader {
-  result = null
-  onload = null
-  onerror = null
-  readAsText(file) {
-    file.text().then((text) => { this.result = text; this.onload?.() }, () => { this.onerror?.() })
-  }
-}
 const prefillModules = loader({
   '@/api/archive': {
     generateCasePrefill: async (recordText) => {
@@ -610,7 +601,7 @@ const prefillModules = loader({
 }, {
   uni: { chooseFile: (options) => options.success({ tempFiles: chosenFiles, tempFilePaths: [] }) },
   File,
-  FileReader: SyntheticFileReader,
+  TextDecoder,
 })
 const prefillScope = vue.effectScope()
 const prefillEmitted = []
@@ -645,14 +636,18 @@ assert.equal(prefill.overflow.value, true)
 await prefill.recognize()
 assert.equal(prefillCalls.length, 0, '超长正文不发请求')
 
-// 契约三：选 TXT 读进同一个 textarea；读失败保留原文本并给一句功能性提示
-// Blob.text/FileReader 的 UTF-8 解码本身就吃掉 BOM，所以这里保存的是剥掉 BOM 的正文
+// 契约三：选 TXT 读进同一个 textarea；非法 UTF-8 不猜测，读失败保留原文本
 chosenFiles = [new File(['\ufeffSYNTHETIC FILE TEXT'], 'case.txt', { type: 'text/plain' })]
 prefill.chooseTxt()
 await settle()
 assert.equal(prefill.recordText.value, 'SYNTHETIC FILE TEXT', '文件正文替换草稿')
 assert.equal(prefill.codePoints.value, 19)
 assert.equal(prefill.message.value, '')
+chosenFiles = [new File([new Uint8Array([0x73, 0x80, 0x79])], 'invalid.txt', { type: 'text/plain' })]
+prefill.chooseTxt()
+await settle()
+assert.equal(prefill.recordText.value, 'SYNTHETIC FILE TEXT', '非法 UTF-8 不覆盖原文本')
+assert.equal(prefill.message.value, '文件读取失败，请改用粘贴')
 chosenFiles = [{ path: 'synthetic-case.txt', size: 8 }]
 prefill.chooseTxt()
 await settle()
@@ -748,7 +743,7 @@ assert.equal(plansQueried, 2)
 dirtyPlans = false
 guardedWorkspace.stop()
 
-const reviewProps = vue.reactive({ detail: { ...clone(detail), normalized: { symptom: ['SYNTHETIC SYMPTOM'], duration_text: 'unknown' }, self_attribution: 'SYNTHETIC ATTRIBUTION', gate: { red_flags: [{ rule_id: 'SYNTHETIC', name: 'SYNTHETIC FLAG' }], citations_verified: 0, citations_dropped: 2, clarify_rounds: 1 } }, pending: false })
+const reviewProps = vue.reactive({ detail: { ...clone(detail), normalized: { symptom: ['SYNTHETIC SYMPTOM'], duration_text: 'unknown' }, self_attribution: 'SYNTHETIC ATTRIBUTION', gate: { red_flags: [{ rule_id: 'SYNTHETIC', name: 'SYNTHETIC FLAG' }], citations_verified: 0, citations_dropped: 2, clarify_rounds: 1, observations: { vitals: 1, device_days: 7 } } }, pending: false })
 const review = loader()('@/components/QEpisodeReview.vue').default.setup(reviewProps, { expose() {} })
 assert.equal(review.fields.value[0].value, 'SYNTHETIC SYMPTOM')
 assert.equal(review.fields.value[1].value, '本人暂不确定')
@@ -760,10 +755,17 @@ assert.match(reviewHtml, /SYNTHETIC ATTRIBUTION/)
 assert.match(reviewHtml, /SYNTHETIC FLAG/)
 assert.match(reviewHtml, /本人暂不确定/)
 assert.match(reviewHtml, /需要尽快就医的警示信号/)
+assert.match(reviewHtml, /本次参考/)
+assert.match(reviewHtml, /近 30 天体征/)
+assert.match(reviewHtml, /1 条/)
+assert.match(reviewHtml, /近 7 天设备/)
+assert.match(reviewHtml, /7 天/)
+assert.match(reviewHtml, /不能单独判断病情变化/)
 assert.doesNotMatch(reviewHtml, /引用已核验|引用已剔除|命中的红旗规则|本次校验未记录红旗命中/, 'Gate counters and audit wording stay off the user surface')
 assert.doesNotMatch(reviewHtml, /待接入|待补充/)
 const quietHtml = await renderComponent('QEpisodeReview', vue.reactive({ detail: { ...clone(detail), gate: { citations_verified: 3, citations_dropped: 0 } }, pending: false }))
 assert.doesNotMatch(quietHtml, /警示信号|红旗/, 'No red flags renders nothing, not an audit announcement')
+assert.doesNotMatch(quietHtml, /本次参考/, 'Missing observations render no empty context block')
 reviewProps.detail = null
 assert.equal(review.fields.value.length, 0)
 assert.equal(review.hasGate.value, false)
