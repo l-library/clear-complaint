@@ -115,7 +115,7 @@
                     <view :id="`bubble-${message.id}`" class="message-bubble" :class="{ 'bubble-in-flight': message.id === flyingMessageId }"><text>{{ message.content }}</text></view>
                   </view>
                   <view v-if="pending" id="message-pending" class="pending-message" role="status" aria-live="polite"><view class="loading-dots"><text /><text /><text /></view><text>{{ store.stage || '正在整理你的描述…' }}</text></view>
-                  <QConsultationFlow @open-archive="navigate('archive')" />
+                  <QConsultationFlow @open-archive="navigate('archive')" @open-plans="navigate('plans')" />
                   <view id="message-end" class="message-end" />
                 </view>
               </scroll-view>
@@ -217,11 +217,11 @@ const composerPlaceholder = computed(() => {
   if (store.noConclusionText) return '本次问诊已结束，输入新的描述将开始新的问诊。'
   return '描述你的不适，或写下想了解的健康问题…'
 })
-// 保存行只在后端确实建了提醒时才提提醒（api.md 5.7 的 reminder_created）
+// 提醒在结果区单独反馈，输入框上方只保留归档状态。
 const savedLine = computed(() => {
   if (isFollowUp.value) return '提交后保存本次随访'
   if (!saved.value) return '问诊完成后自动保存至健康档案。'
-  return store.reminderCreated ? '问诊完成，已保存至健康档案，并按建议安排了提醒。' : '问诊完成，已保存至健康档案。'
+  return '问诊完成，已保存至健康档案。'
 })
 const pageTitles: Record<WorkspaceTab, string> = { chat: 'AI 对话', archive: '健康档案', plans: '健康计划', daily: '每日小结' }
 const pageTitle = computed(() => activeTab.value === 'chat' ? activeConversation.value?.title || 'AI 对话' : pageTitles[activeTab.value])

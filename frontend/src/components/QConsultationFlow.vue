@@ -57,15 +57,24 @@
       <text class="live-subtitle">建议已更新</text>
       <text class="live-preserve">{{ workspace.notice.text }}</text>
     </view>
+    <!-- 叙述原文独立展示，流内先到即可显示；缺席时不以模板补位。 -->
+    <view v-if="workspace.narrative" class="live-card narrative-card">
+      <text class="reply-heading">清诉的回复</text>
+      <text class="narrative">{{ workspace.narrative }}</text>
+    </view>
     <view v-if="workspace.result" class="live-card result-card">
-      <!-- N4 叙述层（docs/narrative-layer.md）：平台生成、后端断言后已校验的沟通原文，作为主声部置于表单段上方；
-           缺席时整个元素不渲染，表单照常 -->
-      <view v-if="workspace.narrative" class="narrative-block"><text class="narrative">{{ workspace.narrative }}</text></view>
-      <view class="live-row"><text class="live-subtitle">就医建议</text><text class="triage-badge" :class="{ emergency: workspace.result.triage === 'emergency' }">{{ workspace.result.triage_label }}</text></view>
-      <text class="urgency">{{ workspace.result.urgency_note }}</text>
-      <view class="result-section"><text class="live-label">建议科室</text><text>{{ workspace.result.department_primary }}<text v-if="workspace.result.department_secondary"> / {{ workspace.result.department_secondary }}</text></text></view>
-      <view class="result-section"><text class="live-label">可能相关情况与依据</text><template v-if="workspace.result.conditions.length"><view v-for="condition in workspace.result.conditions" :key="condition.name" class="condition"><text>{{ condition.name }}</text><view v-for="(evidence, index) in condition.evidence" :key="index" class="evidence"><text class="live-preserve">{{ evidence.quote }}</text><text class="live-muted">{{ evidence.doc_title }}</text></view></view></template><text v-else-if="workspace.notice?.kind === 'out_of_coverage'" class="live-notice" role="status" aria-live="polite">{{ workspace.notice.text }}</text></view>
-      <view v-for="section in prepSections" :key="section.key" class="result-section"><text class="live-label">{{ section.title }}</text><text v-for="(item, index) in workspace.result.prep[section.key]" :key="index" class="prep-item">{{ item }}</text></view>
+      <view class="live-row"><text class="live-subtitle">建议摘要</text><text class="triage-badge" :class="{ emergency: workspace.result.triage === 'emergency', observe: isSelfObserve }">{{ workspace.result.triage_label }}</text></view>
+      <text v-if="workspace.result.urgency_note" class="urgency">{{ workspace.result.urgency_note }}</text>
+      <view v-if="!isSelfObserve && workspace.result.department_primary" class="department-row"><text class="live-label">建议科室</text><text>{{ workspace.result.department_primary }}<text v-if="workspace.result.department_secondary"> / {{ workspace.result.department_secondary }}</text></text></view>
+      <text v-if="workspace.notice?.kind === 'out_of_coverage'" class="live-notice" role="status" aria-live="polite">{{ workspace.notice.text }}</text>
+      <view v-if="workspace.result.prep.go_now.length" class="result-section safety-section"><text class="live-label">出现这些情况，请及时就医</text><text v-for="(item, index) in workspace.result.prep.go_now" :key="index" class="prep-item">{{ item }}</text></view>
+      <template v-if="workspace.result.conditions.length || prepSections.length">
+        <button role="button" tabindex="0" @keydown="activateButton" class="result-toggle" :aria-expanded="detailsOpen" aria-controls="consultation-result-details" @click="detailsOpen = !detailsOpen"><text>{{ detailsOpen ? '收起详情' : prepSections.length ? '查看相关情况、依据与就医准备' : '查看相关情况与依据' }}</text><text aria-hidden="true">{{ detailsOpen ? '−' : '＋' }}</text></button>
+        <view v-if="detailsOpen" id="consultation-result-details">
+          <view v-if="workspace.result.conditions.length" class="result-section"><text class="live-label">可能相关情况与依据</text><view v-for="condition in workspace.result.conditions" :key="condition.name" class="condition"><text>{{ condition.name }}</text><view v-for="(evidence, index) in condition.evidence" :key="index" class="evidence"><text class="live-preserve">{{ evidence.quote }}</text><text class="live-muted">{{ evidence.doc_title }}</text></view></view></view>
+          <view v-for="section in prepSections" :key="section.key" class="result-section"><text class="live-label">{{ section.title }}</text><text v-for="(item, index) in workspace.result.prep[section.key]" :key="index" class="prep-item">{{ item }}</text></view>
+        </view>
+      </template>
     </view>
     <view v-if="workspace.notice && workspace.notice.kind === 'not_understood' && !workspace.result" class="live-card">
       <text class="live-subtitle">这次没太听懂你的描述</text>
@@ -76,17 +85,26 @@
       <text class="live-subtitle">这次没有核验出有依据的结论</text>
       <text class="live-preserve">{{ workspace.noConclusionText }}</text>
     </view>
+    <view v-if="workspace.saved && workspace.reminderCreated && !workspace.followUpReminder" class="live-card reminder-receipt" role="status" aria-live="polite">
+      <QIcon name="calendar" />
+      <view class="reminder-copy"><text class="live-subtitle">已创建提醒</text><text>可在健康计划中查看时间和内容。</text></view>
+      <button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="$emit('openPlans')">查看健康计划</button>
+    </view>
   </view>
 </template>
 
 <script setup lang="ts">
 import { activateButton } from '@/components/buttonKeyboard'
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import QComposer from '@/components/QComposer.vue'
+import QIcon from '@/components/QIcon.vue'
 import { CONSULTATION_TEXT_LIMIT, CONSULTATION_TOO_LONG, consultationTextLength } from '@/stores/consultationText'
 import { useLiveWorkspaceStore } from '@/stores/liveWorkspace'
-defineEmits<{ (e: 'openArchive'): void }>()
+defineEmits<{ (e: 'openArchive'): void; (e: 'openPlans'): void }>()
 const workspace = useLiveWorkspaceStore()
+const detailsOpen = ref(false)
+watch(() => workspace.result, () => { detailsOpen.value = false })
+const isSelfObserve = computed(() => workspace.result?.triage === 'self_observe')
 const replacementComposer = ref<InstanceType<typeof QComposer> | null>(null)
 const answerLength = computed(() => consultationTextLength(workspace.answerText))
 const answerTooLong = computed(() => answerLength.value > CONSULTATION_TEXT_LIMIT)
@@ -107,7 +125,9 @@ const followUpQuestions = [
   { field: 'visited', text: '是否已经就诊？', options: [{ value: 'yes', text: '是' }, { value: 'no', text: '否' }] },
   { field: 'new_symptom', text: '是否出现新症状？', options: [{ value: 'yes', text: '是' }, { value: 'no', text: '否' }] },
 ] as const
-const prepSections = [{ key: 'bring', title: '就医携带' }, { key: 'describe', title: '向医生描述' }, { key: 'go_now', title: '需要及时就医的情况' }] as const
+const prepSections = computed(() => isSelfObserve.value ? [] : ([
+  { key: 'bring', title: '就医携带' }, { key: 'describe', title: '向医生描述' },
+] as const).filter((section) => workspace.result?.prep[section.key].length))
 </script>
 
 <style scoped>
@@ -122,13 +142,25 @@ const prepSections = [{ key: 'bring', title: '就医携带' }, { key: 'describe'
 .answer-options .selected { border-color: #9bb7ff; background: #f0f5ff; color: #2463eb; }
 .triage-badge { padding: 4px 12px; border-radius: 18px; background: #f0f5ff; color: #2463eb; font-size: 12px; }
 .triage-badge.emergency { background: #fff0ed; color: #aa3d31; }
-.urgency { display: block; margin: 10px 0 20px; font-size: 14px; }
-.narrative-block { margin: 0 0 22px; padding: 14px 16px; border-left: 3px solid #d9e5ff; border-radius: 0 14px 14px 0; background: #f7faff; }
-.narrative { display: block; font-size: 16px; line-height: 2; white-space: pre-wrap; overflow-wrap: anywhere; }
+.triage-badge.observe { background: #edf5ef; color: #38654a; }
+.urgency { display: block; margin-top: 12px; font-size: 15px; line-height: 1.9; }
+.department-row { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 14px; font-size: 14px; }
+.department-row .live-label { margin: 0; color: #70706a; }
+.consultation-flow .narrative-card { padding: 28px; border-color: #dce6f5; background: #f8faff; }
+.reply-heading { display: block; margin-bottom: 16px; color: #526a8c; font-size: 13px; }
+.narrative { display: block; font-size: 18px; line-height: 2; white-space: pre-wrap; overflow-wrap: anywhere; }
+.result-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; margin-top: 20px; padding: 12px 0 0; border: 0; border-top: 1px solid #e4e4df; border-radius: 0; background: transparent; color: #526078; font-size: 13px; text-align: left; }
+.result-toggle:focus-visible { outline: 2px solid #2463eb; outline-offset: 3px; }
+.reminder-receipt { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; border-color: #d6e5db; background: #f4f8f5; }
+.reminder-receipt > .q-icon { width: 26px; height: 26px; color: #38654a; }
+.reminder-copy { flex: 1 1 180px; font-size: 14px; line-height: 1.8; }
+.reminder-copy .live-subtitle { display: block; margin-bottom: 4px; }
+.reminder-receipt .live-link { min-height: 44px; }
 .result-section { margin: 24px 0; padding-left: 12px; border-left: 2px solid #e4e4df; }
+.safety-section { margin-bottom: 0; border-left-color: #c78a52; }
 .condition { margin-top: 13px; }
 .evidence { margin: 10px 0; padding: 12px 14px; border-left: 2px solid #d9e5ff; background: #fafbff; font-size: 13px; line-height: 1.9; }
 .evidence .live-muted { margin-top: 7px; }
 .prep-item { display: block; margin-top: 7px; font-size: 14px; }
-@media (max-width: 600px) { .consultation-flow { margin-left: 0; } .consultation-flow .live-card { padding: 18px 16px; } }
+@media (max-width: 600px) { .consultation-flow { margin-left: 0; } .consultation-flow .live-card { padding: 18px 16px; } .narrative { font-size: 17px; } }
 </style>
