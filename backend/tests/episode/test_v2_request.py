@@ -406,8 +406,8 @@ def test_result_supersede_history_cap_and_revisions() -> None:
         {
             "revision": 1,
             "result": {"triage": "clinic", "mark": 0},
-            # 接受一版新结果即撤销「补充失败」痕迹：入链的旧 gate 已带清理后的标记
-            "gate": {"degraded": False, "supplement_failed": False},
+            # 接受一版新结果即撤销「补充失败」痕迹；快照也不带该键，它不属于任何一版
+            "gate": {"degraded": False},
             "saved_at": None,
         }
     ]

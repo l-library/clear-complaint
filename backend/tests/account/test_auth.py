@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import jwt
+import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
 
@@ -205,3 +206,16 @@ def test_meta_privacy_is_public(db_client: TestClient) -> None:
     # 按配置原样返回有效链接或空串，不能补占位假地址
     assert data["policy_url"] == get_settings().privacy_policy_url
     assert data["sensitive_policy_url"] == get_settings().sensitive_policy_url
+
+
+def test_meta_privacy_discloses_whether_cases_can_be_carried(
+    db_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """前端据此决定要不要渲染「携带我的病例数据」：出厂默认不带就不摆开关。"""
+    settings = get_settings()
+
+    monkeypatch.setattr(settings, "agentarts_triage_clinical_records", False)
+    assert _data(db_client.get("/api/meta/privacy"))["carry_cases"] is False
+
+    monkeypatch.setattr(settings, "agentarts_triage_clinical_records", True)
+    assert _data(db_client.get("/api/meta/privacy"))["carry_cases"] is True

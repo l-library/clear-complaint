@@ -220,11 +220,12 @@
   "degraded": false,
   "fallback": false,
   "vital_alerts": [{ "rule_id": "NUM-TEMP-395", "kind": "temp", "values": { "temperature_c": 39.8 }, "measured_at": "2026-12-02 08:00:00" }],
-  "observations": { "vitals": 1, "device_days": 7 }
+  "observations": { "vitals": 1, "device_days": 7 },
+  "clinical_records": { "count": 1, "case_ids": [12], "skipped": [], "digest": "9f2c…" }
 }
 ```
 
-`vital_alerts` 是本地数值体征规则命中的记录（规则与阈值只在后端，见 5.6）。`observations` 只记「这次请求带了几条体征、几天设备数据」，没有数值，`null` 表示请求未带（开关关闭或档案里没有数据）。
+`vital_alerts` 是本地数值体征规则命中的记录（规则与阈值只在后端，见 5.6）。`observations` 只记「这次请求带了几条体征、几天设备数据」，没有数值，`null` 表示请求未带（开关关闭或档案里没有数据）。`clinical_records` 是病例上下文回执：只有 id、没发出去的原因与内容指纹，没有病例正文。开关关闭时后端不写内部 `gate` 的该键，但公开 `gate` 恒有该键、值为 `null`；开关打开而本次没带病例时（`case_ids` 显式 `[]`，或档案里没有合格病例）回执照样写，形状相同、`count` 为 0、`case_ids` 与 `skipped` 为 `[]`、`digest` 是 `sha256("[]")`。三态语义见 5.1，形状见 13.2。
 
 ### 2.10 EpisodeSummary
 
@@ -417,8 +418,10 @@ SSE `question` 事件（详情 `clarify.pending` 同构）：
 
 返回当前隐私政策版本与链接，无需鉴权。注册前用它取 `consent_version`。默认使用随前端交付的站内隐私说明地址，部署时可通过环境变量覆盖。显式配置为空表示尚未提供政策页面，前端应隐藏对应入口，不得展示占位地址。
 
+`carry_cases` 是本部署是否会把病例放进问诊请求（取 `AGENTARTS_TRIAGE_CLINICAL_RECORDS`，属披露而非秘密）。默认 `true`，可用 `AGENTARTS_TRIAGE_CLINICAL_RECORDS=false` 关闭。为 `false` 时问诊请求里不会出现任何病例，前端不得渲染「携带我的病例数据」开关：开着却一份都不带的开关是误导。`true` 只说明能力开启，本次实际带上与否由 `gate.clinical_records` 回执说实话。
+
 ```json
-{ "current_version": "2026-11-01", "policy_url": "/#/pages/privacy/index?section=privacy", "sensitive_policy_url": "/#/pages/privacy/index?section=sensitive" }
+{ "current_version": "2026-11-01", "policy_url": "/#/pages/privacy/index?section=privacy", "sensitive_policy_url": "/#/pages/privacy/index?section=sensitive", "carry_cases": true }
 ```
 
 ## 4. 认证
@@ -480,12 +483,22 @@ SSE `question` 事件（详情 `clarify.pending` 同构）：
 | --- | --- |
 | 鉴权 | 必须 |
 | 请求头 | `Idempotency-Key: <uuid>` |
-| 请求体 | `{ "complaint": "...", "city_code": "310100" }` |
+| 请求体 | `{ "complaint": "...", "city_code": "310100", "case_ids": [12, 15] }` |
 | 响应 | `text/event-stream`，事件见 5.11 |
 
 `complaint` 去掉首尾空白后长度 1–500。`city_code` 可选，缺省使用档案常驻城市。
 
-错误（在建立流之前以普通 JSON 信封返回）：2001 主诉为空、2002 超长、3001 档案必填项缺失、2006 幂等键冲突。
+`case_ids` 可选，决定本次问诊带哪些已确认病例进 Triage 请求（见 13.2），三态：
+
+- **省略或 `null`**：按近 12 个月、就诊日倒序自动选材，最多 5 条。前端「携带我的病例数据」开关打开时走这条（请求体里根本没有这个键，前端不知道后端选了哪几份）。
+- **`[]`（空列表）**：这次明确一份都不带。后端不查病例、不出站 `clinical_records`，回执 `count` 为 0。前端开关关闭时发空列表。
+- **1–5 个正整数 id**：显式指定这几份。任一条不属于当前账号或不存在一律 404 `病例不存在`，不区分「没这条」与「不是你的」；超过 5 个、非正整数、重复 id 返回 400。
+
+选中的 id（包括 `[]`）落在 episode 上，此后重试、澄清轮与结果后补充轮沿用同一批，不重新取请求参数：用 `[]` 建的问诊后续也不会退回自动选材。
+
+错误（在建立流之前以普通 JSON 信封返回）：2001 主诉为空、2002 超长、3001 档案必填项缺失、2006 幂等键冲突、400 `case_ids` 不合规、404 `case_ids` 里有不存在或不属于当前账号的病例。
+
+幂等指纹包含 `case_ids`（排序后参与）：同一段主诉换一批病例不会命中上一条问诊的重放。`[]` 与省略（`null`）也是不同指纹，所以关掉开关后拿同一个 `Idempotency-Key` 重试得到 2006 而不是重放开启时的旧问诊（前端改开关时同时换幂等键）；`null` 与省略等价，都走自动选材。
 
 服务端顺序执行：落记录 → 归一化 → 红旗判定 → 取环境信息 → 写档案与体征快照 → 澄清或生成。命中红旗时跳过澄清追问，直接进入生成。
 
@@ -1005,13 +1018,51 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 | 受限问答不重新检索 | 只读该问诊已核验的引用；越界归 `out_of_scope`，红旗转新问诊 |
 | 提醒仅站内 | 接口不提供推送与订阅消息 |
 
-### 13.1 观测数据（issue #96，开关默认关闭）
+### 13.1 观测数据（issue #96，开关默认开启）
 
 request.v2 新增唯一可选顶层字段 `observations`，由后端开关 `AGENTARTS_TRIAGE_OBSERVATIONS` 控制，默认 `true`（关闭是应急开关）；关闭时请求与接入前逐字节相同（不带该键），`null` 或空对象按缺失处理，两块都空时整个字段省略。
 
 - `observations.vitals`：最近 30 天内每类体征取最新一条，最多 5 条；`measured_at` 为 `Asia/Shanghai` 的 `YYYY-MM-DD HH:mm:ss`；数值字段 `systolic/diastolic`（mmHg，须成对且收缩压大于舒张压，错配只丢这对数值、可保留 `pulse`）、`pulse`（bpm）、`temperature_c`（℃）、`spo2`（%）、`bmi`（kg/m²，后端用窗口内最新身高体重算好，不传身高体重）。窗口内没有可发体征但身高体重齐全时，以较晚那次的测量时间出一条只含 `bmi` 的记录。
 - `observations.device`：`{window_days: 7, days: [{date, wear_minutes, metrics}]}`，每天最多 25 项；只发数值型且无歧义的指标（`steps/distance/calories_burned/exercise_duration/sleep_duration/deep_sleep/light_sleep/rem_sleep/awakenings/hrv/rhr/spo2/respiratory_rate/skin_temperature`），单位按平台 `metric-contract.json`；结构化指标（血压、心电、活动类型与强度、跌倒、月经）不发；别名组只发主键，缺失省略、绝不补 0。设备日与每日小结同源，同一用户同一天数字一致。
 - 数值红灯仍由后端本地判定（`gate.vital_alerts`），平台未复制阈值、不新增规则 id，三张冻结表的 `controlled_hashes` 不变；叙述子流本阶段不接收观测数据。平台版本 `2026-12-02.mainflow-io.6.issue96.1`。
+
+### 13.2 病例上下文（issue #108，开关默认开启）
+
+request.v2 新增可选顶层字段 `clinical_records`，由后端开关 `AGENTARTS_TRIAGE_CLINICAL_RECORDS` 控制，默认 `true`（置 `false` 即关闭）；关闭时请求与接入前逐字节相同（不带该键），落库的 `gate` 里也不写回执。默认开启的依据是平台已签收该字段（交接 `2026-12-06.mainflow-io.6.issue108.1`，真实探针 3/3 被接受、三表 `controlled_hashes` 零漂移），并非已证明工作流会使用这些记录。
+
+来源三态，由创建问诊时的 `case_ids` 决定（见 5.1），共用同一套硬约束：
+
+- 省略或 `null`：按近 12 个月、就诊日倒序自动选材，最多 5 条；
+- `[]`（空列表）：这次明确一份都不带。创建时后端不查病例，出站前也不选材（直接返回空选材），请求不带 `clinical_records` 键；
+- 1–5 个 id：只在这些 id 里选。
+
+无论哪一态，选择结果都落在 episode 上（`[]` 落空列表而不是 NULL），重试、澄清轮与结果后补充轮沿用同一批：用 `[]` 建的问诊后续不会退回自动选材。
+
+前端入口是新建问诊输入框上方的「携带我的病例数据」开关，默认打开：打开时请求体省略 `case_ids`（由后端自动选），关闭时发 `[]`；`GET /api/meta/privacy` 的 `carry_cases` 为 `false` 时不渲染这个开关（见 3.3）。开关值与请求体一起冻进重试快照，改开关即换幂等键并换请求体；前端不拉病例列表、也不知道具体选了哪几份，只按回执说话。
+
+硬约束：每条只带七键 `visit_date/department/chief_complaint/medical_history/examinations/original_diagnosis/original_treatment`（档案侧叫 `original_management`），机构名、病例 id、建档/更新时间不出域；`visit_date` 必须非空且在 365 天内；全部待发文本的码点数合计不超 10000，下一条超预算就整条不发、不截断，也不部分截断某一条；空白文本折成 `null`。
+
+回执写在 `gate.clinical_records`，形状：
+
+```json
+{
+  "count": 1,
+  "case_ids": [12],
+  "skipped": [{ "id": 9, "reason": "out_of_window" }],
+  "digest": "9f2c…"
+}
+```
+
+- `count`：实际出站条数。
+- `case_ids`：实际出站的病例 id，顺序与出站记录一致（就诊日倒序）；不出站的 id 不在这里。
+- `skipped`：选了但没发出去的 id 与原因，恒按 id 升序（与请求顺序无关，`budget` 条目也参与排序），方便前端如实解释「你选的这份为什么没发」：`not_found`（不存在或不属于当前账号，例如创建后被硬删除）、`no_visit_date`、`out_of_window`（超 365 天）、`budget`（码点数超出整体预算）。
+- `digest`：对实际出站的 `clinical_records` 列表做紧凑 JSON（`ensure_ascii=false`，分隔符 `,`/`:`）后取 sha256，与冻结表的 `controlled_hashes` 同一写法。它只证「这次出站的就是这份内容」，不能重建正文；病例正文只存在于出站请求与档案里，不进 `gate`。
+
+明确不带（`case_ids` 为 `[]`）时回执是 `{"count": 0, "case_ids": [], "skipped": [], "digest": <sha256("[]")>}`，与「给了 id 但一条都没发出去」同一形状；后者在 `skipped` 里逐条记原因，`digest` 同样是 `sha256("[]")`（没有正文出站）。前端只按 `count` 与 `skipped` 决定说不说话：两者都空就什么都不说。
+
+回执跟着「这一轮实际出站的内容」走，不被后续轮次改写：`result_history` 里每一版快照的 `gate` 就是**那一版出站当时**的回执（`observations` 与 `clinical_records` 同理），当前 `episode.gate` 是最新一版的。快照里唯独不含 `supplement_failed`：该键说的是「某次尝试失败、旧结果被保留」，不属于任何一版；补充失败后重试成功时，旧版快照不会带上那条失败痕迹。所以多版之间比 `digest` 能看出「那一版到底带的是哪份病例」。同一根因的另一面也守住：运维在一段问诊中途关掉开关，后续轮次既不写新回执，也不拿上一版的条数冒充本次——落库 `gate` 里该键被清掉，公开接口回到 `null`。
+
+公开接口（`GET /api/episodes/{id}` 与流内 `done`）的 `gate` 恒带 `clinical_records` 键（无正文）：开关关闭或尚未出站时值为 `null`，开关打开且已出站时是上面的回执（`[]` 明确不带也写回执，`count` 为 0）。这与落库的 `episode.gate` 不同——后者在开关关闭时没有该键，两者不要混为一谈。
 
 ## 14. 实现约定
 

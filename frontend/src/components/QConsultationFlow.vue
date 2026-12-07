@@ -27,6 +27,7 @@
       <text class="live-subtitle">{{ workspace.failed ? '本轮问诊未能完成' : '未能确认问诊是否已创建' }}</text>
       <text v-if="workspace.failed && workspace.recentFailedTurn" class="live-preserve">最近提交：{{ workspace.recentFailedTurn.text }}</text>
       <text class="live-muted">{{ workspace.failed ? '可以沿用这次问诊的已提交内容重试，也可以修改完整主诉并新建问诊。' : '可以重试同一份描述，也可以修改完整主诉并新建问诊。' }}</text>
+      <text v-if="workspace.error" class="live-error" role="alert" aria-live="assertive">{{ workspace.error }}</text>
       <view v-if="!workspace.editingReplacement" class="live-actions">
         <button role="button" tabindex="0" @keydown="activateButton" class="live-primary" :disabled="workspace.pending" @click="workspace.retry">{{ workspace.failed ? '重试原问诊' : '重试原描述' }}</button>
         <button role="button" tabindex="0" @keydown="activateButton" class="live-secondary" :disabled="workspace.pending" @click="editReplacement">修改后新建问诊</button>

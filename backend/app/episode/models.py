@@ -40,6 +40,10 @@ class Episode(Base):
     status: Mapped[str] = mapped_column(String(16))
     complaint_text: Mapped[str] = mapped_column(String(500))
     city_code: Mapped[str | None] = mapped_column(String(6), default=None)
+    # 创建时显式带上问诊的病例 id（issue #108）：后续重试、澄清与结果后补充
+    # 沿用同一批 id，不从请求参数重新取；NULL 表示创建时没带、按自动选材，
+    # 空数组表示创建时明确一份都不带
+    clinical_case_ids: Mapped[list[int] | None] = mapped_column(JSONB, default=None)
     # 公开字段名的归一化结果（symptom/onset_at/duration_text/site 等，见 compose.py 的映射表）
     normalized: Mapped[dict[str, object] | None] = mapped_column(JSONB, default=None)
     # 自我归因摘除结果：不进入推理链（constraints.md 约束一）

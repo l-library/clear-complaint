@@ -97,6 +97,13 @@ export interface EpisodeDetail {
     crisis?: SafetyPayload | null
     /** 删空不出档（约束四）：无档位无科室，前端据此渲染对应卡片 */
     no_conclusion?: boolean
+    /** 本次问诊带上病例的回执（issue #108）：count 为实际带上份数，skipped 按 id 列出未带上的与原因；开关关着为 null */
+    clinical_records?: {
+      count: number
+      case_ids: number[]
+      skipped: Array<{ id: number; reason: string }>
+      digest: string
+    } | null
   } | null
   /** 删空通知文案：后端 compose 下发的单一事实源，仅 gate.no_conclusion 时非空 */
   no_conclusion_notice?: string | null
@@ -160,8 +167,15 @@ export function createEpisodeStream(
   onEvent: (event: EpisodeStreamEvent) => void,
   cityCode?: string,
   key?: string,
+  caseIds?: number[],
 ) {
-  return streamEpisode('/episodes', { complaint, ...(cityCode ? { city_code: cityCode } : {}) }, onEvent, key)
+  // 不指定（undefined）就不发 case_ids，空数组则是「明确不带」，两者指纹不同
+  return streamEpisode(
+    '/episodes',
+    { complaint, ...(cityCode ? { city_code: cityCode } : {}), ...(caseIds ? { case_ids: caseIds } : {}) },
+    onEvent,
+    key,
+  )
 }
 
 export function clarifyEpisodeStream(

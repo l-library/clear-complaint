@@ -11,6 +11,7 @@ understanding 状态、近 90 天问诊摘要与当前用药（#25）。后端�
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -285,21 +286,38 @@ def ask_limit_for(episode: Episode) -> int:
     return ASK_LIMIT_INITIAL if episode.result is None else ASK_LIMIT_REVISION
 
 
-def supersede_result(episode: Episode, new_result: dict[str, Any], new_gate: dict[str, Any]) -> int:
+def supersede_result(
+    episode: Episode,
+    new_result: dict[str, Any],
+    new_gate: dict[str, Any],
+    *,
+    previous_gate: dict[str, Any] | None = None,
+) -> int:
     """接受一版新结果：旧版本进回看历史（cap 3），修订号推进。
 
     编号口径与平台对齐（api-agentarts 16.3-v2，实测确认）：首版结果即
     revision=1，base_revision=0 表示尚无结果——补充请求若带 0 会被平台按
     「无结果基线」拒绝。归档时间与提醒不随修订重置（#28 语义），由调用方
     保证，这里只管结果版本。
+
+    previous_gate 是上一版落库的 gate（调用方在写本次请求的审计键之前取
+    的副本）：本次请求的 observations/clinical_records 回执属于新版，不能
+    出现在上一版的快照里。缺省回落到 episode.gate 的当前值。
+
+    快照从副本上剔掉 supplement_failed：它描述的是「某次失败尝试、旧结果被
+    保留」，不属于任何一版结果。补充失败后重试成功时，上一版的快照不能带上
+    那条失败痕迹，当前 episode.gate 也不因此改动。
     """
     if episode.result is not None:
         history: list[dict[str, Any]] = list(episode.result_history or [])
+        snapshot_source: Mapping[str, Any] = previous_gate or episode.gate or {}
+        snapshot_gate = dict(snapshot_source)
+        snapshot_gate.pop("supplement_failed", None)
         history.append(
             {
                 "revision": int(episode.revision or 0),
                 "result": episode.result,
-                "gate": episode.gate,
+                "gate": snapshot_gate,
                 "saved_at": format_shanghai(episode.saved_at) if episode.saved_at else None,
             }
         )
