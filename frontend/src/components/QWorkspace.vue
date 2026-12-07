@@ -27,7 +27,7 @@
           <text class="intro-copy">描述你的不适，<text class="strong">一起把情况说清楚。</text></text>
         </view>
         <view class="landing-composer">
-          <QComposer v-model="draft" consultation label="今天有什么想告诉我？" placeholder="描述你的不适，或写下想了解的健康问题…" :error="error" :pending="pending" @send="handleSend" @open-archive="navigate('archive')" />
+          <QComposer v-model="draft" consultation label="今天有什么想告诉我？" placeholder="描述你的不适，或写下想了解的健康问题…" :error="error" :pending="pending" :carry-cases="store.carryCases" :carry-cases-available="carryPillVisible" @send="handleSend" @toggle-carry-cases="store.toggleCarryCases" />
           <view v-if="!store.auth.isLoggedIn" class="composer-footnote">
             <text>登录后可保存咨询记录</text>
           </view>
@@ -99,8 +99,7 @@
             </view>
             <view class="chat-entry-composer">
               <button role="button" tabindex="0" @keydown="activateButton" class="record-connector" @click="navigate('archive')"><text>查看我的健康档案</text><QIcon name="arrow-right" /></button>
-              <QCaseSwitch />
-              <QComposer ref="entryComposer" v-model="draft" consultation compact open-archive placeholder="描述你的不适，或写下想了解的健康问题…" :error="error" :pending="pending" @send="handleSend" @open-archive="navigate('archive')" />
+              <QComposer ref="entryComposer" v-model="draft" consultation compact placeholder="描述你的不适，或写下想了解的健康问题…" :error="error" :pending="pending" :carry-cases="store.carryCases" :carry-cases-available="carryPillVisible" @send="handleSend" @toggle-carry-cases="store.toggleCarryCases" />
             </view>
             <view class="quick-start"><view class="prompt-list"><button role="button" tabindex="0" @keydown="activateButton" v-for="prompt in prompts" :key="prompt.title" class="prompt-chip" @click="choosePrompt(prompt.content)"><text>{{ prompt.title }}</text></button></view></view>
             <!-- 急救提示只在还没开始对话的首屏出现一次，不再压在每一次对话上方 -->
@@ -121,15 +120,13 @@
                 </view>
               </scroll-view>
               <view class="conversation-composer">
-                <!-- 病例只在新建问诊时送出，对话已建出来就收起开关，免得留一个不起作用的控件 -->
-                <QCaseSwitch v-if="!store.episodeId || store.editingReplacement" />
                 <view class="conversation-tools">
                   <text role="status" aria-live="polite">{{ savedLine }}</text>
                   <button v-if="saved && !isFollowUp" role="button" tabindex="0" @keydown="activateButton" class="conversation-daily-link" @click="navigate('daily')">查看今日小结</button>
                 </view>
                 <view v-if="store.caseReceipt.length" class="case-receipt" role="status" aria-live="polite"><text v-for="line in store.caseReceipt" :key="line" class="case-receipt-line">{{ line }}</text></view>
                 <view v-if="isCompletedFollowUp" class="completed-conversation"><QIcon name="check" /><text>本次随访已完成，记录已归档。出现新的不适可以新建问诊。</text><button role="button" tabindex="0" @keydown="activateButton" @click="requestNewConversation">新建问诊</button></view>
-                <QComposer v-else-if="!store.failed && !store.waitingForDetail && !store.canRetryCreate && !store.editingReplacement && !store.pendingQuestion" ref="replyComposer" v-model="draft" compact open-archive :consultation="!isFollowUp" :context-label="isFollowUp ? '随访回复' : '问诊交流'" :placeholder="composerPlaceholder" :pending="pending" :error="error" @send="handleSend" @open-archive="navigate('archive')" />
+                <QComposer v-else-if="!store.failed && !store.waitingForDetail && !store.canRetryCreate && !store.editingReplacement && !store.pendingQuestion" ref="replyComposer" v-model="draft" compact :consultation="!isFollowUp" :context-label="isFollowUp ? '随访回复' : '问诊交流'" :placeholder="composerPlaceholder" :pending="pending" :error="error" :carry-cases="store.carryCases" :carry-cases-available="carryPillVisible" @send="handleSend" @toggle-carry-cases="store.toggleCarryCases" />
               </view>
             </view>
             <view v-if="!store.accountOpen" class="context-column">
@@ -179,7 +176,6 @@ import { storeToRefs } from 'pinia'
 import QIcon from '@/components/QIcon.vue'
 import QBrandMark from '@/components/QBrandMark.vue'
 import QComposer from '@/components/QComposer.vue'
-import QCaseSwitch from '@/components/QCaseSwitch.vue'
 import QHealthArchive from '@/components/QLiveArchive.vue'
 import QHealthPlans from '@/components/QLivePlans.vue'
 import QDailyReport from '@/components/QDailyReport.vue'
@@ -210,6 +206,8 @@ const messageScrollTop = ref(0)
 const messageCount = computed(() => messages.value.length)
 const isFollowUp = computed(() => Boolean(store.followUpReminder))
 const isCompletedFollowUp = computed(() => Boolean(store.followUpReminder && store.followUpReminder.status !== 'pending'))
+// 胶囊只在「还没建出问诊」或「正在替换主诉新建」时才有意义：问诊建出来后 toggleCarryCases 只翻 ref，改不了这一次
+const carryPillVisible = computed(() => store.carryCasesAvailable && (!store.episodeId || store.editingReplacement))
 // 占位文案必须与 sendMessage 的真实行为一致：无结论已存档时输入会开新问诊，
 // 「正在整理…」只在等待流式响应时出现
 const composerPlaceholder = computed(() => {

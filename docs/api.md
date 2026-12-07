@@ -418,7 +418,7 @@ SSE `question` 事件（详情 `clarify.pending` 同构）：
 
 返回当前隐私政策版本与链接，无需鉴权。注册前用它取 `consent_version`，老账号重新同意时同样用它取 `current_version`。默认使用随前端交付的站内隐私说明地址，部署时可通过环境变量覆盖。显式配置为空表示尚未提供政策页面，前端应隐藏对应入口，不得展示占位地址。
 
-`carry_cases` 是本部署是否会把病例放进问诊请求（取 `AGENTARTS_TRIAGE_CLINICAL_RECORDS`，属披露而非秘密）。默认 `true`，可用 `AGENTARTS_TRIAGE_CLINICAL_RECORDS=false` 关闭。为 `false` 时问诊请求里不会出现任何病例，前端不得渲染「携带我的病例数据」开关：开着却一份都不带的开关是误导。`true` 只说明能力开启，本次实际带上与否由 `gate.clinical_records` 回执说实话。
+`carry_cases` 是本部署是否会把病例放进问诊请求（取 `AGENTARTS_TRIAGE_CLINICAL_RECORDS`，属披露而非秘密）。默认 `true`，可用 `AGENTARTS_TRIAGE_CLINICAL_RECORDS=false` 关闭。为 `false` 时问诊请求里不会出现任何病例，前端不得渲染「病例数据」胶囊或任何携带入口：开着却一份都不带的开关是误导。`true` 只说明能力开启，本次实际带上与否由 `gate.clinical_records` 回执说实话。
 
 ```json
 { "current_version": "2026-12-07", "policy_url": "/#/pages/privacy/index?section=privacy", "sensitive_policy_url": "/#/pages/privacy/index?section=sensitive", "carry_cases": true }
@@ -490,8 +490,8 @@ SSE `question` 事件（详情 `clarify.pending` 同构）：
 
 `case_ids` 可选，决定本次问诊带哪些已确认病例进 Triage 请求（见 13.2），三态：
 
-- **省略或 `null`**：按近 12 个月、就诊日倒序自动选材，最多 5 条。前端「携带我的病例数据」开关打开时走这条（请求体里根本没有这个键，前端不知道后端选了哪几份）。
-- **`[]`（空列表）**：这次明确一份都不带。后端不查病例、不出站 `clinical_records`，回执 `count` 为 0。前端开关关闭时发空列表。
+- **省略或 `null`**：按近 12 个月、就诊日倒序自动选材，最多 5 条。前端胶囊高亮（携带）时走这条（请求体里根本没有这个键，前端不知道后端选了哪几份）。
+- **`[]`（空列表）**：这次明确一份都不带。后端不查病例、不出站 `clinical_records`，回执 `count` 为 0。前端胶囊静默（不携带）时发空列表。
 - **1–5 个正整数 id**：显式指定这几份。任一条不属于当前账号或不存在一律 404 `病例不存在`，不区分「没这条」与「不是你的」；超过 5 个、非正整数、重复 id 返回 400。
 
 选中的 id（包括 `[]`）落在 episode 上，此后重试、澄清轮与结果后补充轮沿用同一批，不重新取请求参数：用 `[]` 建的问诊后续也不会退回自动选材。
@@ -1063,7 +1063,7 @@ request.v2 新增可选顶层字段 `clinical_records`，由后端开关 `AGENTA
 
 无论哪一态，选择结果都落在 episode 上（`[]` 落空列表而不是 NULL），重试、澄清轮与结果后补充轮沿用同一批：用 `[]` 建的问诊后续不会退回自动选材。
 
-前端入口是新建问诊输入框上方的「携带我的病例数据」开关，默认打开：打开时请求体省略 `case_ids`（由后端自动选），关闭时发 `[]`；`GET /api/meta/privacy` 的 `carry_cases` 为 `false` 时不渲染这个开关（见 3.3）。开关值与请求体一起冻进重试快照，改开关即换幂等键并换请求体；前端不拉病例列表、也不知道具体选了哪几份，只按回执说话。
+前端入口是新建问诊输入框左下角的「病例数据」胶囊，只在还没建出问诊（或正在替换主诉新建问诊）时显示，默认高亮即携带：高亮时请求体省略 `case_ids`（由后端自动选），点成静默即发 `[]`；`GET /api/meta/privacy` 的 `carry_cases` 为 `false` 时不渲染这个胶囊（见 3.3）。胶囊状态与请求体一起冻进重试快照，改状态即换幂等键并换请求体；前端不拉病例列表、也不知道具体选了哪几份，只按回执说话。
 
 硬约束：每条只带七键 `visit_date/department/chief_complaint/medical_history/examinations/original_diagnosis/original_treatment`（档案侧叫 `original_management`），机构名、病例 id、建档/更新时间不出域；`visit_date` 必须非空且在 365 天内；全部待发文本的码点数合计不超 10000，下一条超预算就整条不发、不截断，也不部分截断某一条；空白文本折成 `null`。
 

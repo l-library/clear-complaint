@@ -34,7 +34,7 @@
       </view>
     </view>
     <view v-if="workspace.editingReplacement" class="live-card">
-      <QComposer ref="replacementComposer" v-model="workspace.replacementDraft" consultation label="完整的新主诉" send-label="确认新建问诊" :pending="workspace.pending" :error="workspace.error" @send="workspace.sendReplacement" />
+      <QComposer ref="replacementComposer" v-model="workspace.replacementDraft" consultation label="完整的新主诉" send-label="确认新建问诊" :pending="workspace.pending" :error="workspace.error" :carry-cases="workspace.carryCases" :carry-cases-available="workspace.carryCasesAvailable" @send="workspace.sendReplacement" @toggle-carry-cases="workspace.toggleCarryCases" />
       <button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="workspace.cancelReplacement">取消修改</button>
     </view>
     <view v-if="workspace.pendingQuestion && !workspace.failed && !workspace.waitingForDetail" class="live-card clarification-card">
