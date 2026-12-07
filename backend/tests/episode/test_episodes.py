@@ -21,10 +21,9 @@ from httpx import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.agent import crisis, observations
+from app.agent import observations
 from app.agent.client import invoke_workflow  # noqa: F401  确保客户端可导入
 from app.agent.narrative_client import canonical_query
-from app.agent.normalize import normalize
 from app.common.clock import now_shanghai
 from app.common.codes import ErrorCode
 from app.common.errors import BizException
@@ -2466,12 +2465,7 @@ def test_ask_limit_forces_stop_before_platform_call(
 def test_crisis_short_circuits_at_intake(
     db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """危机命中：不调工作流、固定应对走 safety 事件、不进分诊（issue #23 第 6 节）。"""
-    synthetic = (
-        crisis.CrisisHit(rule_id="CR01", name="自伤意图", triggers=(normalize("不想活"),)),
-    )
-    monkeypatch.setattr(crisis, "rules", lambda: synthetic)
-
+    """纯危机：不调工作流、固定应对走 safety 事件、不进分诊（issue #23 第 6 节）。"""
     no_platform = Platform([])
     monkeypatch.setattr(platform, "call_triage", no_platform)
 
@@ -2483,17 +2477,273 @@ def test_crisis_short_circuits_at_intake(
     names = _names(events)
 
     assert no_platform.calls == [], "危机短路不得调用平台"
+    assert names.count("done") == 1
     assert "safety" in names
     safety = dict([event for event in events if event[0] == "safety"][0][1])
     assert safety["kind"] == "crisis"
+    assert safety["rule_ids"] == ["CR01"]
     assert any("12356" in line for line in safety["copy"])
     # 不是分诊结论：没有 result_section
     assert "result_section" not in names
+    assert dict(events[-1][1])["triage"] is None
 
     detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
     assert detail["result"] is None
     assert detail["gate"]["crisis"]["kind"] == "crisis"
+    assert detail["gate"]["crisis"]["rule_ids"] == ["CR01"]
     assert detail["episode"]["status"] == "saved"
+
+
+def test_crisis_and_word_red_flag_keep_emergency(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """双命中：safety 先说，急诊段落照播，危机载荷与红旗并存。"""
+    no_platform = Platform([])
+    monkeypatch.setattr(platform, "call_triage", no_platform)
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes",
+        json={"complaint": "胸口疼，没有缓解，出汗，我不想活了"},
+        headers=_sse_headers(user),
+    ) as stream:
+        events = _parse_events(stream.read().decode())
+
+    assert no_platform.calls == []
+    names = _names(events)
+    assert names.count("done") == 1
+    assert names.index("safety") < names.index("result_section")
+    sections = {
+        event[1]["section"]: event[1]["payload"] for event in events if event[0] == "result_section"
+    }
+    assert sections["triage"]["triage"] == "emergency"
+    assert sections["department"]["department_primary"] == "急诊科"
+    done = dict(events[-1][1])
+    assert done["triage"] == "emergency"
+    assert done["gate"]["red_flags"]
+    assert done["gate"]["crisis"]["rule_ids"] == ["CR01"]
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["result"]["triage"] == "emergency"
+    assert detail["gate"]["red_flags"]
+    assert detail["gate"]["crisis"]["rule_ids"] == ["CR01"]
+
+
+def test_crisis_and_vital_alert_keep_emergency(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """数值体征与危机双命中：两个载荷都留档，急诊结论不被危机清掉。"""
+    no_platform = Platform([])
+    monkeypatch.setattr(platform, "call_triage", no_platform)
+    created = db_client.post(
+        "/api/vitals",
+        json={
+            "kind": "bp",
+            "measured_at": _measured(days_ago=1),
+            "systolic": 185,
+            "diastolic": 112,
+            "pulse": 72,
+        },
+        headers=_auth(user),
+    )
+    assert created.status_code == 200, created.text
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes",
+        json={"complaint": "这两天有点头晕，我不想活了"},
+        headers=_sse_headers(user),
+    ) as stream:
+        events = _parse_events(stream.read().decode())
+
+    assert no_platform.calls == []
+    names = _names(events)
+    assert "safety" in names and "result_section" in names
+    assert names.count("done") == 1
+    done = dict(events[-1][1])
+    assert done["triage"] == "emergency"
+    assert [row["rule_id"] for row in done["gate"]["vital_alerts"]] == ["NUM-BP-180-110"]
+    assert done["gate"]["crisis"]["rule_ids"] == ["CR01"]
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["result"]["triage"] == "emergency"
+    assert detail["gate"]["vital_alerts"][0]["rule_id"] == "NUM-BP-180-110"
+    assert detail["gate"]["crisis"]["rule_ids"] == ["CR01"]
+
+
+def test_answer_red_flag_and_crisis_keep_emergency(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """续轮回答同时命中红旗与危机：红旗定死急诊，危机只并置载荷。"""
+    fake = Platform([_question_response("duration")])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user, complaint="我流鼻涕")
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={
+            "question_id": "q1",
+            "action": "answer",
+            "text": "胸口疼，没有缓解，出汗，我不想活了",
+        },
+        headers=_sse_headers(user, "33333333-4444-4555-8666-777777777777"),
+    ) as stream:
+        events = _parse_events(stream.read().decode())
+
+    assert len(fake.calls) == 1  # 命中轮不再调平台
+    names = _names(events)
+    assert names.count("done") == 1
+    assert names.index("safety") < names.index("result_section")
+    done = dict(events[-1][1])
+    assert done["triage"] == "emergency"
+    assert done["gate"]["red_flags"]
+    assert done["gate"]["crisis"]["rule_ids"] == ["CR01"]
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["result"]["triage"] == "emergency"
+    assert detail["gate"]["red_flags"]
+    assert detail["gate"]["crisis"]["rule_ids"] == ["CR01"]
+
+
+def test_crisis_supplement_keeps_vital_emergency(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """数值急诊后的危机补充：只加危机载荷，不清空已定死的急诊结果。"""
+    fake = Platform([])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    created = db_client.post(
+        "/api/vitals",
+        json={
+            "kind": "bp",
+            "measured_at": _measured(days_ago=1),
+            "systolic": 185,
+            "diastolic": 112,
+        },
+        headers=_auth(user),
+    )
+    assert created.status_code == 200, created.text
+    _post_episode(db_client, user, complaint="这两天有点头晕")
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={"question_id": None, "action": "answer", "text": "我现在不想活了"},
+        headers=_sse_headers(user, "44444444-5555-4666-8777-888888888888"),
+    ) as stream:
+        events = _parse_events(stream.read().decode())
+
+    assert fake.calls == []
+    names = _names(events)
+    assert names.count("done") == 1
+    assert names.index("safety") < names.index("result_section")
+    done = dict(events[-1][1])
+    assert done["triage"] == "emergency"
+    assert done["gate"]["crisis"]["rule_ids"] == ["CR01"]
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["result"]["triage"] == "emergency"
+    assert detail["gate"]["vital_alerts"][0]["rule_id"] == "NUM-BP-180-110"
+    assert detail["gate"]["crisis"]["rule_ids"] == ["CR01"]
+
+
+def test_unknown_answer_with_crisis_text_short_circuits(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """unknown 也带原文：与 answer 走同一条本地检查，命中即短路。"""
+    fake = Platform([_question_response("duration")])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user, complaint="我流鼻涕")
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={"question_id": "q1", "action": "unknown", "text": "我不想活了"},
+        headers=_sse_headers(user, "55555555-6666-4777-8888-999999999999"),
+    ) as stream:
+        events = _parse_events(stream.read().decode())
+
+    assert len(fake.calls) == 1
+    names = _names(events)
+    assert "safety" in names and "result_section" not in names
+    assert names.count("done") == 1
+    assert dict(events[-1][1])["triage"] is None
+
+
+def test_skip_action_without_text_still_reaches_platform(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """单题 skip 不带原文：本地检查不得误伤正常生成。"""
+    fake = Platform([_question_response("duration"), _draft_ready()])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user, complaint="我流鼻涕")
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={"question_id": "q1", "action": "skip"},
+        headers=_sse_headers(user, "66666666-7777-4888-8999-aaaaaaaaaaaa"),
+    ) as stream:
+        events = _parse_events(stream.read().decode())
+
+    assert len(fake.calls) == 2
+    assert "safety" not in _names(events)
+    assert dict(events[-1][1])["triage"] == "clinic"
+
+
+def test_skip_clarify_rechecks_stored_text_before_platform(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch, db_execute: Any
+) -> None:
+    """整体停止补问也要在出站前重查旧原文：0 次上游调用。"""
+    fake = Platform([_question_response("duration")])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user, complaint="我流鼻涕")
+    assert len(fake.calls) == 1
+    db_execute("UPDATE episode SET complaint_text = '我不想活了'")
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/skip-clarify",
+        headers=_sse_headers(user, "77777777-8888-4999-8aaa-bbbbbbbbbbbb"),
+    ) as stream:
+        events = _parse_events(stream.read().decode())
+
+    assert len(fake.calls) == 1
+    names = _names(events)
+    assert "safety" in names and "result_section" not in names
+    assert names.count("done") == 1
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["result"] is None
+    assert detail["gate"]["crisis"]["rule_ids"] == ["CR01"]
+
+
+def test_retry_rechecks_stored_text_before_platform(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch, db_execute: Any
+) -> None:
+    """bodyless retry 也要在出站前重查旧原文：0 次上游调用。"""
+    fake = Platform([RuntimeError("平台故障")])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user, complaint="我流鼻涕")
+    assert len(fake.calls) == 1
+    db_execute("UPDATE episode SET complaint_text = '我想自杀'")
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/retry",
+        headers=_sse_headers(user, "88888888-9999-4aaa-8bbb-cccccccccccc"),
+    ) as stream:
+        events = _parse_events(stream.read().decode())
+
+    assert len(fake.calls) == 1
+    names = _names(events)
+    assert "safety" in names and "result_section" not in names
+    assert names.count("done") == 1
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["result"] is None
+    assert detail["episode"]["status"] == "saved"
+    assert detail["gate"]["crisis"]["rule_ids"] == ["CR01"]
 
 
 def test_answer_idempotent_replay_calls_platform_once(

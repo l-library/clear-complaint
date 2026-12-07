@@ -276,6 +276,25 @@ def _vital_alert(hit: vitals.VitalHit) -> dict[str, object]:
     }
 
 
+def _user_text(episode: Episode) -> str:
+    """落库的用户原文：主诉加全部回答。出站前的本地安全检查重查这一份。"""
+    return (
+        episode.complaint_text
+        + "，"
+        + "；".join(str(row.get("text") or "") for row in (episode.raw_answers or []))
+    )
+
+
+def _vital_emergency(episode: Episode) -> bool:
+    """已有数值体征定死的急诊结论：续轮的危机补充不得清空它。"""
+    gate = episode.gate or {}
+    return (
+        isinstance(episode.result, dict)
+        and episode.result.get("triage") == "emergency"
+        and bool(gate.get("vital_alerts"))
+    )
+
+
 def _initial_gate(hits: list[redflag.Hit], vital_hits: list[vitals.VitalHit]) -> dict[str, object]:
     return {
         "red_flags": [{"rule_id": hit.rule_id, "name": hit.name} for hit in hits],
@@ -347,6 +366,9 @@ async def create_episode(
         # 数值体征与词面红旗同一个出口：结论当场定死，不调模型
         episode.status = STATUS_READY
         episode.result = compose.red_flag_result()
+        if crisis_hits:
+            # 双命中：急诊结论优先，危机提示额外并置，两者都留档
+            _record_crisis(episode, crisis_hits)
     elif crisis_hits:
         _apply_crisis(episode, crisis_hits)
     session.add(episode)
@@ -402,17 +424,18 @@ async def submit_answer(
         return existing, False
 
     v2.append_answer(episode, question_id, action, text)
-    combined = (
-        episode.complaint_text
-        + "，"
-        + "；".join(str(row.get("text") or "") for row in (episode.raw_answers or []))
-    )
+    combined = _user_text(episode)
     hits = redflag.detect(combined)
     crisis_hits = crisis.detect(combined)
-    if crisis_hits:
-        _apply_crisis(episode, crisis_hits)
-    elif hits:
+    if hits:
+        # 词面红旗优先定死急诊；同轮的危机命中只额外并置，不清掉急诊结论
         _apply_red_flag(episode, hits)
+        if crisis_hits:
+            _record_crisis(episode, crisis_hits)
+    elif crisis_hits and _vital_emergency(episode):
+        _record_crisis(episode, crisis_hits)
+    elif crisis_hits:
+        _apply_crisis(episode, crisis_hits)
     else:
         episode.status = STATUS_GENERATING
     await session.commit()
@@ -535,18 +558,23 @@ def _apply_red_flag(episode: Episode, hits: list[redflag.Hit]) -> None:
     episode.gate = gate
 
 
+def _record_crisis(episode: Episode, hits: list[crisis.CrisisHit]) -> None:
+    """只落危机处置载荷：与红旗/体征双命中时并置，不动已定死的结论。"""
+    gate = dict(episode.gate or {})
+    gate["crisis"] = crisis.disposition(hits)
+    # 固定应对取代任何被保留的补充失败痕迹
+    gate["supplement_failed"] = False
+    episode.gate = gate
+
+
 def _apply_crisis(episode: Episode, hits: list[crisis.CrisisHit]) -> None:
-    """危机命中：固定应对与复核标记，不进分诊、不调工作流（issue #23 第 6 节）。
+    """纯危机命中：固定应对，不进分诊、不调工作流（issue #23 第 6 节）。
 
     result 保持空：这不是一次分诊完成，播报走 safety 事件而非 result_section。
     """
+    _record_crisis(episode, hits)
     episode.status = STATUS_READY
     episode.result = None
-    gate = dict(episode.gate or {})
-    gate["crisis"] = crisis.disposition(hits)
-    # 固定应对取代旧结果与任何被保留的补充失败痕迹
-    gate["supplement_failed"] = False
-    episode.gate = gate
 
 
 def _normalized_public(payload: object) -> dict[str, object]:
@@ -754,6 +782,26 @@ async def _pipeline(
     输出复核（档位科室受控表、引用逐字核验、覆盖范围单向阀）。
     """
     if episode.status in (STATUS_READY, STATUS_SAVED):
+        async for event in _broadcast(episode):
+            yield event
+        return
+
+    text = _user_text(episode)
+    hits = redflag.detect(text)
+    crisis_hits = crisis.detect(text)
+    if hits or crisis_hits:
+        # 出站前的同一本地检查：整体停止补问（skip-clarify）与 bodyless retry 也
+        # 走到这里，旧记录里已存的用户原文不能因为当时词表为空就漏过去
+        if hits:
+            _apply_red_flag(episode, hits)
+            if crisis_hits:
+                _record_crisis(episode, crisis_hits)
+        elif _vital_emergency(episode):
+            _record_crisis(episode, crisis_hits)
+        else:
+            _apply_crisis(episode, crisis_hits)
+        await _archive_with_reminder(session, episode)
+        await session.commit()
         async for event in _broadcast(episode):
             yield event
         return
@@ -1517,21 +1565,23 @@ async def _broadcast_tail(
     gate = episode.gate or {}
     crisis_payload = gate.get("crisis")
     if isinstance(crisis_payload, dict):
-        # 危机命中：固定应对走 safety 事件，不发任何分诊段落
+        # 危机命中：固定应对走 safety 事件。纯危机没有分诊段落；与红旗/体征
+        # 双命中时安全提示先说，已有急诊段落照播，done 仍只发一次
         yield ("safety", {"episode_id": episode.id, **crisis_payload})
-        yield (
-            "done",
-            {
-                "episode_id": episode.id,
-                "triage": None,
-                "conditions_count": 0,
-                "gate": _gate_public(gate),
-                "degraded": False,
-                "reminder_created": _reminder_created(gate),
-                "revision": int(episode.revision or 0),
-            },
-        )
-        return
+        if episode.result is None:
+            yield (
+                "done",
+                {
+                    "episode_id": episode.id,
+                    "triage": None,
+                    "conditions_count": 0,
+                    "gate": _gate_public(gate),
+                    "degraded": False,
+                    "reminder_created": _reminder_created(gate),
+                    "revision": int(episode.revision or 0),
+                },
+            )
+            return
     if episode.result is None and gate.get("not_understood"):
         yield (
             "notice",
