@@ -7,6 +7,7 @@
 import re
 from collections import Counter
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from unicodedata import category
@@ -806,6 +807,21 @@ async def delete_case(session: AsyncSession, user_id: int, case_id: int) -> None
     await session.commit()
 
 
+async def require_owned_cases(session: AsyncSession, user_id: int, case_ids: list[int]) -> None:
+    """显式选择的病例必须全部属于当前账号：任一缺失按不存在处理，不泄露存在性。"""
+    owned = set(
+        (
+            await session.scalars(
+                select(CaseRecord.id).where(
+                    CaseRecord.user_id == user_id, CaseRecord.id.in_(case_ids)
+                )
+            )
+        ).all()
+    )
+    if any(case_id not in owned for case_id in case_ids):
+        raise BizException(ErrorCode.NOT_FOUND, "病例不存在")
+
+
 # ---- Triage 请求的病例上下文（issue #108 契约） ----
 
 # 平台硬约束：最多 5 条、近 12 个月、按就诊日倒序，全部记录的非 null 字符串
@@ -813,6 +829,15 @@ async def delete_case(session: AsyncSession, user_id: int, case_id: int) -> None
 CLINICAL_RECORD_LIMIT = 5
 CLINICAL_RECORD_WINDOW_DAYS = 365
 CLINICAL_RECORD_TEXT_BUDGET = 10000
+
+
+@dataclass(frozen=True)
+class ClinicalRecords:
+    """一次出站的病例上下文：实际发送的记录、它们的 id（出站顺序）与没发出去的原因。"""
+
+    records: list[dict[str, object]]
+    case_ids: list[int]
+    skipped: list[dict[str, object]]
 
 
 def _clinical_record(row: CaseRecord) -> dict[str, object]:
@@ -834,40 +859,102 @@ def _clinical_record(row: CaseRecord) -> dict[str, object]:
     }
 
 
+def _budget_cost(record: dict[str, object]) -> int:
+    """平台预算口径：这条记录全部非 null 字符串（含 visit_date 与 department）的码点数。"""
+    return sum(len(value) for value in record.values() if isinstance(value, str))
+
+
+def _skipped(case_id: int, reason: str) -> dict[str, object]:
+    return {"id": case_id, "reason": reason}
+
+
 async def select_clinical_records(
-    session: AsyncSession, user_id: int, *, now: datetime | None = None
-) -> list[dict[str, object]]:
+    session: AsyncSession,
+    user_id: int,
+    *,
+    case_ids: list[int] | None = None,
+    now: datetime | None = None,
+) -> ClinicalRecords:
     """当前账号可进 Triage 请求的已确认病例，按平台硬约束裁剪后返回。
 
     每次出站前重查，不缓存：病例被删改后下一次请求就是新状态。预算用独立
     累加器算所有实际发送的非 null 字符串（含 visit_date 与 department）；
     institution 不发送也不计数。下一条超预算即停，不部分截断某条。
+
+    case_ids 为 None 时按近 12 个月最近 5 条自动选材；给了 id 就只在这些 id
+    里选，不认识的 id（不存在或属于别人）与其他跳过原因一样只进 skipped，
+    不泄露存在性。空列表是创建时明确「一份都不带」：不查档案也不选材，直接
+    返回空选材，回执形状与「给了 id 但全被跳过」一致。两条路径共用同一套
+    硬约束，出站记录顺序仍是就诊日倒序。
     """
+    if case_ids is not None and not case_ids:
+        return ClinicalRecords(records=[], case_ids=[], skipped=[])
     today = (now or now_shanghai()).date()
-    rows = (
-        (
-            await session.execute(
-                select(CaseRecord)
-                .where(
-                    CaseRecord.user_id == user_id,
-                    CaseRecord.visit_date.is_not(None),
-                    CaseRecord.visit_date >= today - timedelta(days=CLINICAL_RECORD_WINDOW_DAYS),
+    window_start = today - timedelta(days=CLINICAL_RECORD_WINDOW_DAYS)
+    # 内部先记 (id, 原因)，返回前统一按 id 升序：前端要以 id 对回用户选的病例，
+    # 顺序若跟着请求顺序与预算循环走，文案会错配到另一份病例上
+    skipped: list[tuple[int, str]] = []
+    if case_ids is None:
+        rows = (
+            (
+                await session.execute(
+                    select(CaseRecord)
+                    .where(
+                        CaseRecord.user_id == user_id,
+                        CaseRecord.visit_date.is_not(None),
+                        CaseRecord.visit_date >= window_start,
+                    )
+                    .order_by(CaseRecord.visit_date.desc(), CaseRecord.id.desc())
+                    .limit(CLINICAL_RECORD_LIMIT)
                 )
-                .order_by(CaseRecord.visit_date.desc(), CaseRecord.id.desc())
-                .limit(CLINICAL_RECORD_LIMIT)
             )
+            .scalars()
+            .all()
         )
-        .scalars()
-        .all()
-    )
+        chosen = [(row.id, row) for row in rows]
+    else:
+        rows = (
+            (
+                await session.execute(
+                    select(CaseRecord).where(
+                        CaseRecord.user_id == user_id, CaseRecord.id.in_(case_ids)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        rows_by_id = {row.id: row for row in rows}
+        candidates: list[tuple[date, int, CaseRecord]] = []
+        for case_id in case_ids:
+            row = rows_by_id.get(case_id)
+            if row is None:
+                skipped.append((case_id, "not_found"))
+            elif row.visit_date is None:
+                skipped.append((case_id, "no_visit_date"))
+            elif row.visit_date < window_start:
+                skipped.append((case_id, "out_of_window"))
+            else:
+                candidates.append((row.visit_date, row.id, row))
+        candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        chosen = [(case_id, row) for _, case_id, row in candidates]
 
     records: list[dict[str, object]] = []
+    sent_ids: list[int] = []
     used = 0
-    for row in rows:
+    for index, (case_id, row) in enumerate(chosen):
         record = _clinical_record(row)
-        cost = sum(len(value) for value in record.values() if isinstance(value, str))
+        cost = _budget_cost(record)
         if used + cost > CLINICAL_RECORD_TEXT_BUDGET:
+            # 超预算整条不发，不截断；显式选择时把这条及其后的一并记为预算原因
+            if case_ids is not None:
+                skipped.extend((rest_id, "budget") for rest_id, _ in chosen[index:])
             break
         used += cost
         records.append(record)
-    return records
+        sent_ids.append(case_id)
+    return ClinicalRecords(
+        records=records,
+        case_ids=sent_ids,
+        skipped=[_skipped(case_id, reason) for case_id, reason in sorted(skipped)],
+    )

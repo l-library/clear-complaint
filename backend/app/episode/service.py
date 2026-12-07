@@ -328,20 +328,37 @@ def _platform_error(result: dict[str, object]) -> dict[str, object] | None:
 
 
 async def create_episode(
-    session: AsyncSession, user_id: int, complaint: str, city_code: str | None, key: str
+    session: AsyncSession,
+    user_id: int,
+    complaint: str,
+    city_code: str | None,
+    case_ids: list[int] | None,
+    key: str,
 ) -> tuple[Episode, bool]:
     """落记录并完成红旗判定。返回 (episode, fresh)。
 
     fresh=False 表示幂等命中，调用方走重放流。红旗命中在这里就把结论定死：
     status=ready，不调模型，事件流只负责播报。
+
+    case_ids 是创建时显式选择带进本次问诊的病例：落库后重试、澄清轮与
+    结果后补充都沿用这一批，不从请求参数重新取。None 表示没选，出站时自动
+    选材；空列表表示这次明确一份都不带，出站不发也不查档案。病例不属于当前
+    账号时按不存在返回 404，不泄露存在性。
     """
     text = _check_complaint(complaint)
     city = _check_city_code(city_code)
-    fingerprint = _fingerprint({"complaint": text, "city_code": city})
+    # 排序后规范化：同一批病例的不同顺序不产生不同的幂等指纹。None（省略）
+    # 与 []（明确不带）落进指纹是 null 与 [] 两种值，指纹不同：关掉开关后
+    # 重试才会是一次新问诊，不会重放开启时问诊
+    cases = sorted(case_ids) if case_ids is not None else None
+    fingerprint = _fingerprint({"complaint": text, "city_code": city, "case_ids": cases})
 
     existing = await _resolve_idempotency(session, user_id, key, fingerprint)
     if existing is not None:
         return existing, False
+
+    if cases:
+        await archive_service.require_owned_cases(session, user_id, cases)
 
     profile = await _require_profile(session, user_id)
     hits = redflag.detect(text)
@@ -353,6 +370,7 @@ async def create_episode(
         status=STATUS_GENERATING,
         complaint_text=text,
         city_code=city,
+        clinical_case_ids=cases,
         # v2 不预填 normalized：理解归工作流，这里由响应输出回填（api-agentarts 16.3-v2）
         normalized=None,
         env=_build_env(profile, city),
@@ -830,7 +848,11 @@ async def _pipeline(
         if get_settings().agentarts_triage_observations
         else None
     )
-    gate = episode.gate or {}
+    # 审计键每次请求覆盖；用副本赋值而不是原地改，上一版 result_history 里
+    # 的快照 gate 不能被本次请求的回执改写。previous_gate 就是那一版的副本：
+    # 审计键写上之后 episode.gate 已是本次的，回看历史要的快照得提前留
+    previous_gate = dict(episode.gate or {})
+    gate = dict(episode.gate or {})
     if observations_block is not None:
         # 审计：只记条数，不记数值。没有这条，「这次请求到底带没带体征」只能靠
         # 平台侧查运行记录；数值本身属于健康数据，不进 gate
@@ -840,15 +862,40 @@ async def _pipeline(
             "device_days": len(_mapping_list(days.get("days"))) if isinstance(days, dict) else 0,
         }
         episode.gate = gate
+    elif "observations" in gate:
+        # 运维在一段问诊中途关掉开关：本次没带体征，上一版留下的回执不能冒充
+        # 本次出站（公开 gate 会原样回放它），落库 gate 也不保留该键
+        gate.pop("observations")
+        episode.gate = gate
     # issue #108：每次真实出站前重查当前账号病例，不缓存；开关关闭或没有合格
-    # 病例时请求不多任何键。审计只记条数、每次覆盖：病例内容属于健康数据，
-    # 不进 gate，而上一版留下的条数不能冒充本次出站的条数
+    # 病例时请求不多任何键。创建时显式选择的 id 存在 episode 上，重试、澄清与
+    # 结果后补充都沿用同一批；没选就按近 12 个月自动选材，空列表则是明确不带。
+    # 回执记下实际出站的 id、未发原因与内容指纹：病例正文属于健康数据，不进
+    # gate，而上一版留下的回执不能冒充本次出站的回执
     clinical_records: list[dict[str, object]] = []
     if get_settings().agentarts_triage_clinical_records:
-        clinical_records = await archive_service.select_clinical_records(
-            session, episode.user_id, now=now_shanghai()
+        selection = await archive_service.select_clinical_records(
+            session, episode.user_id, case_ids=episode.clinical_case_ids, now=now_shanghai()
         )
-        gate["clinical_records"] = {"count": len(clinical_records)}
+        clinical_records = selection.records
+        # 上面的查询会 autoflush 并清掉已提交快照，之后原地改同一只 dict 再赋回去
+        # 不算变更；reselect 后重新取副本，本次回执才会落库
+        gate = dict(episode.gate or {})
+        gate["clinical_records"] = {
+            "count": len(selection.records),
+            "case_ids": selection.case_ids,
+            "skipped": selection.skipped,
+            # 与 frozen.py 同一写法：紧凑 JSON 的 sha256，只证内容一致，不可重建正文
+            "digest": hashlib.sha256(
+                json.dumps(selection.records, ensure_ascii=False, separators=(",", ":")).encode(
+                    "utf-8"
+                )
+            ).hexdigest(),
+        }
+        episode.gate = gate
+    elif "clinical_records" in gate:
+        # 同上：开关关闭时公开回执为 null，不回放上一版的条数（docs/api.md §13.2）
+        gate.pop("clinical_records")
         episode.gate = gate
     request = v2.build_v2_request(
         episode_id=episode.id,
@@ -883,7 +930,9 @@ async def _pipeline(
         if not task.done():
             task.cancel()
 
-    async for event in _dispatch_v2(session, episode, result, history_context=history):
+    async for event in _dispatch_v2(
+        session, episode, result, history_context=history, previous_gate=previous_gate
+    ):
         yield event
 
 
@@ -893,6 +942,7 @@ async def _dispatch_v2(
     result: dict[str, object],
     *,
     history_context: dict[str, object],
+    previous_gate: dict[str, object],
 ) -> AsyncIterator[tuple[str, dict[str, object]]]:
     """按 workflow.v2 的状态分发。五状态映射见 docs/api.md 2.12。"""
     status = str(result.get("status", ""))
@@ -990,13 +1040,15 @@ async def _dispatch_v2(
 
     if status == "draft_ready":
         yield _stage(episode, "draft", 60)
-        async for event in _apply_draft(session, episode, result, history_context=history_context):
+        async for event in _apply_draft(
+            session, episode, result, history_context=history_context, previous_gate=previous_gate
+        ):
             yield event
         return
 
     if status == "out_of_coverage":
         yield _stage(episode, "draft", 60)
-        async for event in _apply_coverage(session, episode, result):
+        async for event in _apply_coverage(session, episode, result, previous_gate=previous_gate):
             yield event
         return
 
@@ -1122,7 +1174,11 @@ async def _not_understood(
 
 
 async def _apply_coverage(
-    session: AsyncSession, episode: Episode, result: dict[str, object]
+    session: AsyncSession,
+    episode: Episode,
+    result: dict[str, object],
+    *,
+    previous_gate: dict[str, object],
 ) -> AsyncIterator[tuple[str, dict[str, object]]]:
     """覆盖范围版（issue #23）：理解了、语料不含。
 
@@ -1138,7 +1194,7 @@ async def _apply_coverage(
     )
     gate = dict(episode.gate or {})
     gate.update({"degraded": False, "fallback": False, "out_of_coverage": True})
-    v2.supersede_result(episode, composed, gate)
+    v2.supersede_result(episode, composed, gate, previous_gate=previous_gate)
     await _archive_with_reminder(session, episode)
     await session.commit()
     async for event in _broadcast_tail(episode):
@@ -1321,6 +1377,7 @@ async def _apply_draft(
     result: dict[str, object],
     *,
     history_context: dict[str, object],
+    previous_gate: dict[str, object],
 ) -> AsyncIterator[tuple[str, dict[str, object]]]:
     """后端终验（16.3.2 backend_validation_required）：科室表、词表、引用逐字核。
 
@@ -1508,7 +1565,7 @@ async def _apply_draft(
     )
     # 修订机制：首版结果即 revision=1（由 v2.supersede_result 按平台口径递增），
     # 此后每接受一版 +1，旧版本进回看历史
-    v2.supersede_result(episode, composed, gate)
+    v2.supersede_result(episode, composed, gate, previous_gate=previous_gate)
     await _archive_with_reminder(session, episode)
     await session.commit()
     async for event in _broadcast_tail(episode):
@@ -1818,6 +1875,9 @@ def _gate_public(gate: dict[str, object]) -> dict[str, object]:
         # 本次请求是否带体征与设备数据（只有条数，没有数值）：用于回答
         # 「模型到底看没看到这条体温」，见 docs/vitals-evidence.md
         "observations": gate.get("observations"),
+        # 病例上下文回执（issue #108）：实际出站的 id、没发出去的原因与内容
+        # 指纹，前端据此如实解释「你选的这份为什么没发」。没有病例正文
+        "clinical_records": gate.get("clinical_records"),
     }
 
 

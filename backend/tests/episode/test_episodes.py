@@ -492,6 +492,61 @@ def test_observations_sent_when_switch_on(
             assert isinstance(metric["value"], int | float)
 
 
+def test_observations_receipt_is_null_after_switch_off_mid_consultation(
+    db_client: TestClient,
+    user: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    run_db: Callable[[Callable[[AsyncSession], Awaitable[Any]]], Any],
+) -> None:
+    """运维在一段问诊中途关掉开关：本轮回执为 null，不回放上一版的体征条数。"""
+    settings = get_settings()
+    fake = Platform([_question_response("duration"), _draft_ready()])
+    monkeypatch.setattr(platform, "call_triage", fake)
+    monkeypatch.setattr(settings, "agentarts_triage_observations", True)
+    created = db_client.post(
+        "/api/vitals",
+        json={
+            "kind": "bp",
+            "measured_at": _measured(days_ago=1),
+            "systolic": 128,
+            "diastolic": 82,
+            "pulse": 70,
+        },
+        headers=_auth(user),
+    )
+    assert created.status_code == 200, created.text
+
+    _post_episode(db_client, user, complaint="我流鼻涕", key="bbbbbbb1-cccc-4333-8ddd-eeeeeeeeeeee")
+
+    assert "observations" in fake.calls[0]
+    first = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert first["gate"]["observations"] == {"vitals": 1, "device_days": 7}
+
+    monkeypatch.setattr(settings, "agentarts_triage_observations", False)
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={"question_id": "q1", "action": "answer", "text": "三天了"},
+        headers=_sse_headers(user, "bbbbbbb2-cccc-4333-8ddd-eeeeeeeeeeee"),
+    ) as stream:
+        events = _parse_events(stream.read().decode())
+
+    assert "observations" not in fake.calls[1]
+    # 本轮真的没带：done 与详情页的回执都是 null，落库 gate 也不再留着那个键
+    assert dict(events[-1][1])["gate"]["observations"] is None
+    second = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert second["gate"]["observations"] is None
+
+    async def stored_gate(session: AsyncSession) -> dict[str, Any] | None:
+        row = await session.get(episode_models.Episode, 1)
+        assert row is not None
+        return row.gate
+
+    gate = run_db(stored_gate)
+    assert gate is not None
+    assert "observations" not in gate
+
+
 # ---- 生成与兜底 ----
 
 
@@ -2403,6 +2458,64 @@ def test_revision_chain_survives_supplement_failure(
     assert detail["result_history"][0]["result"]["triage"] == "clinic"
     assert detail["gate"]["supplement_failed"] is False
     assert detail["supplement_failed_notice"] is None
+
+
+def test_history_snapshot_drops_the_supplement_failure_marker(
+    db_client: TestClient,
+    user: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    run_db: Callable[[Callable[[AsyncSession], Awaitable[Any]]], Any],
+) -> None:
+    """补充失败后重试成功：快照是那一版出站当时的 gate，但不带失败尝试的痕迹。"""
+    fake = Platform(
+        [
+            _draft_ready(triage="clinic", department="呼吸内科"),
+            BizException(ErrorCode.AGENTARTS_UNAVAILABLE),
+            _draft_ready(triage="clinic", department="呼吸内科"),
+        ]
+    )
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user, complaint="合成测试：发热", key=_KEY)
+
+    async def stored_gate(session: AsyncSession) -> dict[str, Any] | None:
+        row = await session.get(episode_models.Episode, 1)
+        assert row is not None
+        return row.gate
+
+    v1_gate = run_db(stored_gate)
+    assert v1_gate is not None
+    assert v1_gate["supplement_failed"] is False
+
+    # 第一次补充失败：旧结果保留，失败只落 gate 痕迹，不新增版本
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={"question_id": None, "action": "answer", "text": "补充：今天开始咳嗽了"},
+        headers=_sse_headers(user, "bbbbbbb1-cccc-4ddd-8eee-ffffffffffff"),
+    ) as stream:
+        stream.read()
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["gate"]["supplement_failed"] is True
+    assert detail["result_history"] == []
+
+    # 重试成功：v1 进回看历史，快照逐字段等于 v1 出站当时的 gate，但没有失败痕迹
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={"question_id": None, "action": "answer", "text": "补充：咳嗽有点加重了"},
+        headers=_sse_headers(user, "eeeeeee1-ffff-4aaa-8bbb-cccccccccccc"),
+    ) as stream:
+        stream.read()
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["episode"]["revision"] == 2
+    snapshot_gate = detail["result_history"][0]["gate"]
+    assert "supplement_failed" not in snapshot_gate
+    assert snapshot_gate == {
+        key: value for key, value in v1_gate.items() if key != "supplement_failed"
+    }
+    # 当前版自己的 gate 照旧带清理后的标记
+    assert detail["gate"]["supplement_failed"] is False
 
 
 def test_ask_limit_forces_stop_before_platform_call(

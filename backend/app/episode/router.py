@@ -61,7 +61,7 @@ async def create_episode(
 ) -> StreamingResponse:
     key = service.parse_idempotency_key(idempotency_key)
     episode, fresh = await service.create_episode(
-        session, user.id, payload.complaint, payload.city_code, key
+        session, user.id, payload.complaint, payload.city_code, payload.case_ids, key
     )
     return _episode_stream(session, (episode, fresh))
 

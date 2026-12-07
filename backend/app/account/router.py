@@ -93,6 +93,7 @@ async def privacy_meta() -> ApiResponse[schema.PrivacyMeta]:
             current_version=settings.privacy_version,
             policy_url=settings.privacy_policy_url,
             sensitive_policy_url=settings.sensitive_policy_url,
+            carry_cases=settings.agentarts_triage_clinical_records,
         )
     )
 

@@ -2,12 +2,28 @@
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 
 class CreateEpisodeRequest(BaseModel):
     complaint: str
     city_code: str | None = None
+    # 显式带上的病例（docs/api.md 5.1）：1~5 个、正整数、不可重复。
+    # 省略或 null 表示按近 12 个月自动选材，空列表表示这次明确一份都不带
+    case_ids: list[int] | None = None
+
+    @field_validator("case_ids")
+    @classmethod
+    def _check_case_ids(cls, value: list[int] | None) -> list[int] | None:
+        if value is None:
+            return None
+        if len(value) > 5:
+            raise ValueError("case_ids 最多 5 个病例 id")
+        if any(case_id <= 0 for case_id in value):
+            raise ValueError("case_ids 须为正整数")
+        if len(set(value)) != len(value):
+            raise ValueError("case_ids 不能重复")
+        return value
 
 
 class AnswerRequest(BaseModel):

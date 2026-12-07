@@ -50,6 +50,9 @@ class PrivacyMeta(BaseModel):
     current_version: str
     policy_url: str
     sensitive_policy_url: str
+    # 后端这次部署到底会不会把已确认病例放进问诊请求：false 时前端不渲染开关，
+    # 免得摆一个开着却一份都不带的控件（docs/api.md 3.3）
+    carry_cases: bool
 
 
 class Profile(BaseModel):
