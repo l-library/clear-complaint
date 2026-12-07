@@ -149,6 +149,11 @@ function setup(route = 'pages/index/index', options = {}) {
   const auth = vue.reactive({ user: { id: 1 }, isLoggedIn: true, ensureFreshSession: async () => true })
   let failCreate = false, detailResolver, delayedDetail = false
   const creations = [], routes = [], flights = [], answers = [], retries = []
+  // 病例开关可见性来自 /meta/privacy 的 carry_cases：默认可用，可切成关闭或请求失败
+  const privacyMetaCalls = []
+  const getPrivacyMeta = options.privacyMetaFails
+    ? async () => { privacyMetaCalls.push(1); throw new Error('SYNTHETIC META FAILURE') }
+    : async () => { privacyMetaCalls.push(1); return { current_version: '2026-11-01', policy_url: '', sensitive_policy_url: '', carry_cases: options.carryCases !== false } }
   // 慢流夹具：建流停在原地，由用例手动发迟到事件再放行
   let slowEvent, releaseSlow
   // 详情队列：复现「流断了但终态还没落库」的连续拉取；最后一个值会一直重复
@@ -181,8 +186,10 @@ function setup(route = 'pages/index/index', options = {}) {
     : detail
   const episodes = {
     listEpisodes: async () => ({ records: [], total: 0, page: 1, size: 20 }),
-    createEpisodeStream: async (complaint, event, city, key) => {
-      creations.push({ complaint, key })
+    createEpisodeStream: async (complaint, event, city, key, caseIds) => {
+      creations.push({ complaint, key, ...(caseIds ? { caseIds } : {}) })
+      // 服务端在建流前回了 404（资源不存在）
+      if (options.missingResource && caseIds === undefined) throw Object.assign(new Error('SYNTHETIC RESOURCE MISSING'), { code: 404 })
       // 后端把这次提交的主诉记进详情，重新描述据此取原文
       currentDetail = { ...currentDetail, episode: { ...currentDetail.episode, complaint_text: complaint } }
       if (detailQueue) detailQueue = detailQueue.map((item) => ({ ...item, episode: { ...item.episode, complaint_text: complaint } }))
@@ -252,6 +259,7 @@ function setup(route = 'pages/index/index', options = {}) {
     '@/stores/auth': { useAuthStore: () => auth },
     '@/api/episodes': episodes,
     '@/api/profile': { getProfile: async () => ({ profile: clone(currentProfile) }) },
+    '@/api/meta': { getPrivacyMeta },
     vue: { ...vue, onMounted() {}, onUnmounted() {} },
   }, { uni, getCurrentPages: () => [page], document: { activeElement: null, querySelector: () => null, querySelectorAll: () => [] }, HTMLElement: class {} })
   pinia.setActivePinia(pinia.createPinia())
@@ -260,7 +268,7 @@ function setup(route = 'pages/index/index', options = {}) {
   if (route !== 'pages/index/index') store.openWorkspace('chat')
   const component = scope.run(() => modules('@/components/QWorkspace.vue').default.setup({}, { expose() {} }))
   component.messageTransition.value = { play: (...args) => flights.push(args) }
-  return { auth, store, component, creations, answers, retries, routes, flights, stop: () => scope.stop(), setFail: (value) => { failCreate = value }, setProfile: (value) => { currentProfile = value }, emitLate: (event) => slowEvent?.(event), releaseSlow: () => releaseSlow?.(), keepTurn: () => { dropTurn = false }, delay: () => { delayedDetail = true }, resolve: () => detailResolver?.(clone(detail)), dropNarrative: () => { const revised = clone(currentDetail); delete revised.result.narrative; currentDetail = revised }, clearSupplement: () => { const revised = clone(currentDetail); delete revised.gate; delete revised.supplement_failed_notice; currentDetail = revised } }
+  return { auth, store, component, creations, answers, retries, routes, flights, privacyMetaCalls, stop: () => scope.stop(), setFail: (value) => { failCreate = value }, setProfile: (value) => { currentProfile = value }, emitLate: (event) => slowEvent?.(event), releaseSlow: () => releaseSlow?.(), keepTurn: () => { dropTurn = false }, delay: () => { delayedDetail = true }, resolve: () => detailResolver?.(clone(detail)), dropNarrative: () => { const revised = clone(currentDetail); delete revised.result.narrative; currentDetail = revised }, clearSupplement: () => { const revised = clone(currentDetail); delete revised.gate; delete revised.supplement_failed_notice; currentDetail = revised } }
 }
 for (const route of ['pages/index/index', 'pages/chat/index']) {
   const app = setup(route)
@@ -1741,8 +1749,8 @@ for (const view of ['QLiveArchive', 'QLivePlans', 'QDailyReport']) {
 }
 assert.match(h5(readFileSync(new URL('pages/privacy/index.vue', src), 'utf8')), /class="live-title" role="heading" aria-level="1"/, 'The policy page marks its title as a level-one heading')
 const shellStubs = {}
-for (const name of ['QIcon', 'QBrandMark', 'QComposer', 'QHealthArchive', 'QHealthPlans', 'QDailyReport', 'QAccountPanel', 'QEpisodeReview', 'QSystemEvaluation', 'QConsultationFlow', 'QMessageTransition']) shellStubs[`@/components/${name}.vue`] = { default: { render: () => null } }
-const shellView = (patch) => vue.reactive({ screen: 'landing', activeTab: 'chat', auth: { isLoggedIn: false, user: null }, draft: '', messages: [], pending: false, error: '', saved: false, activeConversation: null, recentConversations: [], accountOpen: false, stage: '', result: null, detail: null, followUpReminder: null, noConclusionText: '', announcement: '', streamActive: false, ...patch })
+for (const name of ['QIcon', 'QBrandMark', 'QComposer', 'QCaseSwitch', 'QHealthArchive', 'QHealthPlans', 'QDailyReport', 'QAccountPanel', 'QEpisodeReview', 'QSystemEvaluation', 'QConsultationFlow', 'QMessageTransition']) shellStubs[`@/components/${name}.vue`] = { default: { render: () => null } }
+const shellView = (patch) => vue.reactive({ screen: 'landing', activeTab: 'chat', auth: { isLoggedIn: false, user: null }, draft: '', messages: [], pending: false, error: '', saved: false, activeConversation: null, recentConversations: [], accountOpen: false, stage: '', result: null, detail: null, followUpReminder: null, noConclusionText: '', announcement: '', streamActive: false, carryCases: true, caseReceipt: [], ...patch })
 const renderShell = (patch) => renderComponent('QWorkspace', {}, { ...shellStubs, pinia: { ...pinia, storeToRefs: vue.toRefs }, '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => shellView(patch) } })
 const landingGuest = await renderShell({ screen: 'landing' })
 assert.equal(landingGuest.match(/role="main"/g).length, 1, 'The landing view renders a single main landmark')
@@ -1796,4 +1804,132 @@ assert.match(accountSource, /<label id="account-phone-label" class="live-label" 
 assert.match(accountSource, /<label id="account-password-label" class="live-label password-label" for="account-password">密码<\/label>/, 'The password label carries the id the control will point at')
 assert.match(accountSource, /setAttribute\('aria-labelledby', `\$\{wrapper\.id\}-label`\)/, 'H5 injects the label name onto the inner control')
 
-console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion, supplement-failed and revision-updated cards, history turn replay, honest composer copy, code-point limits, failed-episode recovery, unrecorded answers, slow-stream late events, cleared-account rebuild, evidence sections and disclaimer page, draft-keeping login, archive filters and pagination, case forms and account isolation, case prefill merge and late-response isolation, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade, system evaluation toggle, landmarks, heading levels, the logged-out save hint, masked phone, keyboard-openable city, birthday and sex pickers, the type words on the trend rows, the one-time export notice and the mini-program copy path, the 90-day and archived-visit labels, the empty overview placeholder, and the always-on announcement region with its aria-busy transcript.')
+// ---- 携带病例开关（issue #108）：默认开，开=省略 case_ids 让后端自动取，关=空列表明确不带 ----
+const caseSwitchSource = h5(readFileSync(new URL('components/QCaseSwitch.vue', src), 'utf8'))
+assert.match(caseSwitchSource, /@keydown="activateButton"/, 'The carry switch is keyboard reachable')
+const caseSwitchOn = await renderComponent('QCaseSwitch', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => vue.reactive({ carryCasesAvailable: true, carryCases: true, toggleCarryCases() {} }) } })
+assert.match(caseSwitchOn, /携带我的病例数据/, 'The switch says what it carries')
+assert.match(caseSwitchOn, /最近 12 个月、最多 5 份/, 'The switch states how much it carries')
+assert.match(caseSwitchOn, /role="switch"[^>]*aria-checked="true"/, 'A switched-on carry is announced as checked')
+assert.match(caseSwitchOn, /aria-labelledby="case-carry-label"/, 'The switch takes its name from the visible label')
+assert.match(await renderComponent('QCaseSwitch', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => vue.reactive({ carryCasesAvailable: true, carryCases: false, toggleCarryCases() {} }) } }), /aria-checked="false"/, 'Switching carry off is announced as unchecked')
+// 后端没开启携带能力：整块不渲染，不摆一个开着却什么都不带的开关
+const caseSwitchHidden = await renderComponent('QCaseSwitch', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => vue.reactive({ carryCasesAvailable: false, carryCases: true, toggleCarryCases() {} }) } })
+assert.doesNotMatch(caseSwitchHidden, /携带我的病例数据/, 'An unavailable deployment renders no carry switch at all')
+assert.doesNotMatch(caseSwitchHidden, /role="switch"/, 'No switch control is left behind without the capability')
+
+// 请求体：undefined 省略 case_ids，空数组是「明确不带」（docs/api.md 2.9）
+const streamedBodies = []
+const caseApi = loader({
+  '@/request': { request: async () => ({}) },
+  '@/request/sse': { streamSse: async (options, onEvent) => { streamedBodies.push(options); onEvent({ event: 'done', data: {} }) } },
+})('@/api/episodes')
+await caseApi.createEpisodeStream('SYNTHETIC COMPLAINT', () => {}, '110000', 'SYNTHETIC-KEY', undefined)
+assert.equal('case_ids' in streamedBodies[0].data, false, 'Carrying keeps the create body free of case_ids so the backend picks the records')
+assert.equal(streamedBodies[0].header['Idempotency-Key'], 'SYNTHETIC-KEY', 'The create call still carries the caller key')
+await caseApi.createEpisodeStream('SYNTHETIC COMPLAINT', () => {}, '110000', 'SYNTHETIC-KEY', [])
+assert.deepEqual([...streamedBodies[1].data.case_ids], [], 'Turning carry off sends an explicit empty list')
+
+const caseSend = setup()
+await caseSend.store.initialize()
+assert.equal(caseSend.store.carryCases, true, 'A new conversation carries cases by default')
+caseSend.store.draft = 'SYNTHETIC COMPLAINT WITH CASES'
+assert.equal(caseSend.store.sendMessage(), true)
+await settle()
+assert.equal('caseIds' in caseSend.creations[0], false, 'The default create request omits case_ids')
+caseSend.stop()
+
+const caseOff = setup()
+await caseOff.store.initialize()
+caseOff.store.toggleCarryCases()
+assert.equal(caseOff.store.carryCases, false, 'The switch can be turned off before sending')
+caseOff.store.draft = 'SYNTHETIC COMPLAINT WITHOUT CASES'
+caseOff.setFail(true)
+caseOff.store.sendMessage()
+await settle()
+assert.deepEqual([...caseOff.creations[0].caseIds], [], 'The off switch reaches the create request as an empty list')
+assert.equal(caseOff.store.carryCases, false, 'The switch stays where the user left it after sending')
+await caseOff.store.retry()
+await settle()
+assert.equal(caseOff.creations[1].key, caseOff.creations[0].key, 'The retry reuses the create idempotency key')
+assert.deepEqual([...caseOff.creations[1].caseIds], [], 'The retry keeps the switch choice frozen at send time')
+// 失败后改开关再重试：请求体变了，幂等键也要换，不会命中关着时发出的旧问诊
+caseOff.setFail(false)
+caseOff.store.toggleCarryCases()
+assert.equal(caseOff.store.carryCases, true)
+await caseOff.store.retry()
+await settle()
+assert.equal('caseIds' in caseOff.creations[2], false, 'The retry follows the switch as it stands now')
+assert.notEqual(caseOff.creations[2].key, caseOff.creations[0].key, 'A different switch choice starts a new fingerprint instead of replaying the old request')
+assert.ok(caseOff.store.episodeId, 'The changed retry starts the consultation')
+caseOff.store.toggleCarryCases()
+caseOff.store.newConversation()
+assert.equal(caseOff.store.carryCases, true, 'A new conversation turns carrying back on')
+caseOff.stop()
+
+const caseReceipt = setup()
+await caseReceipt.store.initialize()
+caseReceipt.store.draft = 'SYNTHETIC RECEIPT COMPLAINT'
+caseReceipt.store.sendMessage()
+await settle()
+const withReceipt = (receipt) => { caseReceipt.store.detail = { ...caseReceipt.store.detail, gate: { ...caseReceipt.store.detail.gate, clinical_records: receipt } } }
+withReceipt({ count: 3, case_ids: [73, 74, 75], skipped: [], digest: 'SYNTHETIC' })
+assert.equal(caseReceipt.store.caseReceipt.join('|'), '已带上 3 份病例', 'The receipt states how many records actually went out')
+for (const [reason, copy] of Object.entries({ no_visit_date: '没有就诊日期，未带上', out_of_window: '超过 12 个月，未带上', budget: '内容过长，未带上', not_found: '已被删除，未带上' })) {
+  withReceipt({ count: 0, case_ids: [], skipped: [{ id: 73, reason }], digest: 'SYNTHETIC' })
+  assert.equal(caseReceipt.store.caseReceipt.join('|'), `1 份病例${copy}`, `The ${reason} skip is explained in plain words`)
+}
+withReceipt({ count: 0, case_ids: [], skipped: [{ id: 73, reason: 'budget' }, { id: 74, reason: 'budget' }], digest: 'SYNTHETIC' })
+assert.equal(caseReceipt.store.caseReceipt.join('|'), '2 份病例内容过长，未带上', 'Repeated skip reasons are counted once instead of repeated')
+withReceipt({ count: 0, case_ids: [], skipped: [], digest: 'SYNTHETIC' })
+assert.equal(caseReceipt.store.caseReceipt.length, 0, 'A switched-on request that carried nothing claims nothing')
+withReceipt(null)
+assert.equal(caseReceipt.store.caseReceipt.length, 0, 'Without a receipt the chat makes no claim about cases')
+caseReceipt.stop()
+
+// 病例开关的可见性由后端披露（/meta/privacy 的 carry_cases）：出厂默认不带就不摆开关
+const caseHidden = setup('pages/index/index', { carryCases: false })
+await caseHidden.store.initialize()
+await settle()
+assert.equal(caseHidden.store.carryCasesAvailable, false, 'A deployment that cannot carry cases hides the switch')
+assert.equal(caseHidden.privacyMetaCalls.length, 1, 'The availability comes from the single disclosure call')
+caseHidden.stop()
+
+const caseMetaDown = setup('pages/chat/index', { privacyMetaFails: true })
+await caseMetaDown.store.initialize()
+await settle()
+assert.equal(caseMetaDown.store.carryCasesAvailable, false, 'A failed disclosure reads as unavailable instead of showing the switch')
+caseMetaDown.stop()
+
+const caseShown = setup('pages/index/index')
+await caseShown.store.initialize()
+await settle()
+assert.equal(caseShown.store.carryCasesAvailable, true, 'A deployment that can carry cases shows the switch')
+assert.equal(caseShown.store.carryCases, true, 'The switch starts on once it is shown')
+assert.equal(caseShown.privacyMetaCalls.length, 1, 'Opening the chat asks for the disclosure')
+caseShown.store.draft = 'SYNTHETIC COMPLAINT WITH CASES'
+caseShown.store.sendMessage()
+await settle()
+caseShown.store.newConversation()
+await settle()
+assert.equal(caseShown.privacyMetaCalls.length, 1, 'Sending and reopening the chat reuse the cached disclosure')
+caseShown.stop()
+
+// 建流前 404：只有服务端说资源不存在时才会走到，文案不再点名病例、也不指人关开关
+const caseMissing = setup('pages/index/index', { missingResource: true })
+await caseMissing.store.initialize()
+caseMissing.store.draft = 'SYNTHETIC COMPLAINT WITH MISSING RESOURCE'
+caseMissing.store.sendMessage()
+await settle()
+assert.equal(caseMissing.creations.length, 1, 'The 404 ends the create instead of silently retrying without the request')
+assert.equal(caseMissing.store.error, '请求的内容已不存在，请重新发起。', 'A 404 on create is reported generically, without naming cases or the switch')
+assert.equal(caseMissing.store.carryCases, true, 'The switch is left out of the 404 story')
+assert.equal(caseMissing.store.draft, 'SYNTHETIC COMPLAINT WITH MISSING RESOURCE', 'The typed description survives so it can be resent')
+assert.equal(caseMissing.store.episodeId, null, 'A 404 never starts a consultation')
+caseMissing.stop()
+
+assert.match(privacySource, /问诊时可以开启“携带我的病例数据”/, 'The sensitive-data section discloses the carry switch')
+assert.match(privacySource, /智能处理（包含开启“携带我的病例数据”时带上的病例）可能使用第三方工作流服务/, 'The third-party note covers the carried cases')
+assert.match(privacySource, /问诊智能处理（包含开启“携带我的病例数据”时带上的病例）使用第三方工作流服务/, 'The overview carries the same scope')
+
+console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion, supplement-failed and revision-updated cards, history turn replay, honest composer copy, code-point limits, failed-episode recovery, unrecorded answers, slow-stream late events, cleared-account rebuild, evidence sections and disclaimer page, draft-keeping login, archive filters and pagination, case forms and account isolation, case prefill merge and late-response isolation, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade, system evaluation toggle, landmarks, heading levels, the logged-out save hint, masked phone, keyboard-openable city, birthday and sex pickers, the type words on the trend rows, the one-time export notice and the mini-program copy path, the 90-day and archived-visit labels, the empty overview placeholder, the visible carry-case switch and its receipt words, the disclosed carry-case availability, the generic create-404 notice, and the always-on announcement region with its aria-busy transcript.')

@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
 import { useProfileDraftStore } from '@/stores/profileDraft'
 import { getProfile, type Profile } from '@/api/profile'
+import { getPrivacyMeta } from '@/api/meta'
 import { respondReminder, type ReminderItem, type ReminderResponseResult } from '@/api/archive'
 import { CONSULTATION_TEXT_LIMIT, CONSULTATION_TOO_LONG, consultationTextLength, trimConsultationText } from '@/stores/consultationText'
 import { createIdempotencyKey } from '@/request/idempotency'
@@ -26,6 +27,16 @@ type Submission = { kind: 'complaint'; raw: string } | {
   kind: 'clarify' | 'supplement'; raw: string; turn: TurnInput; turnIndex: number; bubble: string
 }
 const DETAIL_RECHECK_DELAYS = [0, 250, 700]
+// 建流前 404：自动选材不带 case_ids，后端只会在点名的资源不存在时这样回，
+// 所以文案不点名病例，也不指引用户去关一个跟本次失败无关的开关
+const REQUEST_NOT_FOUND = '请求的内容已不存在，请重新发起。'
+// 回执里的 skipped 原因只有四种（docs/api.md gate.clinical_records）
+const CASE_SKIP_REASON: Record<string, string> = {
+  no_visit_date: '没有就诊日期，未带上',
+  out_of_window: '超过 12 个月，未带上',
+  budget: '内容过长，未带上',
+  not_found: '已被删除，未带上',
+}
 
 export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   const auth = useAuthStore()
@@ -38,6 +49,10 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   const streamActive = ref(false)
   const needsDetail = ref(false)
   const canRetryCreate = ref(false)
+  // 问诊默认带上病例：开→请求体省略 case_ids 由后端自动取，关→发空列表明确不带
+  const carryCases = ref(true)
+  // 开关摆不摆得出来由后端披露：出厂默认不带，摆一个开着却一份都不带的开关是骗人
+  const carryCasesAvailable = ref(false)
   const editingReplacement = ref(false)
   const replacementDraft = ref('')
   const stage = ref('')
@@ -62,8 +77,11 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   let generation = 0
   let messageId = 0
   let initialization: Promise<void> | null = null
-  let lastRequest: { complaint: string; cityCode?: string; key: string } | null = null
+  let carryCasesDisclosure: Promise<boolean> | null = null
+  let lastRequest: { complaint: string; cityCode?: string; key: string; carryCases: boolean } | null = null
   let submission: Submission | null = null
+  // 建流失败的原始错误：404 用来区分「请求的东西服务端没有」，普通错误仍只看 error 文案
+  let streamError: unknown = null
   // 当前 error 是否只是这一次输入的提示；请求失败的错误不记进来，重试还要靠它。
   let inputNotice = ''
   const saved = computed(() => Boolean(detail.value?.episode.saved_at))
@@ -91,15 +109,28 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   const activeConversation = computed(() => episodeId.value ? ({ id: String(episodeId.value), title: detail.value?.episode.complaint_text || messages.value.find((item) => item.role === 'user')?.content || '新的问诊' }) : null)
   const recentConversations = computed(() => history.value.map((item) => ({ id: String(item.id), title: item.complaint_excerpt })))
   const readyToSend = computed(() => auth.isLoggedIn && initialized.value && patientProfile.value && patientProfile.value.required_missing.length === 0)
+  // 回执只说服务端 gate.clinical_records 里有的：开关开着但一份没带上时不假装带了
+  const caseReceipt = computed(() => {
+    const receipt = detail.value?.gate?.clinical_records
+    if (!receipt) return []
+    const lines: string[] = []
+    if (receipt.count > 0) lines.push(`已带上 ${receipt.count} 份病例`)
+    const reasons = new Map<string, number>()
+    for (const skipped of receipt.skipped ?? []) reasons.set(skipped.reason, (reasons.get(skipped.reason) ?? 0) + 1)
+    for (const [reason, count] of reasons) lines.push(`${count} 份病例${CASE_SKIP_REASON[reason] ?? '未带上'}`)
+    return lines
+  })
   function openWorkspace(tab: WorkspaceTab = 'chat') {
     clearInputNotice()
     screen.value = 'workspace'
     activeTab.value = tab
+    // 直进 chat 的入口（小程序冷启动、消息重开）也拿得到披露
+    if (tab === 'chat') ensureCarryCasesDisclosure()
   }
   function newConversation() {
     generation += 1; pending.value = false; messages.value = []; detail.value = null; episodeId.value = null
     pendingQuestion.value = null; answerText.value = ''; safety.value = null; notice.value = null; narrative.value = null
-    error.value = ''; stage.value = ''; lastRequest = null; submission = null
+    error.value = ''; stage.value = ''; lastRequest = null; submission = null; carryCases.value = true; streamError = null
     streamActive.value = false; needsDetail.value = false; canRetryCreate.value = false
     editingReplacement.value = false; replacementDraft.value = ''; draft.value = ''
     followUpReminder.value = null; followUpResponse.value = null; followUpNote.value = ''
@@ -128,6 +159,7 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
     historyPage.value = page; historyTotal.value = response.total
   }
   async function initialize(force = false) {
+    ensureCarryCasesDisclosure()
     if (!auth.isLoggedIn || (initialized.value && !force)) return
     if (initialization) return initialization
     const owner = auth.user?.id
@@ -144,6 +176,14 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
     })()
     initialization = task
     try { await task } finally { if (initialization === task) initialization = null }
+  }
+  // 披露是部署级事实且一次会话不会变：取一次就缓住（连失败一起缓），发每条消息都要重开会话，不能每条请求一次
+  function ensureCarryCasesDisclosure() {
+    carryCasesDisclosure ??= getPrivacyMeta()
+      .then((meta) => meta.carry_cases === true)
+      // 拿不到披露按不可用处理：宁可不渲染，也不站在一个可能什么都不带的开关上
+      .catch(() => false)
+    void carryCasesDisclosure.then((available) => { carryCasesAvailable.value = available })
   }
   function message(cause: unknown) { return cause instanceof Error ? cause.message : '请求失败，请重试。' }
   // 修订成功的提示只是本次会话的瞬态反馈：详情里没有对应字段，重开历史或再拉详情都不应复现
@@ -273,6 +313,7 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
     error.value = ''; stage.value = '正在连接服务…'
     clearTransientNotice()
     let interrupted = false
+    streamError = null
     try {
       await auth.ensureFreshSession()
       if (!current()) return
@@ -308,7 +349,7 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
           notice.value = { kind: String(data.kind || ''), text: data.text }
         }
       })
-    } catch { interrupted = true }
+    } catch (cause) { interrupted = true; streamError = cause }
     try {
       if (!current()) return
       const id = episodeId.value
@@ -345,19 +386,33 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
     draft.error = ''
     draft.notice = ''
   }
+  function toggleCarryCases() {
+    carryCases.value = !carryCases.value
+    if (episodeId.value || !lastRequest) return
+    // 还没建出问诊时改开关：请求体变了就换幂等键，否则重试会命中上一次的问诊
+    lastRequest = { ...lastRequest, carryCases: carryCases.value, key: createIdempotencyKey() }
+  }
   function createConversation(raw: string) {
+    // 先记下开关：newConversation 会把它复位成默认开，这次发送仍按用户当下的选择
+    const carry = carryCases.value
     newConversation()
+    carryCases.value = carry
     const complaint = trimConsultationText(raw)
     draft.value = raw
     addMessage('user', complaint)
-    lastRequest = { complaint, cityCode: patientProfile.value?.city_code || undefined, key: createIdempotencyKey() }
+    // 带不带病例和主诉、城市一起冻进快照：重试沿用同一选择，开关变化换幂等键
+    lastRequest = { complaint, cityCode: patientProfile.value?.city_code || undefined, carryCases: carry, key: createIdempotencyKey() }
     submission = { kind: 'complaint', raw }
     void sendOriginalComplaint()
   }
-  function sendOriginalComplaint() {
+  async function sendOriginalComplaint() {
     const request = lastRequest
     if (!request) return
-    return runStream((onEvent) => createEpisodeStream(request.complaint, onEvent, request.cityCode, request.key))
+    // 开着就不指定病例（省略 case_ids 让后端按访日倒序取），关着就发空列表明确不带
+    await runStream((onEvent) => createEpisodeStream(request.complaint, onEvent, request.cityCode, request.key, request.carryCases ? undefined : []))
+    if (episodeId.value) return
+    // 建流前服务端回了 404（资源不存在）：保留输入让用户重试，文案只陈述事实
+    if ((streamError as { code?: unknown } | null)?.code === 404) error.value = REQUEST_NOT_FOUND
   }
   function submitTurn(id: number, turn: TurnInput, raw: string) {
     const bubble = addMessage('user', answerCopy(turn.action, turn.text))
@@ -442,5 +497,6 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
     pendingQuestion, answerText, safety, narrative, notice, noConclusionText, announcement, streamActive, failed, waitingForDetail, canRetryCreate, recentFailedTurn, editingReplacement, replacementDraft, saved, reminderCreated, profile, activeConversation, recentConversations, history, historyTotal, historyPage,
     accountOpen, initialized, readyToSend, selectedPlanTab, closeAccount,
     followUpReminder, followUpAnswers, followUpNote, followUpResponse, startFollowUp, submitFollowUp,
+    carryCases, carryCasesAvailable, caseReceipt, toggleCarryCases,
     initialize, loadHistory, openWorkspace, newConversation, openConversation, sendMessage, submitAnswer, retry, checkConversation, editReplacement, cancelReplacement, sendReplacement, reset }
 })
