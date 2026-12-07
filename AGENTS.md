@@ -67,14 +67,14 @@ ClearComplaint is a split frontend and backend application. `frontend/` is one u
 - Node 26 with pnpm 12. pnpm 12 reads settings only from `frontend/pnpm-workspace.yaml` and no longer reads `.npmrc`. Two entries there cannot be removed: `allowBuilds` lets dependency postinstall scripts run (without it `pnpm install` fails with `ERR_PNPM_IGNORED_BUILDS`), and `nodeLinker: hoisted` keeps a flat node_modules (under the isolated layout, uni-app's rollup cannot resolve pinia's transitive dependencies and `pnpm build:h5` fails).
 - Docker and Docker Compose. Postgres runs only in a container. The Docker daemon must be running (`docker info` has to succeed), otherwise compose commands fail outright.
 - Application processes stay outside containers: uvicorn for the backend, the Vite dev server for the frontend. Reasons are in section 8.
-- `start-local.ps1` is a Windows-only convenience wrapper, listed in the table below. It needs `backend/.env`, keeps existing database data, serves H5 on 5175 rather than the 5173 that `pnpm dev:h5` uses, writes logs to the git-ignored `.tools/runtime/`, and never stops a process it did not start.
+- `start-local.ps1` is a Windows-only convenience wrapper, listed in the table below. It needs `backend/.env`, keeps existing database data, runs `uv run alembic upgrade head` once Postgres is up and before starting the backend (local first start migrates first; a failed migration stops the script instead of starting a backend on the old schema), serves H5 on 5175 rather than the 5173 that `pnpm dev:h5` uses, writes logs to the git-ignored `.tools/runtime/`, and never stops a process it did not start.
 
 | Command | Effect |
 | --- | --- |
 | `docker compose up -d` | Start Postgres (5432), data in the named volume `clear-complaint-db-data` |
 | `docker compose logs -f db` | Follow database logs |
 | `docker compose down` / `down -v` | Stop; the second form also deletes data |
-| `./start-local.ps1` | Windows only: start Docker, Postgres, the backend and the H5 dev server on 5175 |
+| `./start-local.ps1` | Windows only: run `alembic upgrade head`, then start Docker, Postgres, the backend and the H5 dev server on 5175 |
 | `cd backend && uv sync` | Install dependencies and prepare the venv |
 | `cd backend && uv run uvicorn app.main:app --reload` | Start the backend on 8000, routes under `/api` |
 | `cd backend && uv run pytest` | Backend tests (needs the dockerized Postgres) |

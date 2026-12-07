@@ -18,7 +18,7 @@ from app.account.service import get_profile
 from app.agent.normalize import COLLOQUIAL_MAP
 from app.archive.models import CaseRecord, Medication, MedicationPlan, Vital
 from app.archive.schema import CaseOut, CasePage, CaseRequest
-from app.common.clock import format_shanghai, now_shanghai
+from app.common.clock import SHANGHAI, format_shanghai, now_shanghai
 from app.common.codes import ErrorCode
 from app.common.errors import BizException
 from app.episode import service as episode_service
@@ -605,7 +605,9 @@ async def trend(session: AsyncSession, user_id: int, days: int, limit: int) -> d
     weight_by_day: dict[str, float] = {}
     for row in sorted(weight_rows, key=lambda item: item.measured_at):
         if row.weight_kg is not None:
-            weight_by_day[row.measured_at.date().isoformat()] = float(row.weight_kg)
+            weight_by_day[row.measured_at.astimezone(SHANGHAI).date().isoformat()] = float(
+                row.weight_kg
+            )
     weight_points = [
         {"at": day, "weight_kg": value} for day, value in sorted(weight_by_day.items())
     ][-limit:]

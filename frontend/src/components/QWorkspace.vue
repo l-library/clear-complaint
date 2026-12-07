@@ -1,5 +1,7 @@
 <template>
   <view class="app-shell" :class="{ 'workspace-shell': screen === 'workspace', 'is-transitioning': transferring }">
+    <!-- 常驻播报区：不能放进 v-if，否则节点插入时读屏不会开口；正文不逐字播报 -->
+    <view class="sr-only" aria-live="polite" aria-atomic="true">{{ store.announcement }}</view>
     <template v-if="screen === 'landing'">
       <view class="landing-header">
         <view class="wordmark">
@@ -106,20 +108,20 @@
           <view v-else-if="activeTab === 'chat'" class="conversation-layout">
             <view class="conversation-column">
               <view v-if="isFollowUp" class="follow-up-context"><QIcon name="calendar" /><view><text class="context-title">{{ store.followUpReminder?.title }}</text><button role="button" tabindex="0" @keydown="activateButton" class="context-link" @click="navigate('plans')">查看健康计划</button></view></view>
-              <scroll-view class="messages-scroll" scroll-y :scroll-top="messageScrollTop" :scroll-with-animation="false">
+              <scroll-view class="messages-scroll" scroll-y :scroll-top="messageScrollTop" :scroll-with-animation="false" :aria-busy="store.streamActive ? 'true' : 'false'">
                 <view class="messages-list">
                   <view v-for="message in messages" :id="`message-${message.id}`" :key="message.id" class="message" :class="`message-${message.role}`">
                     <view v-if="message.role === 'assistant'" class="assistant-identity"><image src="/static/brand.svg" /><text>清诉</text></view>
                     <view :id="`bubble-${message.id}`" class="message-bubble" :class="{ 'bubble-in-flight': message.id === flyingMessageId }"><text>{{ message.content }}</text></view>
                   </view>
-                  <view v-if="pending" id="message-pending" class="pending-message" role="status"><view class="loading-dots"><text /><text /><text /></view><text>{{ store.stage || '正在整理你的描述…' }}</text></view>
+                  <view v-if="pending" id="message-pending" class="pending-message" role="status" aria-live="polite"><view class="loading-dots"><text /><text /><text /></view><text>{{ store.stage || '正在整理你的描述…' }}</text></view>
                   <QConsultationFlow @open-archive="navigate('archive')" />
                   <view id="message-end" class="message-end" />
                 </view>
               </scroll-view>
               <view class="conversation-composer">
                 <view class="conversation-tools">
-                  <text role="status">{{ savedLine }}</text>
+                  <text role="status" aria-live="polite">{{ savedLine }}</text>
                   <button v-if="saved && !isFollowUp" role="button" tabindex="0" @keydown="activateButton" class="conversation-daily-link" @click="navigate('daily')">查看今日小结</button>
                 </view>
                 <view v-if="isCompletedFollowUp" class="completed-conversation"><QIcon name="check" /><text>本次随访已完成，记录已归档。出现新的不适可以新建问诊。</text><button role="button" tabindex="0" @keydown="activateButton" @click="requestNewConversation">新建问诊</button></view>
@@ -418,6 +420,7 @@ watch([messageCount, pending, activeTab, () => activeConversation.value?.id], as
 </script>
 
 <style scoped>
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 .app-shell {
   --u: .039078vw;
   --font-display: 'ClearComplaint Display', 'Noto Serif SC', 'Source Han Serif SC', 'STZhongsong', 'Songti SC', serif;

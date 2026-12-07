@@ -10,7 +10,7 @@
         <checkbox-group @change="privacyAccepted = $event.detail.value.includes('privacy')"><label class="live-check"><checkbox value="privacy" :checked="privacyAccepted" /><text>我已阅读并同意隐私政策</text></label></checkbox-group>
         <checkbox-group @change="sensitiveAccepted = $event.detail.value.includes('sensitive')"><label class="live-check"><checkbox value="sensitive" :checked="sensitiveAccepted" /><text>我同意为健康服务处理我提交的敏感个人信息</text></label></checkbox-group>
         <view class="policy-links"><button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="openPolicy('privacy')">隐私说明</button><button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="openPolicy('sensitive')">敏感信息说明</button><button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="openPolicy('disclaimer')">免责声明</button></view>
-        <view v-if="privacyError" class="live-card privacy-error" role="alert">
+        <view v-if="privacyError" class="live-card privacy-error" role="alert" aria-live="assertive">
           <text class="live-subtitle">隐私政策没能加载，注册前需要你同意条款</text>
           <text class="live-muted">检查网络后再试，或换用移动网络。</text>
           <button role="button" tabindex="0" @keydown="activateButton" class="live-secondary privacy-retry" :disabled="busy" @click="loadPrivacy">重试</button>
@@ -51,7 +51,7 @@
       <view class="live-actions"><button role="button" tabindex="0" @keydown="activateButton" class="live-secondary" :disabled="busy" @click="signOut">退出登录</button><button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="dangerOpen = !dangerOpen">删除数据与注销</button></view>
       <view v-if="dangerOpen" class="account-section"><text class="live-muted">清空数据和注销均无法恢复。请输入“删除”后继续。</text><input v-model="confirmation" class="live-input" aria-label="输入删除确认操作" placeholder="删除" /><view class="live-actions"><button role="button" tabindex="0" @keydown="activateButton" class="live-danger" :disabled="busy || confirmation !== '删除'" @click="confirmDestruction(false)">清空健康数据</button><button role="button" tabindex="0" @keydown="activateButton" class="live-danger" :disabled="busy || confirmation !== '删除'" @click="confirmDestruction(true)">注销账户</button></view></view>
     </view>
-    <text v-if="error" class="live-error" role="alert">{{ error }}</text><text v-if="notice" class="live-notice" role="status">{{ notice }}</text>
+    <text v-if="error" class="live-error" role="alert" aria-live="assertive">{{ error }}</text><text v-if="notice" class="live-notice" role="status" aria-live="polite">{{ notice }}</text>
   </view>
 </template>
 
@@ -161,7 +161,7 @@ function saveProfile() { void perform(async () => {
   editing.value = editor.dirty
   notice.value = editor.dirty ? '已保存，当前还有未保存的修改。' : '基础信息已保存。'; workspace.error = ''
 }) }
-function exportData() { void perform(async () => { const owner = auth.user?.id; const result = await exportAccountData(); if (owner !== auth.user?.id) return; if (!result.url.startsWith('/api/export/')) throw new Error('导出地址格式不正确。'); downloadUrl.value = result.url; notice.value = `有效期至 ${result.expires_at}` }) }
+function exportData() { void perform(async () => { const owner = auth.user?.id; const result = await exportAccountData(); if (owner !== auth.user?.id) return; if (!result.url.startsWith('/api/export/')) throw new Error('导出地址格式不正确。'); downloadUrl.value = result.url; notice.value = `有效期至 ${result.expires_at}，只能下载一次` }) }
 function openPolicy(section: 'privacy' | 'sensitive' | 'disclaimer') { uni.navigateTo({ url: `/pages/privacy/index?section=${section}` }) }
 function copyDownload() { const base = getApiBaseUrl().replace(/\/api\/?$/, ''); uni.setClipboardData({ data: `${base}${downloadUrl.value}` }) }
 function signOut() { void perform(async () => { await auth.logout(); notice.value = '已退出登录。' }) }

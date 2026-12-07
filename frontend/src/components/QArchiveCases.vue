@@ -12,7 +12,7 @@
       <!-- #ifdef H5 -->
       <QCasePrefill @filled="applyPrefill" />
       <!-- #endif -->
-      <text v-if="prefillNotice" class="live-muted" role="status">{{ prefillNotice }}</text>
+      <text v-if="prefillNotice" class="live-muted" role="status" aria-live="polite">{{ prefillNotice }}</text>
       <view ref="caseFields" class="live-grid">
         <view>
           <view class="live-row">
@@ -33,16 +33,16 @@
         </view>
       </view>
       <text class="live-muted" :class="{ 'live-error': characterCount > 5000 }">{{ characterCount }} / 5000 字</text>
-      <text v-if="actionError" class="live-error" role="alert">{{ actionError }}</text>
+      <text v-if="actionError" class="live-error" role="alert" aria-live="assertive">{{ actionError }}</text>
       <view class="live-actions">
         <button role="button" tabindex="0" class="live-primary" :disabled="busy" @keydown="activateButton" @click="submitCase">保存病例</button>
         <button role="button" tabindex="0" class="live-secondary" @keydown="activateButton" @click="confirmLeave">取消</button>
       </view>
     </view>
     <view v-else class="live-card">
-      <text v-if="actionError" class="live-error" role="alert">{{ actionError }}</text>
-      <text v-if="listError" class="live-error" role="alert">{{ listError }}</text>
-      <text v-if="loading" class="live-muted" role="status">正在读取病例…</text>
+      <text v-if="actionError" class="live-error" role="alert" aria-live="assertive">{{ actionError }}</text>
+      <text v-if="listError" class="live-error" role="alert" aria-live="assertive">{{ listError }}</text>
+      <text v-if="loading" class="live-muted" role="status" aria-live="polite">正在读取病例…</text>
       <text v-else-if="!records.length && !listError" class="live-muted">暂无病例。</text>
       <view v-for="item in records" :key="item.id" class="live-list-row">
         <view class="live-row">

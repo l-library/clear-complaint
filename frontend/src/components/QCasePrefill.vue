@@ -8,7 +8,7 @@
       <textarea id="case-prefill-text" ref="textArea" v-model="recordText" class="live-textarea case-prefill-text" :maxlength="-1" :disabled="submitting" placeholder="粘贴病历原文，或选择 TXT 文件" />
       <text v-if="overflow" class="live-muted live-error">已超出 5000 字</text>
       <text v-else class="live-muted">{{ codePoints }} / 5000 字</text>
-      <text v-if="message" class="live-error" role="alert">{{ message }}</text>
+      <text v-if="message" class="live-error" role="alert" aria-live="assertive">{{ message }}</text>
       <view class="live-actions">
         <button role="button" tabindex="0" class="live-secondary" :disabled="submitting" @keydown="activateButton" @click="chooseTxt">选择 TXT 文件</button>
         <button role="button" tabindex="0" class="live-primary" :disabled="submitting || overflow" @keydown="activateButton" @click="recognize">{{ submitting ? '识别中…' : '识别' }}</button>

@@ -67,14 +67,14 @@
 - Node 26 + pnpm 12。pnpm 12 只从 `frontend/pnpm-workspace.yaml` 读设置，不再读 `.npmrc`。其中两项都不能删：`allowBuilds` 放行依赖的 postinstall（否则 `pnpm install` 报 `ERR_PNPM_IGNORED_BUILDS`），`nodeLinker: hoisted` 换成扁平 node_modules（isolated 布局下 uni-app 的 rollup 解析不到 pinia 的传递依赖，`pnpm build:h5` 会失败）。
 - Docker 与 Docker Compose，Postgres 只跑在容器里。Docker daemon 必须已经启动（`docker info` 能通），否则 compose 命令会直接失败。
 - 应用进程不进容器：后端用 uvicorn，前端用 Vite dev server。理由见第 8 节。
-- `start-local.ps1` 是 Windows 专用的一键启动脚本，命令见下表。它需要 `backend/.env`，保留现有数据库数据，H5 起在 5175（不是 `pnpm dev:h5` 的 5173），日志写到被 Git 忽略的 `.tools/runtime/`，不会停止不是它启动的进程。
+- `start-local.ps1` 是 Windows 专用的一键启动脚本，命令见下表。它需要 `backend/.env`，保留现有数据库数据，Postgres 起来之后、启动后端之前先跑 `uv run alembic upgrade head`（本地首次启动会先迁移，迁移失败脚本直接停下，不会带着旧 schema 起后端），H5 起在 5175（不是 `pnpm dev:h5` 的 5173），日志写到被 Git 忽略的 `.tools/runtime/`，不会停止不是它启动的进程。
 
 | 命令 | 作用 |
 | --- | --- |
 | `docker compose up -d` | 启动 Postgres（5432），数据在命名卷 `clear-complaint-db-data` |
 | `docker compose logs -f db` | 看数据库日志 |
 | `docker compose down` / `down -v` | 停止，后者连数据一起删 |
-| `./start-local.ps1` | 仅 Windows：启动 Docker、Postgres、后端与 H5 开发服务器（5175） |
+| `./start-local.ps1` | 仅 Windows：先 `alembic upgrade head`，再启动 Docker、Postgres、后端与 H5 开发服务器（5175） |
 | `cd backend && uv sync` | 安装依赖并准备虚拟环境 |
 | `cd backend && uv run uvicorn app.main:app --reload` | 启动后端，8000，接口前缀 `/api` |
 | `cd backend && uv run pytest` | 后端测试（需要 docker 里的 Postgres） |

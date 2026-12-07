@@ -72,6 +72,13 @@ try {
     throw "Postgres did not start. See $runtimeDirectory/docker.err.log"
   }
 
+  Write-Host 'Applying database migrations...'
+  Push-Location (Join-Path $projectRoot 'backend')
+  try { & $uvPath run alembic upgrade head } finally { Pop-Location }
+  if ($LASTEXITCODE -ne 0) {
+    throw "Database migration failed (alembic upgrade head exited $LASTEXITCODE). No service was started with the old schema."
+  }
+
   if (-not (Test-LocalHttp 'http://127.0.0.1:8000/api/health' $true)) {
     Assert-PortAvailable 8000
     Write-Host 'Starting backend...'

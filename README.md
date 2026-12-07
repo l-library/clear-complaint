@@ -43,7 +43,7 @@
 
 需要 uv、Node + pnpm、Docker。
 
-Windows 本机已有依赖和 `backend/.env` 时，可在项目根目录运行 `./start-local.ps1`。脚本保留现有数据库数据，检查并启动 Docker、Postgres、后端及 H5 开发服务，检查就绪后输出 `http://127.0.0.1:5175/`。日志位于被 Git 忽略的 `.tools/runtime/`；电脑重启或注销后需要重新启动应用服务。
+Windows 本机已有依赖和 `backend/.env` 时，可在项目根目录运行 `./start-local.ps1`。脚本保留现有数据库数据，启动 Docker 与 Postgres 后先在 `backend/` 下执行 `uv run alembic upgrade head`（本地首次启动会先迁移，迁移失败直接停下、不会带着旧 schema 起后端），再启动后端及 H5 开发服务，检查就绪后输出 `http://127.0.0.1:5175/`。日志位于被 Git 忽略的 `.tools/runtime/`；电脑重启或注销后需要重新启动应用服务。
 
 ```bash
 docker compose up -d                          # Postgres，端口 5432

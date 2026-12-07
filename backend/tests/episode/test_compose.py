@@ -4,6 +4,12 @@ v1 的预提取与追问模板已随 request.v2 退役（理解归工作流）�
 这里只覆盖新增的出口文案与受控取值。
 """
 
+from datetime import date, datetime
+
+import pytest
+
+from app.account.models import Profile
+from app.common.clock import SHANGHAI
 from app.episode import compose
 
 
@@ -64,3 +70,14 @@ def test_supplement_failed_notice_is_a_boundary_statement() -> None:
         assert label not in compose.SUPPLEMENT_FAILED_NOTICE
     assert "全科医学科" not in compose.SUPPLEMENT_FAILED_NOTICE
     assert "再补充" in compose.SUPPLEMENT_FAILED_NOTICE
+
+
+def test_profile_snapshot_age_uses_project_timezone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """上海生日当天 00:30 已经长一岁：同一时刻 UTC 还在前一天，不能用服务器本地时区。"""
+    moment = datetime(2027, 6, 12, 0, 30, tzinfo=SHANGHAI)
+    monkeypatch.setattr(compose, "now_shanghai", lambda: moment)
+    profile = Profile(birth_date=date(1990, 6, 12), sex="male", conditions=None, allergies=None)
+
+    snapshot = compose.map_profile_snapshot(profile)
+
+    assert snapshot["age"] == 37

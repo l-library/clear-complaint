@@ -12,7 +12,7 @@ import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from functools import partial
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -3574,3 +3574,15 @@ def test_detail_turns_empty_without_ledger(
 
     detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
     assert detail["turns"] == []
+
+
+def test_observation_device_days_start_on_shanghai_day(
+    run_db: Callable[[Callable[[AsyncSession], Awaitable[Any]]], Any],
+) -> None:
+    """设备日按上海切日：UTC 16:30 已是上海次日 00:30，日键必须跟着上海走。"""
+    moment = datetime(2026, 12, 31, 16, 30, tzinfo=ZoneInfo("UTC"))
+    block = run_db(partial(episode_service._triage_observations, user_id=1, now=moment))
+
+    assert block is not None
+    device = cast(dict[str, Any], block["device"])
+    assert [day["date"] for day in device["days"]][:2] == ["2027-01-01", "2026-12-31"]

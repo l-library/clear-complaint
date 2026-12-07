@@ -14,16 +14,16 @@
         <button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="$emit('openArchive')">查看问诊记录</button>
       </view>
     </view>
-    <view v-if="workspace.safety" class="live-card crisis-card" role="alert">
+    <view v-if="workspace.safety" class="live-card crisis-card" role="alert" aria-live="assertive">
       <text class="live-subtitle">这里有一份想对你说的</text>
       <text v-for="(line, index) in workspace.safety.copy" :key="index" class="crisis-line">{{ line }}</text>
     </view>
-    <view v-if="workspace.waitingForDetail && !workspace.streamActive" class="live-card" role="status">
+    <view v-if="workspace.waitingForDetail && !workspace.streamActive" class="live-card" role="status" aria-live="polite">
       <text class="live-subtitle">问诊状态待确认</text>
       <text class="live-muted">还未确认本轮是否完成。可以查看最新状态；仍在处理中时，稍后再试。</text>
       <view class="live-actions"><button role="button" tabindex="0" @keydown="activateButton" class="live-secondary" :disabled="workspace.pending" @click="workspace.checkConversation">查看最新状态</button></view>
     </view>
-    <view v-if="workspace.failed || workspace.canRetryCreate" class="live-card" role="status">
+    <view v-if="workspace.failed || workspace.canRetryCreate" class="live-card" role="status" aria-live="polite">
       <text class="live-subtitle">{{ workspace.failed ? '本轮问诊未能完成' : '未能确认问诊是否已创建' }}</text>
       <text v-if="workspace.failed && workspace.recentFailedTurn" class="live-preserve">最近提交：{{ workspace.recentFailedTurn.text }}</text>
       <text class="live-muted">{{ workspace.failed ? '可以沿用这次问诊的已提交内容重试，也可以修改完整主诉并新建问诊。' : '可以重试同一份描述，也可以修改完整主诉并新建问诊。' }}</text>
@@ -41,18 +41,18 @@
       <text class="question-text">{{ workspace.pendingQuestion.text }}</text>
       <input id="clarify-answer" v-model="workspace.answerText" class="live-input" :maxlength="-1" :disabled="workspace.pending" placeholder="一句话说说就好，可以顺带提到别的感受" @keydown="answerKeydown" />
       <text class="live-muted" :aria-label="`已输入 ${answerLength} 字，上限 ${CONSULTATION_TEXT_LIMIT} 字`">{{ answerLength }} / {{ CONSULTATION_TEXT_LIMIT }}</text>
-      <text v-if="answerTooLong || workspace.error" class="live-error" role="alert">{{ answerTooLong ? CONSULTATION_TOO_LONG : workspace.error }}</text>
+      <text v-if="answerTooLong || workspace.error" class="live-error" role="alert" aria-live="assertive">{{ answerTooLong ? CONSULTATION_TOO_LONG : workspace.error }}</text>
       <view class="live-actions">
         <button role="button" tabindex="0" @keydown="activateButton" class="live-primary" :disabled="answerDisabled" @click="sendAnswer">提交回答</button>
         <button role="button" tabindex="0" @keydown="activateButton" class="live-secondary" :disabled="workspace.pending" @click="workspace.submitAnswer('unknown')">不知道</button>
         <button v-if="workspace.pendingQuestion.can_skip" role="button" tabindex="0" @keydown="activateButton" class="live-secondary" :disabled="workspace.pending" @click="workspace.submitAnswer('skip')">跳过此问</button>
       </view>
     </view>
-    <view v-if="workspace.notice?.kind === 'supplement_failed'" class="live-card" role="status">
+    <view v-if="workspace.notice?.kind === 'supplement_failed'" class="live-card" role="status" aria-live="polite">
       <text class="live-preserve">{{ workspace.notice.text }}</text>
     </view>
     <!-- 契约 #5：修订成功下发 result_updated 瞬态提示；不重开历史、只属于本轮补充 -->
-    <view v-if="workspace.notice?.kind === 'result_updated'" class="live-card" role="status">
+    <view v-if="workspace.notice?.kind === 'result_updated'" class="live-card" role="status" aria-live="polite">
       <text class="live-subtitle">建议已更新</text>
       <text class="live-preserve">{{ workspace.notice.text }}</text>
     </view>
@@ -63,7 +63,7 @@
       <view class="live-row"><text class="live-subtitle">就医建议</text><text class="triage-badge" :class="{ emergency: workspace.result.triage === 'emergency' }">{{ workspace.result.triage_label }}</text></view>
       <text class="urgency">{{ workspace.result.urgency_note }}</text>
       <view class="result-section"><text class="live-label">建议科室</text><text>{{ workspace.result.department_primary }}<text v-if="workspace.result.department_secondary"> / {{ workspace.result.department_secondary }}</text></text></view>
-      <view class="result-section"><text class="live-label">可能相关情况与依据</text><template v-if="workspace.result.conditions.length"><view v-for="condition in workspace.result.conditions" :key="condition.name" class="condition"><text>{{ condition.name }}</text><view v-for="(evidence, index) in condition.evidence" :key="index" class="evidence"><text class="live-preserve">{{ evidence.quote }}</text><text class="live-muted">{{ evidence.doc_title }}</text></view></view></template><text v-else-if="workspace.notice?.kind === 'out_of_coverage'" class="live-notice" role="status">{{ workspace.notice.text }}</text></view>
+      <view class="result-section"><text class="live-label">可能相关情况与依据</text><template v-if="workspace.result.conditions.length"><view v-for="condition in workspace.result.conditions" :key="condition.name" class="condition"><text>{{ condition.name }}</text><view v-for="(evidence, index) in condition.evidence" :key="index" class="evidence"><text class="live-preserve">{{ evidence.quote }}</text><text class="live-muted">{{ evidence.doc_title }}</text></view></view></template><text v-else-if="workspace.notice?.kind === 'out_of_coverage'" class="live-notice" role="status" aria-live="polite">{{ workspace.notice.text }}</text></view>
       <view v-for="section in prepSections" :key="section.key" class="result-section"><text class="live-label">{{ section.title }}</text><text v-for="(item, index) in workspace.result.prep[section.key]" :key="index" class="prep-item">{{ item }}</text></view>
     </view>
     <view v-if="workspace.notice && workspace.notice.kind === 'not_understood' && !workspace.result" class="live-card">

@@ -343,6 +343,10 @@ async def fetch_export(session: AsyncSession, token: str) -> Path:
     row = await session.scalar(select(ExportToken).where(ExportToken.token == token))
     if row is None or row.used_at is not None or row.expires_at < now_shanghai():
         raise BizException(ErrorCode.NOT_FOUND)
+    path = _export_dir() / f"{token}.zip"
+    if not path.exists():
+        # 先取文件再核销：文件丢了还把令牌烧掉，用户既拿不到包也用不了令牌
+        raise BizException(ErrorCode.NOT_FOUND)
     claimed = await session.execute(
         update(ExportToken)
         .where(ExportToken.token == token, ExportToken.used_at.is_(None))
@@ -353,9 +357,6 @@ async def fetch_export(session: AsyncSession, token: str) -> Path:
         # 并发下载：先到先得
         raise BizException(ErrorCode.NOT_FOUND)
     await session.commit()
-    path = _export_dir() / f"{token}.zip"
-    if not path.exists():
-        raise BizException(ErrorCode.NOT_FOUND)
     return path
 
 

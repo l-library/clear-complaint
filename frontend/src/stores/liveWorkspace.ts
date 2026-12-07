@@ -67,6 +67,13 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   // 当前 error 是否只是这一次输入的提示；请求失败的错误不记进来，重试还要靠它。
   let inputNotice = ''
   const saved = computed(() => Boolean(detail.value?.episode.saved_at))
+  // 读屏播报：常驻 live region 的文本，优先级 阶段 > 通知 > 保存完成。
+  // 流式正文自己不播报，只播报节点性变化，避免逐字轰炸。
+  const announcement = computed(() => {
+    if (stage.value) return stage.value
+    if (notice.value?.text) return notice.value.text
+    return saved.value ? '已保存至健康档案' : ''
+  })
   const reminderCreated = computed(() => Boolean(detail.value?.reminder_created))
   const result = computed(() => detail.value?.result ?? null)
   const failed = computed(() => detail.value?.episode.status === 'failed' && !needsDetail.value)
@@ -432,7 +439,7 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   watch(draft, clearInputNotice)
   watch(answerText, clearInputNotice)
   return { auth, screen, activeTab, draft, messages, pending, error, stage, patientProfile, detail, result, episodeId,
-    pendingQuestion, answerText, safety, narrative, notice, noConclusionText, streamActive, failed, waitingForDetail, canRetryCreate, recentFailedTurn, editingReplacement, replacementDraft, saved, reminderCreated, profile, activeConversation, recentConversations, history, historyTotal, historyPage,
+    pendingQuestion, answerText, safety, narrative, notice, noConclusionText, announcement, streamActive, failed, waitingForDetail, canRetryCreate, recentFailedTurn, editingReplacement, replacementDraft, saved, reminderCreated, profile, activeConversation, recentConversations, history, historyTotal, historyPage,
     accountOpen, initialized, readyToSend, selectedPlanTab, closeAccount,
     followUpReminder, followUpAnswers, followUpNote, followUpResponse, startFollowUp, submitFollowUp,
     initialize, loadHistory, openWorkspace, newConversation, openConversation, sendMessage, submitAnswer, retry, checkConversation, editReplacement, cancelReplacement, sendReplacement, reset }
