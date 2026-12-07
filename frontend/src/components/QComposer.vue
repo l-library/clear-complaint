@@ -18,7 +18,7 @@
       />
       <view class="composer-bottom">
         <view class="composer-controls">
-          <button v-if="openArchive" role="button" tabindex="0" @keydown="activateButton" class="utility-button" aria-label="查看健康档案" @click="$emit('openArchive')"><QIcon name="file" /></button>
+          <button v-if="carryCasesAvailable" role="switch" tabindex="0" class="case-pill" :class="{ 'case-pill-on': carryCases }" :aria-checked="carryCases ? 'true' : 'false'" aria-label="携带我的病例数据" @keydown="activateButton" @click="$emit('toggleCarryCases')"><QIcon name="file" /><text>病例数据</text></button>
         </view>
         <text v-if="consultation" class="input-count" :class="{ 'input-error': tooLong }" :aria-label="`已输入 ${length} 字，上限 ${CONSULTATION_TEXT_LIMIT} 字`">{{ length }} / {{ CONSULTATION_TEXT_LIMIT }}</text>
         <button role="button" tabindex="0" @keydown="activateButton" class="send-button" :class="{ 'send-round': compact }" :disabled="sendDisabled" :aria-label="pending ? '正在整理' : sendLabel || '发送消息'" @click="send">
@@ -37,22 +37,23 @@ import { computed, nextTick, ref } from 'vue'
 import { CONSULTATION_TEXT_LIMIT, CONSULTATION_TOO_LONG, consultationTextLength } from '@/stores/consultationText'
 import QIcon from '@/components/QIcon.vue'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   modelValue: string
   label?: string
   placeholder?: string
   contextLabel?: string
   compact?: boolean
   consultation?: boolean
-  openArchive?: boolean
+  carryCases?: boolean
+  carryCasesAvailable?: boolean
   sendLabel?: string
   pending?: boolean
   error?: string
-}>()
+}>(), { carryCases: false, carryCasesAvailable: false })
 const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void
   (e: 'send'): void
-  (e: 'openArchive'): void
+  (e: 'toggleCarryCases'): void
 }>()
 const focused = ref(false)
 const length = computed(() => consultationTextLength(props.modelValue))
@@ -96,9 +97,15 @@ defineExpose({ focus })
 .composer-bottom { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; gap: 12px; margin-top: max(9px, calc(12 * var(--u, 1px))); }
 .input-count { margin-left: auto; color: #676762; font-size: 13px; white-space: nowrap; }
 .composer-controls { display: flex; align-items: center; gap: max(10px, calc(18 * var(--u, 1px))); }
-.utility-button { display: flex; align-items: center; justify-content: center; width: max(28px, calc(46 * var(--u, 1px))); height: max(28px, calc(46 * var(--u, 1px))); padding: 0; margin: 0; border: 1px solid #ededE8; border-radius: 50%; background: #fff; }
-.utility-button .q-icon { width: max(21px, calc(28 * var(--u, 1px))); height: max(21px, calc(28 * var(--u, 1px))); }
-.utility-button:hover { background: #f5f5f0; }
+/* 静默态的文字用 #5c5c5a（白底 6.70:1），--muted #767674 只有 4.48:1，够不到 AA；图标靠 0.72 透明度叠出同一个灰 */
+.case-pill { display: inline-flex; align-items: center; gap: max(6px, calc(9 * var(--u, 1px))); height: max(32px, calc(42 * var(--u, 1px))); margin: 0; padding: 0 max(12px, calc(16 * var(--u, 1px))); border: 1px solid var(--line, #e4e4df); border-radius: 999px; background: var(--surface, #fff); color: #5c5c5a; font-size: clamp(12px, calc(18 * var(--u, 1px)), 16px); line-height: 1; transition: background-color .18s, border-color .18s, color .18s; }
+.case-pill .q-icon { width: max(16px, calc(21 * var(--u, 1px))); height: max(16px, calc(21 * var(--u, 1px))); opacity: .72; }
+.case-pill:hover { border-color: #c9c9c3; }
+.case-pill:focus { outline: none; }
+.case-pill:focus-visible { outline: 2px solid var(--accent, #2463eb); outline-offset: 2px; }
+/* 高亮态整体反白：实心 accent 底 + 白字 + 图标反白，和白底静默态一眼能分开 */
+.case-pill-on, .case-pill-on:hover { border-color: var(--accent, #2463eb); background: var(--accent, #2463eb); color: #fff; }
+.case-pill-on .q-icon { opacity: 1; filter: brightness(0) invert(1); }
 .send-button { display: flex; align-items: center; justify-content: center; gap: max(9px, calc(12 * var(--u, 1px))); width: max(135px, calc(205 * var(--u, 1px))); height: max(44px, calc(66 * var(--u, 1px))); padding: 0 16px; margin: 0; border-radius: 50px; background: #2463eb; color: #fff; font-size: clamp(14px, calc(22 * var(--u, 1px)), 26px); font-weight: 600; line-height: 1.4; box-shadow: 0 4px 8px #2463eb30; transition: background-color .18s, box-shadow .18s, transform .16s; }
 .send-button:active { transform: scale(.94); }
 .send-button .q-icon { width: max(18px, calc(24 * var(--u, 1px))); height: max(18px, calc(24 * var(--u, 1px))); filter: brightness(0) invert(1); }
@@ -107,6 +114,6 @@ defineExpose({ focus })
 .send-button[disabled] .q-icon { filter: none; opacity: .45; }
 .send-round { width: max(28px, calc(48 * var(--u, 1px))); height: max(28px, calc(48 * var(--u, 1px))); padding: 0; border-radius: 50%; }
 .input-error { display: block; color: #ad4035; font-size: 13px; margin-top: 10px; line-height: 1.6; }
-@media (pointer: coarse) { .utility-button, .send-round { width: 44px; height: 44px; } }
-@media (max-width: 600px) { .composer { padding: 17px 16px 14px; } .message-input { font-size: 16px; } .composer-label { margin-bottom: -12px; } .utility-button, .send-round { width: 44px; height: 44px; } }
+@media (pointer: coarse) { .case-pill { height: 44px; } .send-round { width: 44px; height: 44px; } }
+@media (max-width: 600px) { .composer { padding: 17px 16px 14px; } .message-input { font-size: 16px; } .composer-label { margin-bottom: -12px; } .case-pill { height: 44px; } .send-round { width: 44px; height: 44px; } }
 </style>

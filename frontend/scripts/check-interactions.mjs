@@ -42,13 +42,16 @@ function loader(overrides = {}, globals = {}) {
   return load
 }
 
-async function renderComponent(name, props = {}, overrides = {}) {
+function compileComponent(name, overrides = {}) {
   const descriptor = parse(readFileSync(new URL(`components/${name}.vue`, src), 'utf8')).descriptor
   const script = compileScript(descriptor, { id: 'live-render-test', inlineTemplate: true, templateOptions: { compilerOptions: { isCustomElement: (tag) => /^[a-z]/.test(tag) } } }).content
   const compiled = ts.transpileModule(h5(script), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText
   const result = {}
   vm.runInNewContext(compiled, { exports: result, require: loader({ '@/components/QIcon.vue': { default: { render: () => null } }, ...overrides }), Date })
-  const app = vue.createSSRApp(result.default, props)
+  return result.default
+}
+async function renderComponent(name, props = {}, overrides = {}) {
+  const app = vue.createSSRApp(compileComponent(name, overrides), props)
   for (const tag of ['picker', 'checkbox', 'checkbox-group', 'scroll-view']) app.component(tag, { setup: (_, { slots }) => () => vue.h(tag, slots.default?.()) })
   return require('@vue/server-renderer').renderToString(app)
 }
@@ -939,13 +942,18 @@ assert.doesNotMatch(storeSource, /这次没能核验出/, 'The frontend must not
 const workspaceSource = h5(readFileSync(new URL('components/QWorkspace.vue', src), 'utf8'))
 assert.match(workspaceSource, /已保存至健康档案，并按建议安排了提醒。/)
 assert.match(workspaceSource, /问诊完成，已保存至健康档案。/)
-// N1c：composer 档案入口说「档案」不说「添加」；compact 态不再有幽灵隐私按钮；免责合并后身份声明只剩结果卡一条
+// composer 左下只剩携带病例的胶囊：图标+「病例数据」，开关语义靠 aria 与高亮，外加一句说明都没有
 const composerSource = h5(readFileSync(new URL('components/QComposer.vue', src), 'utf8'))
 assert.doesNotMatch(composerSource, /name="plus"/, 'The composer may not reuse the new-consultation plus icon')
-assert.match(composerSource, /aria-label="查看健康档案"/, 'The composer affordance must read as archive navigation, not adding')
+assert.match(composerSource, /role="switch"/, 'The carry pill is a switch for assistive technology')
+assert.match(composerSource, /:aria-checked="carryCases \? 'true' : 'false'"/, 'The pill reports whether cases are carried')
+assert.match(composerSource, /aria-label="携带我的病例数据"/, 'The pill is named for the screen reader; its visible copy stays short')
+assert.match(composerSource, /<text>病例数据<\/text>/, 'The pill carries the short visible label')
 assert.doesNotMatch(composerSource, /privacy-button|showPrivacy|anonymous/, 'The ghost privacy button is gone: privacy lives on the account panel and policy pages')
-const compactComposer = await renderComponent('QComposer', { modelValue: '', compact: true, openArchive: true })
-assert.match(compactComposer, /aria-label="查看健康档案"/)
+const compactComposer = await renderComponent('QComposer', { modelValue: '', compact: true, carryCases: true, carryCasesAvailable: true })
+assert.match(compactComposer, /aria-checked="true"/, 'A carrying composer renders the pill in its checked state')
+assert.match(compactComposer, /病例数据/, 'The compact composer shows the pill label')
+assert.doesNotMatch(compactComposer, /最近 12 个月|最多 5 份/, 'The pill carries no explanatory copy')
 assert.doesNotMatch(compactComposer, /隐私/, 'The compact composer must not carry a mute privacy button')
 assert.doesNotMatch(compactComposer, /aria-label="添加健康资料"/, 'The old upload-residue label must be gone')
 const landingComposer = await renderComponent('QComposer', { modelValue: '' })
@@ -1438,7 +1446,7 @@ assert.equal(control.clicks, 2)
 // —— 失败恢复与输入防丢失 ——
 // 上限按码点算：500 个 emoji（1000 个 UTF-16 单元）可以发，501 个一个请求都不发、原文留在输入框
 const emoji = (count) => '😀'.repeat(count)
-const boundaryComposerHtml = (value) => renderComponent('QComposer', { modelValue: value, consultation: true, openArchive: true })
+const boundaryComposerHtml = (value) => renderComponent('QComposer', { modelValue: value, consultation: true })
 const composer500 = await boundaryComposerHtml(emoji(500))
 assert.match(composer500, /500 \/ 500/, 'The counter counts code points, not UTF-16 units')
 assert.doesNotMatch(composer500, /请将内容缩短到/, '500 code points are allowed')
@@ -1784,7 +1792,7 @@ for (const view of ['QLiveArchive', 'QLivePlans', 'QDailyReport']) {
 }
 assert.match(h5(readFileSync(new URL('pages/privacy/index.vue', src), 'utf8')), /class="live-title" role="heading" aria-level="1"/, 'The policy page marks its title as a level-one heading')
 const shellStubs = {}
-for (const name of ['QIcon', 'QBrandMark', 'QComposer', 'QCaseSwitch', 'QHealthArchive', 'QHealthPlans', 'QDailyReport', 'QAccountPanel', 'QEpisodeReview', 'QSystemEvaluation', 'QConsultationFlow', 'QMessageTransition']) shellStubs[`@/components/${name}.vue`] = { default: { render: () => null } }
+for (const name of ['QIcon', 'QBrandMark', 'QComposer', 'QHealthArchive', 'QHealthPlans', 'QDailyReport', 'QAccountPanel', 'QEpisodeReview', 'QSystemEvaluation', 'QConsultationFlow', 'QMessageTransition']) shellStubs[`@/components/${name}.vue`] = { default: { render: () => null } }
 const shellView = (patch) => vue.reactive({ screen: 'landing', activeTab: 'chat', auth: { isLoggedIn: false, user: null }, draft: '', messages: [], pending: false, error: '', saved: false, activeConversation: null, recentConversations: [], accountOpen: false, stage: '', result: null, detail: null, followUpReminder: null, noConclusionText: '', announcement: '', streamActive: false, carryCases: true, caseReceipt: [], ...patch })
 const renderShell = (patch) => renderComponent('QWorkspace', {}, { ...shellStubs, pinia: { ...pinia, storeToRefs: vue.toRefs }, '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => shellView(patch) } })
 const landingGuest = await renderShell({ screen: 'landing' })
@@ -1839,19 +1847,54 @@ assert.match(accountSource, /<label id="account-phone-label" class="live-label" 
 assert.match(accountSource, /<label id="account-password-label" class="live-label password-label" for="account-password">密码<\/label>/, 'The password label carries the id the control will point at')
 assert.match(accountSource, /setAttribute\('aria-labelledby', `\$\{wrapper\.id\}-label`\)/, 'H5 injects the label name onto the inner control')
 
-// ---- 携带病例开关（issue #108）：默认开，开=省略 case_ids 让后端自动取，关=空列表明确不带 ----
-const caseSwitchSource = h5(readFileSync(new URL('components/QCaseSwitch.vue', src), 'utf8'))
-assert.match(caseSwitchSource, /@keydown="activateButton"/, 'The carry switch is keyboard reachable')
-const caseSwitchOn = await renderComponent('QCaseSwitch', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => vue.reactive({ carryCasesAvailable: true, carryCases: true, toggleCarryCases() {} }) } })
-assert.match(caseSwitchOn, /携带我的病例数据/, 'The switch says what it carries')
-assert.match(caseSwitchOn, /最近 12 个月、最多 5 份/, 'The switch states how much it carries')
-assert.match(caseSwitchOn, /role="switch"[^>]*aria-checked="true"/, 'A switched-on carry is announced as checked')
-assert.match(caseSwitchOn, /aria-labelledby="case-carry-label"/, 'The switch takes its name from the visible label')
-assert.match(await renderComponent('QCaseSwitch', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => vue.reactive({ carryCasesAvailable: true, carryCases: false, toggleCarryCases() {} }) } }), /aria-checked="false"/, 'Switching carry off is announced as unchecked')
-// 后端没开启携带能力：整块不渲染，不摆一个开着却什么都不带的开关
-const caseSwitchHidden = await renderComponent('QCaseSwitch', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => vue.reactive({ carryCasesAvailable: false, carryCases: true, toggleCarryCases() {} }) } })
-assert.doesNotMatch(caseSwitchHidden, /携带我的病例数据/, 'An unavailable deployment renders no carry switch at all')
-assert.doesNotMatch(caseSwitchHidden, /role="switch"/, 'No switch control is left behind without the capability')
+// ---- 携带病例胶囊（issue #108）：默认开，开=省略 case_ids 让后端自动取，关=空列表明确不带 ----
+// 原先独立的开关组件已并进 composer；源码里不能再有它的任何引用
+const componentFiles = readdirSync(new URL('components/', src)).filter((name) => name.endsWith('.vue'))
+assert.ok(!componentFiles.includes('QCaseSwitch.vue'), 'The standalone carry switch component is deleted')
+for (const file of componentFiles) assert.doesNotMatch(h5(readFileSync(new URL(`components/${file}`, src), 'utf8')), /QCaseSwitch|case-switch/, `${file} still references the deleted carry switch`)
+assert.match(workspaceSource, /const carryPillVisible = computed\(\(\) => store\.carryCasesAvailable && \(!store\.episodeId \|\| store\.editingReplacement\)\)/, 'The pill shows only before the episode exists, or while a replacement complaint is being written')
+assert.match(workspaceSource, /:carry-cases-available="carryPillVisible"/, 'The workspace composers gate the pill on that condition')
+assert.doesNotMatch(workspaceSource, /:carry-cases-available="store\.carryCasesAvailable"/, 'No workspace composer renders the pill off the raw availability flag')
+const consultationFlowSource = h5(readFileSync(new URL('components/QConsultationFlow.vue', src), 'utf8'))
+assert.match(consultationFlowSource, /:carry-cases="workspace\.carryCases"[^>]*:carry-cases-available="workspace\.carryCasesAvailable"[^>]*@toggle-carry-cases="workspace\.toggleCarryCases"/, 'The replacement composer always offers the pill')
+assert.doesNotMatch(workspaceChat, /携带我的健康档案|携带我的病例数据/, 'The composed chat page keeps no old carry copy of its own')
+// 后端没开启携带能力：胶囊根本不渲染，不摆一个开着却什么都不带的控件
+const casePillHidden = await renderComponent('QComposer', { modelValue: '', carryCasesAvailable: false, carryCases: true })
+assert.doesNotMatch(casePillHidden, /病例数据/, 'An unavailable deployment renders no carry pill at all')
+assert.doesNotMatch(casePillHidden, /role="switch"/, 'No carry control is left behind without the capability')
+// 可用且开着：读屏听到 checked，视觉靠高亮类名
+const casePillOn = await renderComponent('QComposer', { modelValue: '', carryCasesAvailable: true, carryCases: true })
+assert.match(casePillOn, /role="switch"[^>]*aria-checked="true"/, 'A carrying pill is announced as checked')
+assert.match(casePillOn, /case-pill-on/, 'Carrying is visually highlighted')
+assert.match(casePillOn, /aria-label="携带我的病例数据"/, 'The pill keeps the full switch name for assistive technology')
+// 可用但关着：仅剩下白底静默态
+const casePillOff = await renderComponent('QComposer', { modelValue: '', carryCasesAvailable: true, carryCases: false })
+assert.match(casePillOff, /role="switch"[^>]*aria-checked="false"/, 'Turning carry off is announced as unchecked')
+assert.doesNotMatch(casePillOff, /case-pill-on/, 'The unchecked pill drops the highlight class')
+// 已建出问诊的对话里胶囊不渲染：那里 toggleCarryCases 只翻 ref，改不了这一次问诊
+const realComposer = { default: compileComponent('QComposer') }
+const renderChatShell = (patch) => renderComponent('QWorkspace', {}, {
+  ...shellStubs,
+  '@/components/QComposer.vue': realComposer,
+  pinia: { ...pinia, storeToRefs: vue.toRefs },
+  '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => shellView(patch) },
+})
+const chatBeforeEpisode = await renderChatShell({ screen: 'workspace', activeTab: 'chat', auth: { isLoggedIn: true, user: { id: 1 } }, carryCasesAvailable: true })
+assert.match(chatBeforeEpisode, /case-pill/, 'A chat without an episode yet offers the pill')
+const chatAfterEpisode = await renderChatShell({ screen: 'workspace', activeTab: 'chat', auth: { isLoggedIn: true, user: { id: 1 } }, carryCasesAvailable: true, episodeId: 501, messages: [{ id: 1, role: 'user', content: 'SYNTHETIC COMPLAINT' }] })
+assert.match(chatAfterEpisode, /conversation-composer[\s\S]*composer-wrap/, 'The existing conversation still renders its reply composer')
+assert.doesNotMatch(chatAfterEpisode, /case-pill/, 'An existing conversation hides the pill')
+const replacementFlow = await renderComponent('QConsultationFlow', {}, {
+  '@/components/QComposer.vue': realComposer,
+  '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => shellView({ editingReplacement: true, carryCases: true, carryCasesAvailable: true, replacementDraft: '' }) },
+})
+assert.match(replacementFlow, /case-pill/, 'Writing a replacement complaint offers the pill again')
+// 落地页是很多人的第一次输入：同样给胶囊，否则默认携带就成了替用户做的决定
+assert.match(workspaceSource, /class="landing-composer"[\s\S]{0,400}?:carry-cases-available="carryPillVisible"/, 'The landing composer gates the pill on the same condition')
+const landingCarry = await renderChatShell({ screen: 'landing', auth: { isLoggedIn: true, user: { id: 1 } }, carryCasesAvailable: true })
+assert.match(landingCarry, /class="landing-composer"[\s\S]*?case-pill/, 'The landing composer offers the pill')
+const landingNoCarry = await renderChatShell({ screen: 'landing', auth: { isLoggedIn: true, user: { id: 1 } }, carryCasesAvailable: false })
+assert.doesNotMatch(landingNoCarry, /case-pill/, 'The landing composer drops the pill when the deployment disables carrying')
 
 // 请求体：undefined 省略 case_ids，空数组是「明确不带」（docs/api.md 2.9）
 const streamedBodies = []
@@ -1967,4 +2010,4 @@ assert.match(privacySource, /问诊时可以开启“携带我的病例数据”
 assert.match(privacySource, /智能处理（包含开启“携带我的病例数据”时带上的病例）可能使用第三方工作流服务/, 'The third-party note covers the carried cases')
 assert.match(privacySource, /问诊智能处理（包含开启“携带我的病例数据”时带上的病例）使用第三方工作流服务/, 'The overview carries the same scope')
 
-console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion, supplement-failed and revision-updated cards, history turn replay, honest composer copy, code-point limits, failed-episode recovery, unrecorded answers, slow-stream late events, cleared-account rebuild, evidence sections and disclaimer page, draft-keeping login, archive filters and pagination, case forms and account isolation, case prefill merge and late-response isolation, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade, system evaluation toggle, landmarks, heading levels, the logged-out save hint, masked phone, keyboard-openable city, birthday and sex pickers, the type words on the trend rows, the one-time export notice and the mini-program copy path, the 90-day and archived-visit labels, the empty overview placeholder, the visible carry-case switch and its receipt words, the disclosed carry-case availability, the generic create-404 notice, and the always-on announcement region with its aria-busy transcript.')
+console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion, supplement-failed and revision-updated cards, history turn replay, honest composer copy, code-point limits, failed-episode recovery, unrecorded answers, slow-stream late events, cleared-account rebuild, evidence sections and disclaimer page, draft-keeping login, archive filters and pagination, case forms and account isolation, case prefill merge and late-response isolation, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade, system evaluation toggle, landmarks, heading levels, the logged-out save hint, masked phone, keyboard-openable city, birthday and sex pickers, the type words on the trend rows, the one-time export notice and the mini-program copy path, the 90-day and archived-visit labels, the empty overview placeholder, the carry-case pill in the composer and its receipt words, the disclosed carry-case availability, the generic create-404 notice, and the always-on announcement region with its aria-busy transcript.')
