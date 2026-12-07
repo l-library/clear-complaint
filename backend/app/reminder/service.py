@@ -73,22 +73,25 @@ FOLLOWUP_AFTER = timedelta(hours=48)
 
 
 def _recheck_due(created_at: datetime, recheck_date: str | None) -> datetime:
-    """recheck_date（yyyy-MM-dd）须落在 created_at + 3..14 天，缺省 +3 天。"""
+    """recheck_date（yyyy-MM-dd）须落在创建日（上海日）+ 3..14 天，缺省 +3 天。"""
+    # created_at 是 TIMESTAMPTZ，asyncpg 读出来是 UTC；日期口径必须按项目时区切，
+    # 否则 UTC 16:00 之后创建（上海次日凌晨）的提醒会早一天，与按日列表的上海切日不一致。
+    created_day = created_at.astimezone(SHANGHAI).date()
+    earliest = created_day + timedelta(days=RECHECK_EARLIEST_DAYS)
+    latest = created_day + timedelta(days=RECHECK_LATEST_DAYS)
     if recheck_date is None or recheck_date == "":
-        due_date = (created_at + timedelta(days=RECHECK_EARLIEST_DAYS)).date()
+        due_date = earliest
     else:
         try:
             due_date = date.fromisoformat(recheck_date)
         except ValueError:
             raise BizException(ErrorCode.INVALID_PARAM, "recheck_date 须为 yyyy-MM-dd") from None
-    earliest = (created_at + timedelta(days=RECHECK_EARLIEST_DAYS)).date()
-    latest = (created_at + timedelta(days=RECHECK_LATEST_DAYS)).date()
     if not earliest <= due_date <= latest:
         raise BizException(
             ErrorCode.INVALID_PARAM,
             f"recheck_date 须在 {earliest.isoformat()} 到 {latest.isoformat()} 之间",
         )
-    return datetime.combine(due_date, RECHECK_HOUR, tzinfo=now_shanghai().tzinfo)
+    return datetime.combine(due_date, RECHECK_HOUR, tzinfo=SHANGHAI)
 
 
 def _reschedule_due(raw: object) -> datetime | None:
