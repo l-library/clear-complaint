@@ -1,7 +1,7 @@
 """提醒域测试：按日列表、响应动作、随访八条规则与第二层、定时任务幂等。"""
 
 from collections.abc import Awaitable, Callable
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -184,6 +184,36 @@ def test_list_recheck_carries_source_excerpt(
 
     assert record["id"] == reminder_id
     assert record["source_excerpt"] == "流涕三天了"
+
+
+def test_recheck_due_uses_shanghai_day_for_late_utc_creation(
+    db_client: TestClient, user: dict[str, Any], run_db: RunDb
+) -> None:
+    """UTC 晚间创建（上海次日凌晨）时复查日按上海日 +3，且能按该日列出。
+
+    created_at 是 TIMESTAMPTZ，asyncpg 读出来是 UTC；直接取 UTC 日会早一天。
+    """
+    created_at = datetime(2026, 1, 1, 16, 30, tzinfo=UTC)  # 上海 2026-01-02 00:30
+    due_at = service._recheck_due(created_at, None)
+    assert due_at.date() == date(2026, 1, 5)
+    reminder_id = _insert(
+        run_db,
+        reminder_models.Reminder(
+            user_id=1,
+            episode_id=None,
+            kind=reminder_models.KIND_RECHECK,
+            status=reminder_models.STATUS_PENDING,
+            due_at=due_at,
+            title="门诊就诊提醒",
+            body="按问诊建议尽快就诊，带上问诊记录与正在服用的药物清单。",
+        ),
+    )
+
+    record = _recheck_listing(db_client, user, "2026-01-05")
+    assert record["id"] == reminder_id
+    assert record["due_at"] == "2026-01-05 09:00:00"
+    early = db_client.get("/api/reminders?date=2026-01-04", headers=_auth(user))
+    assert _body(early)["data"]["groups"]["recheck"] == []
 
 
 def test_list_medication_omits_source_excerpt(
