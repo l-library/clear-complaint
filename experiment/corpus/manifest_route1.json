@@ -1,0 +1,58 @@
+[
+  {
+    "source": "https://www.gov.cn/zhengce/zhengceku/2023-02/16/content_5741770.htm",
+    "slug": "govcn-儿童肺炎支原体肺炎诊疗指南-2023年版",
+    "title": "儿童肺炎支原体肺炎诊疗指南（2023年版）",
+    "sha256": "808130c60518605ddba9ed000fa9c91e76af0c3816858143c174a18b0e579c25",
+    "chars": 11954,
+    "status": "ok"
+  },
+  {
+    "source": "https://www.gov.cn/zhengce/zhengceku/2018-12/31/content_5435156.htm",
+    "slug": "govcn-手足口病诊疗指南-2018年版",
+    "title": "手足口病诊疗指南（2018年版）",
+    "sha256": "d494b602794a080c2651a3ed5793b9a039d1861c3d4ac1bc8f945904ad42934b",
+    "chars": 9087,
+    "status": "ok"
+  },
+  {
+    "source": "https://www.gov.cn/zhengce/zhengceku/202510/content_7043128.htm",
+    "slug": "govcn-基层医疗卫生机构高血压防治管理标准-WS-T-872-2025",
+    "title": "基层医疗卫生机构高血压防治管理标准（WS/T 872—2025）",
+    "sha256": "4c099a4a656b72d6524c7acd05359da10b4dd861def402b80acd94a307d410d6",
+    "chars": 6510,
+    "status": "ok"
+  },
+  {
+    "source": "http://www.zhongxian.gov.cn/bm/zxwsjkw/zwgk_34581/jczwgk_132534/wsjkly/fwzn/gwfw/202507/t20250711_14806974.html",
+    "slug": "govcn-国家基本公共卫生服务规范-第三版-节选",
+    "title": "国家基本公共卫生服务规范（第三版）节选（老年人、高血压、糖尿病、肺结核）",
+    "sha256": "0dc97442388eccaf0d1e8ff56ece73d16f53568e788e3c87635021a558e91eb5",
+    "chars": 15306,
+    "status": "ok"
+  },
+  {
+    "source": "https://www.gov.cn/zhengce/zhengceku/202407/content_6965110.htm",
+    "slug": "govcn-麻疹诊疗方案-2024年版",
+    "title": "麻疹诊疗方案（2024年版）",
+    "sha256": "337305d06299d4ab6c468173af34f818a0d5a96ae4e1a448ccf0e2ee8057611f",
+    "chars": 7374,
+    "status": "ok"
+  },
+  {
+    "source": "https://www.gov.cn/zhengce/zhengceku/202407/content_6965110.htm",
+    "slug": "govcn-登革热诊疗方案-2024年版",
+    "title": "登革热诊疗方案（2024年版）",
+    "sha256": "337305d06299d4ab6c468173af34f818a0d5a96ae4e1a448ccf0e2ee8057611f",
+    "chars": 8579,
+    "status": "ok"
+  },
+  {
+    "source": "https://www.gov.cn/zhengce/zhengceku/202407/content_6965110.htm",
+    "slug": "govcn-人感染禽流感诊疗方案-2024年版",
+    "title": "人感染禽流感诊疗方案（2024年版）",
+    "sha256": "337305d06299d4ab6c468173af34f818a0d5a96ae4e1a448ccf0e2ee8057611f",
+    "chars": 8011,
+    "status": "ok"
+  }
+]

@@ -11,7 +11,8 @@
 | 目录 | 内容 | 入仓库 |
 |---|---|---|
 | `tools/` | 抓取与构建脚本 | 是 |
-| `corpus/kb/` | 导出给平台知识库的文件集与 `kb_manifest.csv` | 是 |
+| `corpus/kb/` | 路线 1：公开政府文件导出的知识库与 `kb_manifest.csv` | 是 |
+| `corpus/kb-route2/` | 路线 2：中华医学会期刊指南导出的知识库与 `kb_route2_manifest.csv`，每篇开头注明来源与非商业用途 | 否（版权正文，本地生成） |
 | `corpus/` | 指南片段、冻结向量、候选词表、科室表、红旗清单 | 是 |
 | `cases/` | 病例、五个变体、金标准、签核记录 | 是 |
 | `harness/` | 归一化、红旗、检索、引用与模板校验、模型客户端，外加五个实验臂的提示词与开关（`arms.py`，N5 新增 A-narr 叙述臂与 `narrative.py` 断言校验） | 是 |
@@ -19,11 +20,19 @@
 | `analysis/` | 指标、bootstrap、`figures/` | 是（图） |
 | `handoff/` | `constraints.md` 五条约束的规格与实测效应；`frozen_sample.jsonl` 100 条验收样本 | 是 |
 
-语料、病例与 run 记录一律入仓库。证据不在仓库里就等于没有，所以不用 `.gitignore` 挡体积。
+路线 1 的语料、病例与 run 记录一律入仓库。路线 2 的期刊正文与导出件因版权原因不入仓库，只保留构建脚本与来源清单；本地产物由 `.gitignore` 挡住。
 
 ## 当前状态
 
 语料是九个病种域、54 份文件、1470 条片段，检索池 564 条（clinical 555 条 + triage 判据 9 条，见 `corpus/triage_pool.json`）。域的口径是病种而非症状，理由见 [docs/stage1.md](../docs/stage1.md) 的「语料」一节。覆盖率实测在 `corpus/probe_ingested.md`。
+
+### 两条知识库路线
+
+- **路线 1（公开文件）**：`corpus/kb/` 共 28 份，只收国家卫健委、国务院政策文件库等公开文件与行业标准，按常见病与慢病筛选。构建入口 `uv run python -m tools.build_kb`，来源清单在 `corpus/manifest_route1.json`。
+- **路线 2（期刊指南）**：本地生成 23 份，收中华医学会《中华全科医师杂志》基层诊疗指南，补路线 1 缺的哮喘、慢阻肺、胸痛、心衰、糖尿病、甲状腺、眩晕等常见病。来源清单在 `corpus/route2_sources.json`，构建入口 `uv run python tools/fetch_route2.py && uv run python -m tools.build_kb_route2`。
+- 路线 2 的正文 `corpus/text-route2/`、导出件 `corpus/kb-route2/` 与 `corpus/manifest_route2.json` **不入仓库**，已在 `.gitignore` 中挡住；GitHub 上只保留脚本、来源清单和测试。归档包放在仓库外。
+- 两条路线目录、清单、脚本完全分开，路线 1 的 `chunk.py` 与 `build_kb.py` 不读路线 2 的清单。
+- 路线 2 每份文件开头固定写出来源、页面、版权归属，以及「仅用于非商业学习与测试，不得再分发、转载或用于临床诊疗」。这份声明不改变版权归属，也不构成授权；对外使用前需另行取得权利人许可。
 
 两轮的实测结论：
 
@@ -40,7 +49,7 @@ uv run python -m tools.fetch_govcn         # 从政策文件库补齐传染病�
 uv run python -m tools.chunk               # 切片，产出 corpus/chunks.jsonl
 uv run python -m tools.controlled          # 三张受控表，每条都要能在语料里指到原文
 uv run python -m tools.embed               # 冻结向量，需 EMBED_API_KEY 或 MAAS_API_KEY
-uv run python -m tools.build_kb            # 导出可上传平台知识库的 56 份文档 + 标签表
+uv run python -m tools.build_kb            # 导出可上传平台知识库的 28 份文档 + 标签表
 uv run python -m tools.embed --check       # 校验向量与 chunks 是否一致
 uv run python -m tools.probe_ingested      # 病种覆盖表，离线
 uv run python -m tools.build_handoff       # 从实测记录生成阶段二验收用的冻结样本

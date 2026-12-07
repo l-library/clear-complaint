@@ -177,9 +177,9 @@ def _chunks_for(title: str, slug: str, text: str) -> list[Chunk]:
 
 
 def _kept_sources() -> dict[str, str]:
-    """入语料的文件：manual 与 gov.cn 两批 manifest 里角色合格的。"""
+    """入语料的文件：manual、gov.cn 与路线 1 三批 manifest 里角色合格的。"""
     kept: dict[str, str] = {}
-    for name in ("manifest.json", "manifest_govcn.json"):
+    for name in ("manifest.json", "manifest_govcn.json", "manifest_route1.json"):
         path = CORPUS / name
         if not path.exists():
             continue
