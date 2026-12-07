@@ -25,7 +25,7 @@
       <view v-if="workspace.patientProfile && !workspace.patientProfile.required_missing.length && !editing" class="account-summary"><text class="live-subtitle">{{ workspace.patientProfile.name || '我的账户' }}</text><text class="live-muted">{{ workspace.patientProfile.age_years ?? '—' }} 岁 · {{ sexIndex >= 0 ? sexLabels[sexIndex] : '未填写性别' }}<text v-if="workspace.patientProfile.city_name"> · {{ workspace.patientProfile.city_name }}</text></text><text class="live-muted">身高 {{ measurements.height_cm || '—' }} cm · 体重 {{ measurements.weight_kg || '—' }} kg</text><button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="editing = true">编辑基础信息</button></view>
       <view v-if="editing || !workspace.patientProfile || workspace.patientProfile.required_missing.length" class="live-grid">
         <view class="live-full"><label class="live-label" for="profile-name">称呼</label><input id="profile-name" v-model="form.name" class="live-input" maxlength="40" :focus="nameFocused" /></view>
-        <view><text class="live-label">出生日期 *</text><picker mode="date" :value="form.birth_date" :end="today" @change="form.birth_date = String($event.detail.value)"><view class="live-select">{{ form.birth_date || '选择日期' }}</view></picker></view>
+        <view><text class="live-label">出生日期 *</text><picker mode="date" :value="form.birth_date" :start="earliestBirth" :end="today" @change="form.birth_date = String($event.detail.value)"><view class="live-select">{{ form.birth_date || '选择日期' }}</view></picker></view>
         <view><text class="live-label">性别 *</text><picker :range="sexLabels" :value="sexIndex" @change="form.sex = sexes[Number($event.detail.value)]"><view class="live-select">{{ sexIndex < 0 ? '请选择' : sexLabels[sexIndex] }}</view></picker></view>
         <QCityPicker class="live-full" :code="form.city_code" :name="form.city_name" @change="form.city_code = $event.code; form.city_name = $event.name" />
         <view class="live-full measurement-grid">
@@ -84,6 +84,9 @@ const privacyAccepted = ref(false), sensitiveAccepted = ref(false), dangerOpen =
 const rebuildPending = ref(false), nameFocused = ref(false)
 const sexes: Sex[] = ['male', 'female', 'undisclosed'], sexLabels = ['男', '女', '不便透露'], factLabels = ['未告知', '明确没有', '填写已知情况']
 const today = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10)
+// 跟后端 app/account/service.py 的 _EARLIEST_BIRTH 同一个下限：picker 的 start 决定可选范围，
+// 提交前再按同一对边界校验一次，越界值不靠 picker 默认的 ±150 年去猜
+const earliestBirth = '1900-01-01'
 const sexIndex = computed(() => sexes.indexOf(form.value.sex as Sex))
 watch(() => workspace.patientProfile, (profile) => editor.hydrate(profile), { immediate: true })
 watch(() => auth.user?.id, () => { password.value = ''; consent.value = null; downloadUrl.value = ''; confirmation.value = ''; notice.value = ''; editing.value = false; rebuildPending.value = false; void loadConsent(); void loadMeasurements() })
@@ -111,6 +114,7 @@ const facts = (state: number, value: string) => state === 0 ? null : state === 1
 function saveProfile() { void perform(async () => {
   const draft = form.value
   if (!draft.birth_date || !draft.sex) throw new Error('请填写出生日期和性别。')
+  if (draft.birth_date < earliestBirth || draft.birth_date > today) throw new Error(`出生日期须在 ${earliestBirth} 与今天之间。`)
   if ((draft.conditionState === 2 && !draft.conditions.trim()) || (draft.allergyState === 2 && !draft.allergies.trim())) throw new Error('请填写已知情况，或选择未告知／明确没有。')
   const body = { ...measurements.value }
   const changes: Array<{ key: 'height_cm' | 'weight_kg'; value: number; submitted: string }> = []

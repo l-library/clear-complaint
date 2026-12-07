@@ -156,7 +156,7 @@
         <button role="button" tabindex="0" @keydown="activateButton" v-for="tab in navigationTabs" :key="tab.id" :class="{ 'mobile-tab-active': activeTab === tab.id }" :aria-pressed="activeTab === tab.id" @click="navigate(tab.id)"><QIcon :name="tab.icon" /><text>{{ tab.title }}</text></button>
       </view>
     </template>
-    <view v-if="store.accountOpen" class="account-overlay" @click="store.accountOpen = false"><view class="context-column account-dialog" role="dialog" aria-modal="true" aria-label="账户信息" @click.stop @keydown="handleDialogKey"><button role="button" tabindex="0" @keydown="activateButton" class="icon-button account-close" aria-label="关闭账户信息" @click="store.accountOpen = false"><QIcon name="close" /></button><QAccountPanel /></view></view>
+    <view v-if="store.accountOpen" class="account-overlay" @click="store.closeAccount()"><view class="context-column account-dialog" role="dialog" aria-modal="true" aria-label="账户信息" @click.stop @keydown="handleDialogKey"><button role="button" tabindex="0" @keydown="activateButton" class="icon-button account-close" aria-label="关闭账户信息" @click="store.closeAccount()"><QIcon name="close" /></button><QAccountPanel /></view></view>
     <QMessageTransition ref="messageTransition" @complete="finishTransfer" />
     <QSystemEvaluation :open="evaluationOpen" @close="evaluationOpen = false" />
   </view>
@@ -356,7 +356,7 @@ function openPolicy(section: 'privacy' | 'sensitive' | 'disclaimer') {
 
 function handleDialogKey(event: KeyboardEvent) {
   // #ifdef H5
-  if (event.key === 'Escape') { store.accountOpen = false; event.preventDefault() }
+  if (event.key === 'Escape') { store.closeAccount(); event.preventDefault() }
   if (event.key !== 'Tab') return
   const controls = Array.from(document.querySelectorAll<HTMLElement>('.account-dialog [tabindex="0"], .account-dialog input, .account-dialog textarea, .account-dialog a[href]')).filter((element) => element.offsetParent !== null && !element.hasAttribute('disabled'))
   if (!controls.length) return

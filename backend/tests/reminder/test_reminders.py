@@ -1,7 +1,7 @@
 """提醒域测试：按日列表、响应动作、随访八条规则与第二层、定时任务幂等。"""
 
 from collections.abc import Awaitable, Callable
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -118,6 +118,11 @@ def _medication_reminder_row(user_id: int, due_at: datetime) -> reminder_models.
     )
 
 
+def _today_at(hour: int) -> datetime:
+    """项目时区当天的整点。按日列表以 Asia/Shanghai 切日，所以不能拿 now()+若干小时造 due_at。"""
+    return datetime.combine(now_shanghai().date(), time(hour), tzinfo=SHANGHAI)
+
+
 def _insert(run_db: RunDb, row: reminder_models.Reminder) -> int:
     async def operation(session: AsyncSession) -> int:
         session.add(row)
@@ -148,8 +153,8 @@ def test_list_groups_by_day_and_kind(
     user: dict[str, Any],
     run_db: RunDb,
 ) -> None:
-    today = date.today()
-    due = datetime.combine(today, datetime.min.time()) + timedelta(hours=8)
+    today = now_shanghai().date()
+    due = _today_at(8)
     row = _medication_reminder_row(1, due)
     reminder_id = _insert(run_db, row)
 
@@ -220,7 +225,7 @@ def test_list_medication_omits_source_excerpt(
     db_client: TestClient, user: dict[str, Any], run_db: RunDb
 ) -> None:
     """用药提醒没有来源问诊，整个字段省略，不是给 null。"""
-    reminder_id = _insert(run_db, _medication_reminder_row(1, datetime.now() + timedelta(hours=1)))
+    reminder_id = _insert(run_db, _medication_reminder_row(1, _today_at(9)))
 
     response = db_client.get(
         f"/api/reminders?date={now_shanghai().date().isoformat()}", headers=_auth(user)
@@ -237,7 +242,7 @@ def test_list_medication_omits_source_excerpt(
 def test_medication_taken_and_snooze_limit(
     db_client: TestClient, user: dict[str, Any], run_db: RunDb
 ) -> None:
-    row = _medication_reminder_row(1, datetime.now() + timedelta(hours=1))
+    row = _medication_reminder_row(1, _today_at(9))
     reminder_id = _insert(run_db, row)
 
     taken = db_client.post(
@@ -256,7 +261,7 @@ def test_medication_taken_and_snooze_limit(
 def test_snooze_twice_then_rejected(
     db_client: TestClient, user: dict[str, Any], run_db: RunDb
 ) -> None:
-    row = _medication_reminder_row(1, datetime.now() + timedelta(hours=1))
+    row = _medication_reminder_row(1, _today_at(9))
     reminder_id = _insert(run_db, row)
 
     first = db_client.post(
@@ -450,7 +455,7 @@ def test_recheck_reschedule_ownership(
 
 def test_reminder_ownership(db_client: TestClient, user: dict[str, Any], run_db: RunDb) -> None:
     other = _register(db_client, "13800000002")
-    row = _medication_reminder_row(1, datetime.now() + timedelta(hours=1))
+    row = _medication_reminder_row(1, _today_at(9))
     reminder_id = _insert(run_db, row)
 
     response = db_client.post(

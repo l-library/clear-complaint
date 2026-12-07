@@ -125,15 +125,32 @@ function resetVital() { Object.assign(vital, { date: clock()[0], time: clock()[1
 function editVital(item: VitalRecord) { vitalId.value = item.id; vitalEditKind.value = item.kind; Object.assign(vital, { date: item.measured_at.slice(0, 10), time: item.measured_at.slice(11, 16), systolic: String(item.systolic ?? ''), diastolic: String(item.diastolic ?? ''), pulse: String(item.pulse ?? ''), height_cm: String(item.height_cm ?? ''), weight_kg: String(item.weight_kg ?? ''), temperature_c: String(item.temperature_c ?? ''), spo2: String(item.spo2 ?? '') }); vitalInitial.value = vitalSnapshot(); vitalOpen.value = true }
 function numeric(value: string) { if (!value.trim() || !Number.isFinite(Number(value))) throw new Error('请输入有效数值。'); return Number(value) }
 function filled(value: string) { return Boolean(value.trim()) }
+// 与 backend/app/archive/service.py 的 _VITAL_FIELDS 同一批范围：阈值只写在这里一处。
+// 前端只用于提交前提示，后端仍是权威校验。
+const vitalRanges = {
+  systolic: { name: '收缩压', unit: 'mmHg', low: 60, high: 260 },
+  diastolic: { name: '舒张压', unit: 'mmHg', low: 30, high: 160 },
+  pulse: { name: '脉搏', unit: '次/分', low: 30, high: 220 },
+  height_cm: { name: '身高', unit: 'cm', low: 50, high: 250 },
+  weight_kg: { name: '体重', unit: 'kg', low: 2, high: 300 },
+  temperature_c: { name: '体温', unit: '℃', low: 34, high: 43 },
+  spo2: { name: '血氧', unit: '%', low: 50, high: 100 },
+} as const
+function ranged(key: keyof typeof vitalRanges, value: string) {
+  const { name, unit, low, high } = vitalRanges[key]
+  const number = numeric(value)
+  if (number < low || number > high) throw new Error(`${name}须在 ${low} 到 ${high} ${unit} 之间。`)
+  return number
+}
 function newVitalInputs(measured_at: string): VitalInput[] {
   const inputs: VitalInput[] = []
   if (filled(vital.systolic) !== filled(vital.diastolic)) throw new Error('收缩压与舒张压需要成对填写。')
-  if (filled(vital.systolic)) inputs.push({ kind: 'bp', measured_at, systolic: numeric(vital.systolic), diastolic: numeric(vital.diastolic), ...(filled(vital.pulse) ? { pulse: numeric(vital.pulse) } : {}) })
+  if (filled(vital.systolic)) inputs.push({ kind: 'bp', measured_at, systolic: ranged('systolic', vital.systolic), diastolic: ranged('diastolic', vital.diastolic), ...(filled(vital.pulse) ? { pulse: ranged('pulse', vital.pulse) } : {}) })
   else if (filled(vital.pulse)) throw new Error('脉搏需要与血压一起填写。')
-  if (filled(vital.height_cm)) inputs.push({ kind: 'height', measured_at, height_cm: numeric(vital.height_cm) })
-  if (filled(vital.weight_kg)) inputs.push({ kind: 'weight', measured_at, weight_kg: numeric(vital.weight_kg) })
-  if (filled(vital.temperature_c)) inputs.push({ kind: 'temp', measured_at, temperature_c: numeric(vital.temperature_c) })
-  if (filled(vital.spo2)) inputs.push({ kind: 'spo2', measured_at, spo2: numeric(vital.spo2) })
+  if (filled(vital.height_cm)) inputs.push({ kind: 'height', measured_at, height_cm: ranged('height_cm', vital.height_cm) })
+  if (filled(vital.weight_kg)) inputs.push({ kind: 'weight', measured_at, weight_kg: ranged('weight_kg', vital.weight_kg) })
+  if (filled(vital.temperature_c)) inputs.push({ kind: 'temp', measured_at, temperature_c: ranged('temperature_c', vital.temperature_c) })
+  if (filled(vital.spo2)) inputs.push({ kind: 'spo2', measured_at, spo2: ranged('spo2', vital.spo2) })
   if (!inputs.length) throw new Error('请至少填写一项体征。')
   return inputs
 }
@@ -141,12 +158,12 @@ function editVitalInput(measured_at: string): VitalInput {
   const kind = vitalEditKind.value
   if (kind === 'bp') {
     if (!filled(vital.systolic) || !filled(vital.diastolic)) throw new Error('收缩压与舒张压需要成对填写。')
-    return { kind, measured_at, systolic: numeric(vital.systolic), diastolic: numeric(vital.diastolic), pulse: filled(vital.pulse) ? numeric(vital.pulse) : null }
+    return { kind, measured_at, systolic: ranged('systolic', vital.systolic), diastolic: ranged('diastolic', vital.diastolic), pulse: filled(vital.pulse) ? ranged('pulse', vital.pulse) : null }
   }
-  if (kind === 'height') return { kind, measured_at, height_cm: numeric(vital.height_cm) }
-  if (kind === 'weight') return { kind, measured_at, weight_kg: numeric(vital.weight_kg) }
-  if (kind === 'temp') return { kind, measured_at, temperature_c: numeric(vital.temperature_c) }
-  return { kind: 'spo2', measured_at, spo2: numeric(vital.spo2) }
+  if (kind === 'height') return { kind, measured_at, height_cm: ranged('height_cm', vital.height_cm) }
+  if (kind === 'weight') return { kind, measured_at, weight_kg: ranged('weight_kg', vital.weight_kg) }
+  if (kind === 'temp') return { kind, measured_at, temperature_c: ranged('temperature_c', vital.temperature_c) }
+  return { kind: 'spo2', measured_at, spo2: ranged('spo2', vital.spo2) }
 }
 function clearVitalInput(kind: VitalInput['kind']) {
   if (kind === 'bp') Object.assign(vital, { systolic: '', diastolic: '', pulse: '' })

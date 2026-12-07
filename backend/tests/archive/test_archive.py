@@ -76,14 +76,37 @@ def test_vital_ranges_enforced(db_client: TestClient) -> None:
     )
     assert out_of_range.status_code == 400
     assert _body(out_of_range)["code"] == 3002
+    assert _body(out_of_range)["message"] == "收缩压须在 60 到 260 mmHg 之间"
 
     missing = _post_vital(db_client, data, kind="weight", measured_at=MEASURED)
     assert missing.status_code == 400
     assert _body(missing)["code"] == 3002
+    assert _body(missing)["message"] == "体重不能为空"
 
     bad_kind = _post_vital(db_client, data, kind="oxygen", measured_at=MEASURED)
     assert bad_kind.status_code == 400
     assert _body(bad_kind)["code"] == 3002
+
+
+def test_vital_range_messages_are_chinese(db_client: TestClient) -> None:
+    """报错只说中文名与范围：列名（systolic/pulse/temperature_c）不出现在用户可见文案里。"""
+    data = _register(db_client, "13800000014")
+
+    cases: list[tuple[dict[str, object], str, str]] = [
+        ({"kind": "bp", "systolic": 300, "diastolic": 82}, "收缩压", "60 到 260"),
+        ({"kind": "bp", "systolic": 128, "diastolic": 82, "pulse": -5}, "脉搏", "30 到 220"),
+        ({"kind": "temp", "temperature_c": 999}, "体温", "34.0 到 43.0"),
+    ]
+    for fields, label, limits in cases:
+        response = _post_vital(db_client, data, measured_at=MEASURED, **fields)
+        assert response.status_code == 400, fields
+        body = _body(response)
+        assert body["code"] == 3002
+        message = str(body["message"])
+        assert message.startswith(label), message
+        assert limits in message, message
+        for column in ("systolic", "diastolic", "pulse", "temperature_c", "spo2", "kind"):
+            assert column not in message, message
 
 
 def test_temp_and_spo2_records_round_trip(db_client: TestClient) -> None:

@@ -369,6 +369,30 @@ archive.submitVital()
 await settle()
 assert.deepEqual(vitalWrites.map((write) => write[0].kind), ['bp', 'temp'], 'Each filled vital kind is written once')
 assert.ok(!('pulse' in vitalWrites[0][0]), 'An empty pulse is not sent')
+// 范围前置校验：与后端 _VITAL_FIELDS 同一批阈值，报错是中文名 + 范围，且不会写请求
+vitalWrites.length = 0
+archive.newVital()
+archive.vital.systolic = '300'
+archive.vital.diastolic = '82'
+archive.submitVital()
+await settle()
+assert.equal(vitalWrites.length, 0, 'An out-of-range systolic is never written')
+assert.match(archive.error.value, /^收缩压须在 60 到 260 mmHg 之间/, 'The systolic range error names the vital in Chinese with its range')
+archive.newVital()
+archive.vital.systolic = '128'
+archive.vital.diastolic = '82'
+archive.vital.pulse = '-5'
+archive.submitVital()
+await settle()
+assert.equal(vitalWrites.length, 0, 'An out-of-range pulse is never written')
+assert.match(archive.error.value, /^脉搏须在 30 到 220 次\/分 之间/)
+archive.newVital()
+archive.vital.temperature_c = '999'
+archive.submitVital()
+await settle()
+assert.equal(vitalWrites.length, 0, 'An out-of-range temperature is never written')
+assert.match(archive.error.value, /^体温须在 34 到 43 ℃ 之间/)
+assert.doesNotMatch(archive.error.value, /systolic|diastolic|pulse|temperature_c|spo2/, 'Range errors never expose column names')
 assert.match(archive.vitalText({ kind: 'temp', temperature_c: 36.5 }), /36\.5 ℃/, 'A temperature row shows one decimal and the unit')
 assert.match(archive.vitalText({ kind: 'spo2', spo2: 97 }), /97 %/, 'A spo2 row shows the unit')
 const vitalSource = h5(readFileSync(new URL('components/QLiveArchive.vue', src), 'utf8'))
@@ -426,6 +450,10 @@ const caseModules = loader({
 const caseScope = vue.effectScope()
 const caseTab = caseScope.run(() => caseModules('@/components/QArchiveCases.vue').default.setup({}, { expose() {} }))
 await settle()
+// 病例详情只列有值项：只填主诉的病例不铺出六行空字段
+assert.deepEqual(Array.from(caseTab.detailFields({ chief_complaint: 'SYNTHETIC COMPLAINT' }), (row) => row[0]), ['主诉'], 'A case with only a chief complaint renders one detail row')
+assert.deepEqual(Array.from(caseTab.detailFields({ institution: 'SYNTHETIC HOSPITAL', chief_complaint: ' \u200b\u3000', medical_history: '   ' }), (row) => row[0]), ['医疗机构'], 'Blank and invisible fields stay out of the detail rows')
+assert.equal(caseTab.detailFields({}).length, 0, 'A case with no detail values renders no rows')
 caseTab.editCase()
 assert.equal(caseTab.editor.value.values.visit_date, '', 'Unknown visit date is not filled with the current date')
 caseTab.editor.value.values.institution = 'SYNTHETIC INSTITUTION'
@@ -537,6 +565,7 @@ function mp(source) {
   }).join('\n')
 }
 const caseSource = readFileSync(new URL('components/QArchiveCases.vue', src), 'utf8')
+assert.doesNotMatch(caseSource, /'未填写'/, 'An empty case field renders nothing instead of a placeholder')
 assert.match(h5(caseSource), /<QCasePrefill @filled="applyPrefill" \/>/, 'H5 编辑表单带预填入口')
 assert.doesNotMatch(mp(caseSource), /QCasePrefill/, 'MP 构建里没有预填面板')
 const prefillCalls = []
@@ -969,6 +998,7 @@ const accountSource = h5(readFileSync(new URL('components/QAccountPanel.vue', sr
 assert.match(accountSource, /删除数据与注销/, 'The danger action reads as deletion, not neutral data management')
 assert.match(accountSource, /免责声明/, 'The disclaimer entry is reachable from the account panel')
 assert.match(accountSource, /v-if="error" class="live-error"/, 'The account panel shows only its own errors')
+assert.match(accountSource, /:start="earliestBirth" :end="today"/, 'The birth picker starts at 1900 instead of the uni-h5 default 150 years back')
 const late = setup()
 await late.store.initialize()
 late.delay()
@@ -1015,7 +1045,7 @@ assert.equal(relogin.store.draft, '', 'Switching to another account resets the w
 relogin.stop()
 
 const formAuth = vue.reactive({ user: { id: 43 }, isLoggedIn: true, updateProfileComplete() {} })
-const formWorkspace = vue.reactive({ patientProfile: clone(profile), initialized: true, error: '' })
+const formWorkspace = vue.reactive({ patientProfile: clone(profile), initialized: true, error: '', accountOpen: true })
 const profileWrites = [], policyRoutes = [], bodyWrites = []
 const bodyVitals = { latest_height_cm: 170, latest_weight_kg: 65 }
 let rejectWeight = true
@@ -1091,11 +1121,65 @@ reopenedForm.saveProfile()
 await settle()
 assert.match(reopenedForm.error.value, /50–250/)
 assert.equal(profileWrites.length, previousProfileWrites, 'Validate both measurements before writing any part of the form')
+reopenedForm.form.value.birth_date = '1899-12-31'
+reopenedForm.saveProfile()
+await settle()
+assert.match(reopenedForm.error.value, /^出生日期须在 1900-01-01 与今天之间/, 'A birth date before 1900 is rejected before submitting')
+assert.equal(profileWrites.length, previousProfileWrites, 'An out-of-range birth date writes nothing')
+reopenedForm.form.value.birth_date = '2199-01-01'
+reopenedForm.saveProfile()
+await settle()
+assert.match(reopenedForm.error.value, /^出生日期须在 1900-01-01 与今天之间/, 'A birth date in the future is rejected before submitting')
+// 关闭账户面板：上一轮的保存报错不跟到下一次打开
+reopenedForm.form.value.birth_date = '1990-05-06'
+reopenedForm.saveProfile()
+await settle()
+assert.notEqual(reopenedForm.error.value, '', 'A failed save still reports while the panel is open')
+// 成功提示属于这次面板会话：打开期间照常显示，关闭时才清
+rejectProfile = false
+reopenedForm.measurements.value.height_cm = '172'
+reopenedForm.saveProfile()
+await settle()
+assert.match(reopenedForm.notice.value, /^基础信息已保存。/, 'A successful save still shows its notice while the panel stays open')
+// 面板由 v-if 挂载，关闭即卸载，组件内的 watch 会被 dispose；清理只能落在常驻 store 的关闭入口上
+const closeAuth = vue.reactive({ user: { id: 43 }, isLoggedIn: true })
+const closeModules = loader({
+  vue,
+  '@/stores/auth': { useAuthStore: () => closeAuth },
+  '@/api/profile': { getProfile: async () => ({ profile: clone(profile) }) },
+}, { uni: baseUni })
+pinia.setActivePinia(pinia.createPinia())
+const closeScope = vue.effectScope()
+const closeStore = closeScope.run(() => closeModules('@/stores/liveWorkspace').useLiveWorkspaceStore())
+const closeDraft = closeScope.run(() => closeModules('@/stores/profileDraft').useProfileDraftStore())
+closeStore.accountOpen = true
+closeDraft.error = '出生日期须在 1900-01-01 与今天之间。'
+closeDraft.notice = '基础信息已保存。'
+closeStore.closeAccount()
+assert.equal(closeStore.accountOpen, false, 'The close entry must close the account panel')
+assert.equal(closeDraft.error, '', 'Closing the account panel must clear the save error before the next open')
+assert.equal(closeDraft.notice, '', 'The success notice belongs to the session that just closed')
+closeScope.stop()
 const cityChanges = []
 const city = formModules('@/components/QCityPicker.vue').default.setup({ code: '', name: '' }, { expose() {}, emit: (...args) => cityChanges.push(args) })
 city.choose({ detail: { value: [0, 0] } })
 assert.equal(cityChanges[0][1].code, '110100')
 assert.equal(cityChanges[0][1].name, '北京市')
+// 城市选择只是浏览：取消/关闭后回到已保存的城市，不留下还没提交的位置
+const citySource = h5(readFileSync(new URL('components/QCityPicker.vue', src), 'utf8'))
+assert.match(citySource, /@cancel="restoreSaved"/, 'Cancel restores the saved city instead of keeping the browsed one')
+const savedCity = formModules('@/components/QCityPicker.vue').default.setup({ code: '310100', name: '上海市' }, { expose() {}, emit: (...args) => cityChanges.push(args) })
+assert.deepEqual(Array.from(savedCity.indices.value), [8, 0], 'A saved city opens on its own province and city')
+savedCity.changeColumn({ detail: { column: 0, value: 0 } })
+savedCity.changeColumn({ detail: { column: 1, value: 1 } })
+assert.deepEqual(Array.from(savedCity.indices.value), [0, 1], 'Browsing moves the picker columns')
+savedCity.restoreSaved()
+assert.deepEqual(Array.from(savedCity.indices.value), [8, 0], 'Canceling puts the columns back on the saved city')
+assert.equal(savedCity.ranges.value[0][savedCity.indices.value[0]], '上海市')
+const clearedCity = formModules('@/components/QCityPicker.vue').default.setup({ code: '', name: '' }, { expose() {}, emit: (...args) => cityChanges.push(args) })
+clearedCity.changeColumn({ detail: { column: 0, value: 3 } })
+clearedCity.restoreSaved()
+assert.deepEqual(Array.from(clearedCity.indices.value), [0, 0], 'Without a saved city, canceling returns to the first province')
 formAuth.user = null; formAuth.isLoggedIn = false
 await settle()
 assert.equal(secondForm.form.value.name, '', 'Logout must clear the in-memory health draft')
@@ -1124,11 +1208,16 @@ weekScope.stop()
 // 复查改期与计划表单离开守卫：改期先选日期再带 due_date 提交，成功提示并重拉；卡片带来源摘要
 const planWrites = [], planToasts = []
 let planModalTitle = '', planModalAnswer = false, planDue = '2026-12-28'
+let deferPlanFailure = false, releasePlanFailure
+const planWorkspace = vue.reactive({ auth: { user: { id: 5 }, isLoggedIn: true }, activeTab: 'plans', selectedPlanTab: 'all', accountOpen: false })
 const planModules = loader({
   vue: { ...vue, onMounted() {} },
-  '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => ({ auth: { user: { id: 5 }, isLoggedIn: true }, activeTab: 'plans', selectedPlanTab: 'all', accountOpen: false }) },
+  '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => planWorkspace },
   '@/api/archive': {
-    getReminders: async (date) => ({ groups: { medication: [], followup: [], recheck: planDue === date ? [{ id: 77, kind: 'recheck', title: '复查：血压', due_at: `${planDue} 09:00:00`, status: 'pending', body: 'SYNTHETIC BODY', source_excerpt: '血压偏高两周' }] : [] } }),
+    getReminders: async (date) => {
+      if (deferPlanFailure) return new Promise((_resolve, reject) => { releasePlanFailure = () => reject(new Error('SYNTHETIC BACKGROUND FAILURE')) })
+      return { groups: { medication: [], followup: [], recheck: planDue === date ? [{ id: 77, kind: 'recheck', title: '复查：血压', due_at: `${planDue} 09:00:00`, status: 'pending', body: 'SYNTHETIC BODY', source_excerpt: '血压偏高两周' }] : [] } }
+    },
     respondReminder: async (...args) => { planWrites.push(args); if (args[1].action === 'planned' && args[1].due_date) planDue = args[1].due_date },
   },
   '@/api/health': { listSchedules: async () => ({ records: [] }), createSchedule: async (...args) => { planWrites.push(['create', ...args]) } },
@@ -1170,6 +1259,17 @@ plans.form.note = 'SYNTHETIC NOTE'
 planModalAnswer = true
 assert.equal(await plans.confirmLeave(), true)
 assert.equal(plans.hasUnsaved(), false, 'Explicitly giving up the draft clears the dirty flag')
+// 离开计划页后，还在路上的请求不能把错误写回面板
+planWorkspace.activeTab = 'plans'
+deferPlanFailure = true
+const background = plans.load()
+planWorkspace.activeTab = 'archive'
+await settle()
+assert.equal(plans.error.value, '', 'Leaving the plans tab clears what it was showing')
+releasePlanFailure()
+await background
+await settle()
+assert.equal(plans.error.value, '', 'A late background failure must not write into the panel after leaving')
 planScope.stop()
 
 // 每日小结（D4）：业务码分支、模拟与降级标记、summary=null 的兜底文案
@@ -1339,6 +1439,18 @@ assert.equal(overLimitStop.store.messages.length, 0)
 assert.equal(overLimitStop.store.draft, emoji(501), 'The over-limit text stays in the composer')
 overLimitStop.stop()
 
+// 输入提示跟着输入走：改字就撤掉，不会一直挂到下次发送
+const emptyNotice = setup('pages/chat/index')
+await emptyNotice.store.initialize()
+emptyNotice.store.sendMessage()
+await settle()
+assert.equal(emptyNotice.store.error, '请先填写要描述的内容。')
+assert.equal(emptyNotice.creations.length, 0)
+emptyNotice.store.draft = '头'
+await settle()
+assert.equal(emptyNotice.store.error, '', 'Typing clears the empty-input notice instead of keeping it until the next send')
+emptyNotice.stop()
+
 // 追问回答同样按码点算，超限时保留输入、不发请求
 const answerLimit = setup('pages/chat/index')
 await answerLimit.store.initialize()
@@ -1358,6 +1470,9 @@ await settle()
 assert.equal(answerLimit.answers.length, 1, 'A 501-code-point answer must not reach the network')
 assert.equal(answerLimit.store.answerText, emoji(501), 'The over-limit answer stays in the input')
 assert.match(await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => answerLimit.store } }), /请将内容缩短到 500 字以内/, 'The clarify card surfaces the limit copy next to the answer input')
+answerLimit.store.answerText = 'SYNTHETIC SHORTER ANSWER'
+await settle()
+assert.equal(answerLimit.store.error, '', 'Editing the answer clears the limit notice instead of keeping it until the next send')
 answerLimit.stop()
 
 // 结果后补充同样按码点算
@@ -1437,6 +1552,9 @@ unrecorded.store.answerText = 'SYNTHETIC UNRECORDED ANSWER'
 await unrecorded.store.submitAnswer('answer')
 assert.match(unrecorded.store.error, /本次内容未提交/, 'An answer the backend did not record is reported as unsubmitted')
 assert.equal(unrecorded.store.answerText, 'SYNTHETIC UNRECORDED ANSWER', 'The unrecorded answer stays in the input')
+unrecorded.store.answerText = 'SYNTHETIC UNRECORDED ANSWER EDITED'
+await settle()
+assert.match(unrecorded.store.error, /本次内容未提交/, 'Editing the input keeps a retryable failure on screen')
 assert.equal(unrecorded.store.pendingQuestion?.question_id, 'q1', 'The same question stays answerable')
 assert.deepEqual(Array.from(unrecorded.store.messages, (item) => `${item.role}:${item.content}`), ['user:SYNTHETIC COMPLAINT'], 'The unrecorded bubble is withdrawn so the transcript does not lie')
 unrecorded.keepTurn()
