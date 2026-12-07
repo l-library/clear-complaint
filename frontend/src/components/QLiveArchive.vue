@@ -10,7 +10,7 @@
       <view v-if="active === 'episodes'" class="live-card">
         <view class="record-filters" aria-label="问诊筛选">
           <view><text class="live-label">问诊状态</text><picker :range="episodeStatusLabels" :value="episodeStatusIndex" @change="episodeStatusIndex = Number($event.detail.value); load()"><view class="live-select">{{ episodeStatusLabels[episodeStatusIndex] }}</view></picker></view>
-          <view><text class="live-label">就医建议</text><picker :range="triageLabels" :value="triageIndex" @change="triageIndex = Number($event.detail.value); load()"><view class="live-select">{{ triageLabels[triageIndex] }}</view></picker></view>
+          <view><text class="live-label">建议类型</text><picker :range="triageLabels" :value="triageIndex" @change="triageIndex = Number($event.detail.value); load()"><view class="live-select">{{ triageLabels[triageIndex] }}</view></picker></view>
         </view>
         <text v-if="!episodes.length && !loading" class="live-muted">暂无问诊记录。</text>
         <view v-for="record in episodes" :key="record.id" class="live-list-row"><view class="live-row"><view><text class="live-preserve">{{ record.complaint_excerpt }}</text><text class="live-muted">{{ record.created_at }} · {{ record.saved_at ? '已归档' : '未归档' }}<text v-if="record.triage_label"> · {{ record.triage_label }}</text></text></view><text class="live-pill">{{ statusLabel(record.status) }}</text></view><view class="live-actions"><button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="$emit('open-conversation', String(record.id))">查看问诊与依据</button><button role="button" tabindex="0" @keydown="activateButton" class="live-link" :disabled="busy" @click="remove('episode', record.id)">删除记录</button></view></view>
