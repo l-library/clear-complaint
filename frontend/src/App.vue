@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onLaunch, onShow, onHide } from "@dcloudio/uni-app";
+import { onLaunch, onShow, onHide, onPageNotFound } from "@dcloudio/uni-app";
 onLaunch(() => {
   console.log("App Launch");
 });
@@ -8,6 +8,10 @@ onShow(() => {
 });
 onHide(() => {
   console.log("App Hide");
+});
+// 未知路由不渲染任何页面（白屏）：直接回首页，不新增 404 页
+onPageNotFound(() => {
+  uni.reLaunch({ url: "/pages/index/index" });
 });
 </script>
 <style>

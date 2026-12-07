@@ -3,7 +3,7 @@
     <view class="live-heading">
       <view>
         <text class="live-eyebrow">每天留一点时间，回看自己</text>
-        <text class="live-title">{{ heading }}</text>
+        <text class="live-title" role="heading" aria-level="1">{{ heading }}</text>
         <view class="daily-date-switch" role="group" aria-label="选择小结日期">
           <button role="button" tabindex="0" @keydown="activateButton" :class="{ 'daily-date-active': selectedDate === today }" :aria-pressed="selectedDate === today" @click="selectDate(today)">今天</button>
           <button role="button" tabindex="0" @keydown="activateButton" :class="{ 'daily-date-active': selectedDate === yesterday }" :aria-pressed="selectedDate === yesterday" @click="selectDate(yesterday)">昨天</button>

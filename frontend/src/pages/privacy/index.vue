@@ -3,7 +3,7 @@
     <view class="page-header">
       <button role="button" tabindex="0" @keydown="activateButton" class="icon-button" aria-label="返回" @click="back"><QIcon name="arrow-left" /></button>
     </view>
-    <text class="live-title">{{ sectionMeta.title }}</text>
+    <text class="live-title" role="heading" aria-level="1">{{ sectionMeta.title }}</text>
     <text class="live-muted">{{ sectionMeta.subtitle }}</text>
     <view class="live-card">
       <template v-if="section === 'sensitive'">

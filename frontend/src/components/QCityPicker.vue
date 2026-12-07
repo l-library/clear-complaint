@@ -2,7 +2,7 @@
   <view>
     <text class="live-label">所在城市（选填）</text>
     <picker mode="multiSelector" :range="ranges" :value="indices" @columnchange="changeColumn" @change="choose" @cancel="restoreSaved">
-      <view class="live-select">{{ name || '选择省份和城市' }}</view>
+      <view class="live-select" tabindex="0" role="button" aria-haspopup="listbox" @keydown="activateButton">{{ name || '选择省份和城市' }}</view>
     </picker>
     <button v-if="code || name" role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="$emit('change', { code: '', name: '' })">暂不填写城市</button>
   </view>

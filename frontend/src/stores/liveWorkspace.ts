@@ -84,7 +84,11 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   const activeConversation = computed(() => episodeId.value ? ({ id: String(episodeId.value), title: detail.value?.episode.complaint_text || messages.value.find((item) => item.role === 'user')?.content || '新的问诊' }) : null)
   const recentConversations = computed(() => history.value.map((item) => ({ id: String(item.id), title: item.complaint_excerpt })))
   const readyToSend = computed(() => auth.isLoggedIn && initialized.value && patientProfile.value && patientProfile.value.required_missing.length === 0)
-  function openWorkspace(tab: WorkspaceTab = 'chat') { screen.value = 'workspace'; activeTab.value = tab }
+  function openWorkspace(tab: WorkspaceTab = 'chat') {
+    clearInputNotice()
+    screen.value = 'workspace'
+    activeTab.value = tab
+  }
   function newConversation() {
     generation += 1; pending.value = false; messages.value = []; detail.value = null; episodeId.value = null
     pendingQuestion.value = null; answerText.value = ''; safety.value = null; notice.value = null; narrative.value = null
