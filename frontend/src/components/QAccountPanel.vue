@@ -40,7 +40,7 @@
       <button v-if="editing || !workspace.patientProfile || workspace.patientProfile.required_missing.length" role="button" tabindex="0" @keydown="activateButton" class="live-primary" :disabled="busy || !workspace.initialized" @click="saveProfile">保存基础信息</button>
       <button v-if="!measurementsLoaded" role="button" tabindex="0" @keydown="activateButton" class="live-link" :disabled="busy" @click="loadMeasurements">重新读取身高与体重</button>
       </view>
-      <view class="account-section"><text class="live-label">隐私与数据</text><text class="live-muted">{{ consent ? `已同意版本 ${consent.consented_version || '未登记'}${consent.outdated ? ' · 版本已更新' : ''}` : '隐私记录尚未读取' }}</text><view class="policy-links"><button role="button" tabindex="0" @keydown="activateButton" class="live-link" :disabled="busy" @click="openPolicy('privacy')">隐私说明</button><button role="button" tabindex="0" @keydown="activateButton" class="live-link" :disabled="busy" @click="openPolicy('sensitive')">敏感信息说明</button><button role="button" tabindex="0" @keydown="activateButton" class="live-link" :disabled="busy" @click="openPolicy('disclaimer')">免责声明</button><button role="button" tabindex="0" @keydown="activateButton" class="live-link" :disabled="busy" @click="exportData">导出全部数据</button></view>
+      <view class="account-section"><text class="live-label">隐私与数据</text><text class="live-muted">{{ consent ? `已同意版本 ${consent.consented_version || '未登记'}${consent.outdated ? ' · 版本已更新' : ''}` : '隐私记录尚未读取' }}</text><view v-if="consent?.outdated" class="account-rebuild"><text class="live-muted">隐私政策有更新，需要你重新确认。</text><button role="button" tabindex="0" @keydown="activateButton" class="live-primary" :disabled="busy" @click="reconsent">同意并继续</button></view><view class="policy-links"><button role="button" tabindex="0" @keydown="activateButton" class="live-link" :disabled="busy" @click="openPolicy('privacy')">隐私说明</button><button role="button" tabindex="0" @keydown="activateButton" class="live-link" :disabled="busy" @click="openPolicy('sensitive')">敏感信息说明</button><button role="button" tabindex="0" @keydown="activateButton" class="live-link" :disabled="busy" @click="openPolicy('disclaimer')">免责声明</button><button role="button" tabindex="0" @keydown="activateButton" class="live-link" :disabled="busy" @click="exportData">导出全部数据</button></view>
         <!-- #ifdef H5 -->
         <a v-if="downloadUrl" class="download-link" :href="downloadUrl" target="_blank" rel="noopener noreferrer">下载导出包（一次性链接）</a>
         <!-- #endif -->
@@ -66,7 +66,7 @@ import { useLiveWorkspaceStore } from '@/stores/liveWorkspace'
 import { getPrivacyMeta, type PrivacyMeta } from '@/api/meta'
 import { updateProfile, type Sex } from '@/api/profile'
 import { exportAccountData, clearAccountData, deleteAccount } from '@/api/account'
-import { getConsentRecord, saveVital, type ConsentRecord } from '@/api/health'
+import { acceptConsentVersion, getConsentRecord, saveVital, type ConsentRecord } from '@/api/health'
 import { getArchiveOverview } from '@/api/archive'
 import { getApiBaseUrl } from '@/request'
 
@@ -103,6 +103,7 @@ const sexIndex = computed(() => sexes.indexOf(form.value.sex as Sex))
 watch(() => workspace.patientProfile, (profile) => editor.hydrate(profile), { immediate: true })
 watch(() => auth.user?.id, () => { password.value = ''; consent.value = null; downloadUrl.value = ''; confirmation.value = ''; notice.value = ''; editing.value = false; rebuildPending.value = false; void loadConsent(); void loadMeasurements() })
 async function loadConsent() { const owner = auth.user?.id; if (auth.isLoggedIn) { try { const record = await getConsentRecord(); if (owner === auth.user?.id) consent.value = record } catch (cause) { if (owner === auth.user?.id) error.value = cause instanceof Error ? cause.message : '隐私记录读取失败' } } }
+function reconsent() { void perform(async () => { const record = await acceptConsentVersion(consent.value?.current_version ?? ''); consent.value = record; await Promise.all([loadConsent(), loadPrivacy()]) }) }
 async function loadPrivacy() { try { privacy.value = await getPrivacyMeta(); privacyError.value = '' } catch (cause) { privacyError.value = cause instanceof Error ? cause.message : '暂时无法连接，请稍后重试' } }
 async function loadMeasurements() {
   const owner = auth.user?.id

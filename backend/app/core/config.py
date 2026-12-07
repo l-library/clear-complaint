@@ -70,7 +70,7 @@ class Settings(BaseSettings):
 
     # 隐私政策版本与链接：GET /api/meta/privacy 返回，注册时校验 consent_version。
     # 默认使用已交付的前端站内说明页；部署可经环境变量覆盖或显式留空
-    privacy_version: str = "2026-11-01"
+    privacy_version: str = "2026-12-07"
     privacy_policy_url: str = "/#/pages/privacy/index?section=privacy"
     sensitive_policy_url: str = "/#/pages/privacy/index?section=sensitive"
 

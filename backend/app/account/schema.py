@@ -37,6 +37,16 @@ class RegisterRequest(BaseModel):
     accept_sensitive: bool
 
 
+class ConsentUpdateRequest(BaseModel):
+    """老账号重新同意：字段与注册口径一致，多字段一律拒绝。"""
+
+    model_config = {"extra": "forbid"}
+
+    consent_version: str
+    accept_privacy: bool
+    accept_sensitive: bool
+
+
 class LoginRequest(BaseModel):
     phone: str
     password: str
