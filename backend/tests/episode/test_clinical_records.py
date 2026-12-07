@@ -462,6 +462,52 @@ def test_switch_off_omits_records_even_when_cases_exist(
     assert detail["gate"]["clinical_records"] is None
 
 
+def test_default_settings_carry_the_cases_without_any_switch(
+    db_client: TestClient, monkeypatch: pytest.MonkeyPatch, run_db: Callable[..., Any]
+) -> None:
+    """默认开启：不碰开关，新建问诊的出站就带 clinical_records。"""
+    assert get_settings().agentarts_triage_clinical_records is True
+    user = _register(db_client, "13800000130")
+    _fill_profile(db_client, user)
+    created = _case(db_client, user, visit_date=_days_ago(1), chief_complaint="默认带上")
+    capture = _Capture()
+    monkeypatch.setattr(platform, "call_triage", capture)
+
+    _post_episode(db_client, user)
+
+    records = capture.requests[0]["clinical_records"]
+    assert [record["chief_complaint"] for record in records] == ["默认带上"]
+    receipt = _latest_gate(run_db)["clinical_records"]
+    assert receipt["count"] == 1
+    assert receipt["case_ids"] == [created["id"]]
+
+
+def test_kill_switch_off_ignores_existing_cases_and_keeps_bytes(
+    db_client: TestClient, monkeypatch: pytest.MonkeyPatch, run_db: Callable[..., Any]
+) -> None:
+    """关闭开关后即使档案里有病例，出站也与接入前逐字节相同（无该键）。"""
+    user = _register(db_client, "13800000131")
+    _fill_profile(db_client, user)
+    _case(db_client, user, visit_date=_days_ago(1), chief_complaint="不该出站")
+    capture = _Capture()
+    monkeypatch.setattr(platform, "call_triage", capture)
+    settings = get_settings()
+
+    monkeypatch.setattr(settings, "agentarts_triage_clinical_records", False)
+    _post_episode(db_client, user)
+    # 接入前的形状：不带该键；用同一账号显式「一份都不带」造出对照
+    monkeypatch.setattr(settings, "agentarts_triage_clinical_records", True)
+    _create(db_client, user, case_ids=[])
+
+    off, pre_integration = capture.requests
+    assert "clinical_records" not in off
+    assert "clinical_records" not in pre_integration
+    assert _comparable(off) == _comparable(pre_integration)
+    # 关掉开关时既不查也不发：回执为 0 条，正文不在任何地方出现
+    receipt = _latest_gate(run_db)["clinical_records"]
+    assert receipt == {"count": 0, "case_ids": [], "skipped": [], "digest": _digest([])}
+
+
 # ---- 创建时显式携带病例（issue #108 续）：只发选中的、落库、回执 ----
 
 

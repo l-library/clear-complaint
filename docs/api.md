@@ -418,10 +418,10 @@ SSE `question` 事件（详情 `clarify.pending` 同构）：
 
 返回当前隐私政策版本与链接，无需鉴权。注册前用它取 `consent_version`。默认使用随前端交付的站内隐私说明地址，部署时可通过环境变量覆盖。显式配置为空表示尚未提供政策页面，前端应隐藏对应入口，不得展示占位地址。
 
-`carry_cases` 是本部署是否会把病例放进问诊请求（取 `AGENTARTS_TRIAGE_CLINICAL_RECORDS`，属披露而非秘密）。为 `false` 时问诊请求里不会出现任何病例，前端不得渲染「携带我的病例数据」开关：开着却一份都不带的开关是误导。`true` 只说明能力开启，本次实际带上与否由 `gate.clinical_records` 回执说实话。
+`carry_cases` 是本部署是否会把病例放进问诊请求（取 `AGENTARTS_TRIAGE_CLINICAL_RECORDS`，属披露而非秘密）。默认 `true`，可用 `AGENTARTS_TRIAGE_CLINICAL_RECORDS=false` 关闭。为 `false` 时问诊请求里不会出现任何病例，前端不得渲染「携带我的病例数据」开关：开着却一份都不带的开关是误导。`true` 只说明能力开启，本次实际带上与否由 `gate.clinical_records` 回执说实话。
 
 ```json
-{ "current_version": "2026-11-01", "policy_url": "/#/pages/privacy/index?section=privacy", "sensitive_policy_url": "/#/pages/privacy/index?section=sensitive", "carry_cases": false }
+{ "current_version": "2026-11-01", "policy_url": "/#/pages/privacy/index?section=privacy", "sensitive_policy_url": "/#/pages/privacy/index?section=sensitive", "carry_cases": true }
 ```
 
 ## 4. 认证
@@ -1018,7 +1018,7 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 | 受限问答不重新检索 | 只读该问诊已核验的引用；越界归 `out_of_scope`，红旗转新问诊 |
 | 提醒仅站内 | 接口不提供推送与订阅消息 |
 
-### 13.1 观测数据（issue #96，开关默认关闭）
+### 13.1 观测数据（issue #96，开关默认开启）
 
 request.v2 新增唯一可选顶层字段 `observations`，由后端开关 `AGENTARTS_TRIAGE_OBSERVATIONS` 控制，默认 `true`（关闭是应急开关）；关闭时请求与接入前逐字节相同（不带该键），`null` 或空对象按缺失处理，两块都空时整个字段省略。
 
@@ -1026,9 +1026,9 @@ request.v2 新增唯一可选顶层字段 `observations`，由后端开关 `AGEN
 - `observations.device`：`{window_days: 7, days: [{date, wear_minutes, metrics}]}`，每天最多 25 项；只发数值型且无歧义的指标（`steps/distance/calories_burned/exercise_duration/sleep_duration/deep_sleep/light_sleep/rem_sleep/awakenings/hrv/rhr/spo2/respiratory_rate/skin_temperature`），单位按平台 `metric-contract.json`；结构化指标（血压、心电、活动类型与强度、跌倒、月经）不发；别名组只发主键，缺失省略、绝不补 0。设备日与每日小结同源，同一用户同一天数字一致。
 - 数值红灯仍由后端本地判定（`gate.vital_alerts`），平台未复制阈值、不新增规则 id，三张冻结表的 `controlled_hashes` 不变；叙述子流本阶段不接收观测数据。平台版本 `2026-12-02.mainflow-io.6.issue96.1`。
 
-### 13.2 病例上下文（issue #108，开关默认关闭）
+### 13.2 病例上下文（issue #108，开关默认开启）
 
-request.v2 新增可选顶层字段 `clinical_records`，由后端开关 `AGENTARTS_TRIAGE_CLINICAL_RECORDS` 控制，默认 `false`；关闭时请求与接入前逐字节相同（不带该键），落库的 `gate` 里也不写回执。
+request.v2 新增可选顶层字段 `clinical_records`，由后端开关 `AGENTARTS_TRIAGE_CLINICAL_RECORDS` 控制，默认 `true`（置 `false` 即关闭）；关闭时请求与接入前逐字节相同（不带该键），落库的 `gate` 里也不写回执。默认开启的依据是平台已签收该字段（交接 `2026-12-06.mainflow-io.6.issue108.1`，真实探针 3/3 被接受、三表 `controlled_hashes` 零漂移），并非已证明工作流会使用这些记录。
 
 来源三态，由创建问诊时的 `case_ids` 决定（见 5.1），共用同一套硬约束：
 
