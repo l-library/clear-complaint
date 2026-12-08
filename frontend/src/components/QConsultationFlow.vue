@@ -63,6 +63,15 @@
       <text class="live-subtitle">建议已更新</text>
       <text class="live-preserve">{{ workspace.notice.text }}</text>
     </view>
+    <!-- 旧版结论不删：新版接在下面，旧版连同它自己那次的叙述原样留在这里 -->
+    <view v-for="version in workspace.resultHistory" :key="`version-${version.revision}`" class="live-card version-card">
+      <view v-if="version.result.narrative" class="version-narrative"><text class="reply-heading">清诉当时回复</text><text class="narrative">{{ version.result.narrative }}</text></view>
+      <view class="live-row"><text class="live-subtitle">建议摘要 · 第 {{ version.revision }} 版</text><text class="triage-badge" :class="{ emergency: version.result.triage === 'emergency' }">{{ version.result.triage_label }}</text></view>
+      <text v-if="version.result.urgency_note" class="urgency">{{ version.result.urgency_note }}</text>
+      <view v-if="version.result.triage !== 'self_observe' && version.result.department_primary" class="department-row"><text class="live-label">建议科室</text><text>{{ version.result.department_primary }}<text v-if="version.result.department_secondary"> / {{ version.result.department_secondary }}</text></text></view>
+      <view v-if="version.result.prep.go_now.length" class="result-section safety-section"><text class="live-label">出现这些情况，请及时就医</text><text v-for="(item, index) in version.result.prep.go_now" :key="index" class="prep-item">{{ item }}</text></view>
+      <text class="live-muted version-note">这一版已被后来补充的信息更新</text>
+    </view>
     <!-- 叙述原文独立展示，流内先到即可显示；缺席时不以模板补位。 -->
     <view v-if="workspace.narrative" class="live-card narrative-card">
       <text class="reply-heading">清诉的回复</text>
@@ -153,6 +162,10 @@ const prepSections = computed(() => isSelfObserve.value ? [] : ([
 .department-row { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 14px; font-size: 14px; }
 .department-row .live-label { margin: 0; color: #70706a; }
 .consultation-flow .narrative-card { padding: 28px; border-color: #dce6f5; background: #f8faff; }
+.consultation-flow .version-card { margin-top: 12px; border-style: dashed; background: #fcfcfa; }
+.version-card .version-narrative { margin-bottom: 18px; }
+.version-card .narrative { font-size: 16px; }
+.version-note { display: block; margin-top: 14px; }
 .reply-heading { display: block; margin-bottom: 16px; color: #526a8c; font-size: 13px; }
 .narrative { display: block; font-size: 18px; line-height: 2; white-space: pre-wrap; overflow-wrap: anywhere; }
 .result-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; margin-top: 20px; padding: 12px 0 0; border: 0; border-top: 1px solid #e4e4df; border-radius: 0; background: transparent; color: #526078; font-size: 13px; text-align: left; }
