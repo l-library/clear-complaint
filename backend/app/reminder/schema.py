@@ -49,8 +49,17 @@ class SupplementOut(BaseModel):
     next_question: str
 
 
+class ReminderBrief(BaseModel):
+    id: int
+    kind: str
+    due_at: str
+    title: str
+
+
 class ReminderRespondData(BaseModel):
     status: str
     advice: FollowupAdvice | None = None
     supplement: SupplementOut | None = None
+    # 随访回答建出的下一条提醒（clinic→复查、self_observe→复评）；其余为 null
+    reminder: ReminderBrief | None = None
     due_at: str | None = None
