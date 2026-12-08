@@ -116,7 +116,7 @@
                     <QResultCard v-for="revision in marksAfter[message.id] || []" :key="`result-${revision}`" :result="store.resultForRevision(revision)" :revision="revision" :current="revision === store.detail?.episode.revision" />
                   </view>
                   <view v-if="pending" id="message-pending" class="pending-message" role="status" aria-live="polite"><view class="loading-dots"><text /><text /><text /></view><text>{{ store.stage || '正在整理你的描述…' }}</text></view>
-                  <QConsultationFlow @open-archive="navigate('archive')" @open-plans="navigate('plans')" />
+                  <QConsultationFlow @open-archive="navigate('archive')" @open-plans="navigate('plans')" @open-episode="openSourceEpisode" />
                   <view id="message-end" class="message-end" />
                 </view>
               </scroll-view>
@@ -343,6 +343,9 @@ async function openConversation(id: string) {
   if (id !== activeConversation.value?.id && store.streamActive && !await confirmConsultationLeave()) return
   if (hasUnsaved() && !await confirmLeave()) return
   if (await store.openConversation(id)) navigate('chat')
+}
+function openSourceEpisode(id: number) {
+  void openConversation(String(id))
 }
 
 async function openFollowUp(reminder: ReminderItem) {

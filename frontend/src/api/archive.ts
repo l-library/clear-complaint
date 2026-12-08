@@ -45,6 +45,8 @@ export interface ReminderItem {
   snooze_count: number
   /** 来源问诊主诉摘要；用药提醒没有来源，字段整个缺席。 */
   source_excerpt?: string
+  /** 来源问诊 ID；前端据此直接打开原问诊。 */
+  source_episode_id?: number
 }
 
 export interface ReminderResponse {

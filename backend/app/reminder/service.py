@@ -192,6 +192,7 @@ def _reminder_out(row: m.Reminder, source_excerpt: str | None = None) -> dict[st
     body: str | None = row.body
     if row.kind == m.KIND_FOLLOWUP:
         body = _followup_body(row.due_at)
+    source_episode_id = row.episode_id if row.kind in {m.KIND_FOLLOWUP, m.KIND_RECHECK} else None
     return {
         "id": row.id,
         "kind": row.kind,
@@ -201,6 +202,7 @@ def _reminder_out(row: m.Reminder, source_excerpt: str | None = None) -> dict[st
         "body": body,
         "snooze_count": row.snooze_count,
         "source_excerpt": source_excerpt,
+        "source_episode_id": source_episode_id,
     }
 
 

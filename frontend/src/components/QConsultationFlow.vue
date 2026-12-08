@@ -9,9 +9,14 @@
       </template>
       <text v-else class="live-notice">本次随访已处理，记录已保存。</text>
       <view v-if="workspace.followUpResponse?.advice" class="result-section"><text class="live-label">复评建议</text><text v-if="workspace.followUpResponse.advice.narrative" class="live-preserve">{{ workspace.followUpResponse.advice.narrative }}</text><text class="live-preserve">{{ workspace.followUpResponse.advice.text }}</text><text v-for="item in workspace.followUpResponse.supplement?.watch_for || []" :key="item" class="prep-item">{{ item }}</text><text class="prep-item">{{ workspace.followUpResponse.supplement?.next_question || '' }}</text></view>
+      <view v-if="workspace.followUpReminder.status !== 'pending' && workspace.followUpReminder.source_episode_id" class="result-section">
+        <text class="live-label">原问诊</text>
+        <text v-if="workspace.followUpReminder.source_excerpt" class="live-muted">{{ workspace.followUpReminder.source_excerpt }}</text>
+        <button role="button" tabindex="0" @keydown="activateButton" class="live-link source-episode-link" @click="$emit('openEpisode', workspace.followUpReminder.source_episode_id)">查看原问诊</button>
+      </view>
       <view v-if="workspace.followUpResponse?.supplement?.prepare_idx.length" class="result-section">
         <text class="live-label">就医准备</text><text class="live-muted">本次随访关联了 {{ workspace.followUpResponse.supplement.prepare_idx.length }} 项原问诊准备事项，请在原问诊清单中查看。</text>
-        <button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="$emit('openArchive')">查看问诊记录</button>
+        <button v-if="!workspace.followUpReminder.source_episode_id" role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="$emit('openArchive')">查看问诊记录</button>
       </view>
       <view v-if="workspace.followUpResponse?.reminder" class="result-section">
         <text class="live-label">下次提醒</text>
@@ -96,7 +101,7 @@ import QComposer from '@/components/QComposer.vue'
 import QIcon from '@/components/QIcon.vue'
 import { CONSULTATION_TEXT_LIMIT, CONSULTATION_TOO_LONG, consultationTextLength } from '@/stores/consultationText'
 import { useLiveWorkspaceStore } from '@/stores/liveWorkspace'
-defineEmits<{ (e: 'openArchive'): void; (e: 'openPlans'): void }>()
+defineEmits<{ (e: 'openArchive'): void; (e: 'openPlans'): void; (e: 'openEpisode', episodeId: number): void }>()
 const workspace = useLiveWorkspaceStore()
 const replacementComposer = ref<InstanceType<typeof QComposer> | null>(null)
 const answerLength = computed(() => consultationTextLength(workspace.answerText))
@@ -133,6 +138,8 @@ const followUpQuestions = [
 .consultation-flow .narrative-card { padding: 28px; border-color: #dce6f5; background: #f8faff; }
 .reply-heading { display: block; margin-bottom: 16px; color: #526a8c; font-size: 13px; }
 .narrative { display: block; font-size: 18px; line-height: 2; white-space: pre-wrap; overflow-wrap: anywhere; }
+.source-episode-link { width: fit-content; min-height: 44px; padding: 7px 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.source-episode-link::after { border: 0; }
 .reminder-receipt { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; border-color: #d6e5db; background: #f4f8f5; }
 .reminder-receipt > .q-icon { width: 26px; height: 26px; color: #38654a; }
 .reminder-copy { flex: 1 1 180px; font-size: 14px; line-height: 1.8; }
