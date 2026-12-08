@@ -343,14 +343,14 @@ SSE `question` 事件（详情 `clarify.pending` 同构）：
 - 初始生成周期上限 10 问，每个结果修订周期 5 问；到上限不硬停，工作流按现有信息收尾
 - `POST /api/episodes/{id}/skip-clarify` 表示整体停止补问，与单题 `action=skip` 不同
 
-**修订**：结果生成后继续补充（`question_id=null`）沿用同一 `episode_id`，结果按修订版本演进——`episode.revision` 首版为 1，每接受一版 +1；被取代的旧结果保留在 `result_history`（最近三版）供回看。`saved_at` 不随修订重置，提醒按 episode 与 pending 状态去重，且门诊提醒按上海时区同日合并、复评提醒每问诊一张；幂等指纹包含本次原话，迟到旧结果按 `base_revision` 拒收。
+**修订**：结果生成后继续补充（`question_id=null`）沿用同一 `episode_id`，结果按修订版本演进——`episode.revision` 首版为 1，每接受一版 +1；被取代的旧结果保留在 `result_history`（最近三版）供回看。`saved_at` 不随修订重置，提醒按 episode 与 pending 状态去重，且门诊提醒按上海时区同日合并、复评提醒每问诊一张；修订为 `self_observe` 时，原 pending 门诊提醒复用原记录改为随访，不新增提醒。幂等指纹包含本次原话，迟到旧结果按 `base_revision` 拒收。
 
 **状态与出口**（工作流 status → 用户可见）：
 
 | 出口 | 表现 |
 | --- | --- |
 | 完整版 | 现有分诊卡 + 引用核验，不变 |
-| 覆盖范围版 | `gate.out_of_coverage=true`、`notice` 事件带边界声明、`conditions` 整节空；`self_observe` 一律抬到 `clinic`，`emergency` 保留 |
+| 覆盖范围版 | `gate.out_of_coverage=true`、`notice` 事件带边界声明、`conditions` 整节空；保留平台独立核验的 `self_observe`/`clinic`/`emergency`，不再抬档；`narrative` 经 N3 校验后展示 |
 | 没听懂 | `not_understood=true` 时 `question` 事件为温和澄清；无问可发时 `notice` 事件温和结束，不吐分诊模板 |
 | 内容拒收（INVALID_DRAFT / INVALID_UNDERSTANDING） | 非医疗输入的平台内容拒收同样走没听懂出口：`gate.content_rejected=true`，追问一轮、两轮后温和结束，不出门诊兜底；已有结果的补充遇此错保留旧结果 |
 | 空检索 / 平台故障 | 兜底 + `degraded` 标记（io.5 语义不变），`gate.retrieval` 带检索诊断；传输层故障仍走此行，不因内容拒收语义改变 |
@@ -565,7 +565,7 @@ SSE `question` 事件（详情 `clarify.pending` 同构）：
 
 归档结果通过详情 `reminder_created` 与 `done` 事件的同名字段暴露：前端只在它为 `true` 时说「已按建议安排了提醒」。
 
-归档即 `status=saved` 且 `saved_at` 置位；幂等重放不重复归档、不翻倍提醒，已有待处理提醒保持原样。门诊（`recheck`）提醒按同用户同日合并，复评（`followup`）提醒每张对应一次独立随访记录、不合并。未走完的问诊（`generating`/`clarifying`/`failed`）不归档，到期由清理任务物理删除。
+归档即 `status=saved` 且 `saved_at` 置位；幂等重放不重复归档、不翻倍提醒，已有待处理提醒默认保持原样。例外是结果修订为 `self_observe` 且原提醒为 pending `recheck`：复用原记录改为 `followup`，到期时间按该问诊 `created_at` + 48 小时，不新增第二条提醒。门诊（`recheck`）提醒按同用户同日合并，复评（`followup`）提醒每张对应一次独立随访记录、不合并。未走完的问诊（`generating`/`clarifying`/`failed`）不归档，到期由清理任务物理删除。
 
 ### 5.8 `DELETE /api/episodes/{id}`
 

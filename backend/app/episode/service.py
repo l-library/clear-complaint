@@ -511,10 +511,11 @@ async def _archive_with_reminder(session: AsyncSession, episode: Episode) -> Non
 
     引用闸门在落库前已逐字核验，让用户再「核对」是免责仪式；复查提醒挂在
     手动归档上，没点弹窗的人就静默失去闭环。归档与提醒都改为完成时自动；
-    已有待处理提醒时保持原样（幂等重放不翻倍）。门诊就诊提醒同日合并
-    （同一用户同日只需去一次门诊）；复评提醒每张对应一次独立随访记录，
-    不合并。no_conclusion 出口不发任何档位（约束四），但复用自我观察的
-    随访规则建一条复评提醒，随访在这个状态才可达。
+    已有待处理提醒时默认保持原样（幂等重放不翻倍），只有原 pending 门诊
+    提醒在档位修订为 self_observe 时复用原行改为 followup。门诊就诊提醒
+    同日合并（同一用户同日只需去一次门诊）；复评提醒每张对应一次独立随访
+    记录，不合并。no_conclusion 出口不发任何档位（约束四），但复用自我观察
+    的随访规则建一条复评提醒，随访在这个状态才可达。
     """
     triage = str((episode.result or {}).get("triage", ""))
     gate = dict(episode.gate or {})
@@ -526,6 +527,25 @@ async def _archive_with_reminder(session: AsyncSession, episode: Episode) -> Non
             reminder_models.Reminder.status == reminder_models.STATUS_PENDING,
         )
     )
+    # 修订为自我观察后需要的是随访，不是旧的门诊任务；复用原 pending 行，
+    # 反复应用同一结果也不会多出提醒（issue #126）。
+    if (
+        existing is not None
+        and triage == "self_observe"
+        and existing.kind == reminder_models.KIND_RECHECK
+    ):
+        replacement = create_episode_reminder(
+            user_id=episode.user_id,
+            episode_id=episode.id,
+            created_at=episode.created_at,
+            triage=triage,
+            recheck_date=None,
+        )
+        if replacement is not None:
+            existing.kind = replacement.kind
+            existing.due_at = replacement.due_at
+            existing.title = replacement.title
+            existing.body = replacement.body
     created = existing is not None
     if existing is None:
         reminder = create_episode_reminder(
@@ -798,7 +818,7 @@ async def _pipeline(
 
     每次调用带累计 answers 台账与上次 understanding；理解、选题、检索关键词
     全在工作流侧。后端只管四件事：上下文组装、台账与计数、修订与迟到拒收、
-    输出复核（档位科室受控表、引用逐字核验、覆盖范围单向阀）。
+    输出复核（档位科室受控表、引用逐字核验、覆盖出口叙述断言校验）。
     """
     if episode.status in (STATUS_READY, STATUS_SAVED):
         async for event in _broadcast(episode):
@@ -1182,8 +1202,8 @@ async def _apply_coverage(
 ) -> AsyncIterator[tuple[str, dict[str, object]]]:
     """覆盖范围版（issue #23）：理解了、语料不含。
 
-    档位与科室保留、conditions 整节空、单向阀把无依据的 self_observe 抬到
-    clinic；emergency 保留。不装作有依据，也不伪装成 degraded。
+    档位与科室保留、conditions 整节空。引用覆盖与独立档位分开处理；
+    不因缺少病因材料重复定档，不装作有依据，也不伪装成 degraded。
     """
     raw_draft = result.get("draft")
     draft: dict[str, object] = raw_draft if isinstance(raw_draft, dict) else {}
@@ -1192,6 +1212,25 @@ async def _apply_coverage(
         department_primary=str(draft.get("department_primary", "") or ""),
         department_secondary=_optional_str(draft.get("department_secondary")),
     )
+    # 覆盖出口仍有已核验的档位与科室；叙述必须和草稿出口一样先过 N3，
+    # 通过才保存，否则整段缺席（issue #126）。
+    department_names = {
+        name
+        for name in (
+            composed.get("department_primary"),
+            composed.get("department_secondary"),
+        )
+        if isinstance(name, str)
+    }
+    validated = narrative.validate(
+        result.get("narrative"),
+        kept_names=set(),
+        department_names=department_names,
+        triage=str(composed.get("triage", "")),
+    )
+    if validated is not None:
+        composed["narrative"] = validated
+
     gate = dict(episode.gate or {})
     gate.update({"degraded": False, "fallback": False, "out_of_coverage": True})
     v2.supersede_result(episode, composed, gate, previous_gate=previous_gate)
