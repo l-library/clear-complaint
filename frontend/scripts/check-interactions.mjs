@@ -797,6 +797,12 @@ renderedWorkspace.followUpReminder = { title: 'SYNTHETIC FOLLOWUP', status: 'don
 renderedWorkspace.followUpResponse = { advice: { text: 'SYNTHETIC ADVICE' }, supplement: { prepare_idx: [0, 2], watch_for: [], next_question: '' } }
 assert.match(await renderFlow(), /2 项原问诊准备事项/)
 assert.match(await renderFlow(), /查看问诊记录/)
+renderedWorkspace.followUpReminder.source_episode_id = 71
+renderedWorkspace.followUpReminder.source_excerpt = 'SYNTHETIC SOURCE VISIT'
+const sourceVisitHtml = await renderFlow()
+assert.match(sourceVisitHtml, /SYNTHETIC SOURCE VISIT/)
+assert.match(sourceVisitHtml, /查看原问诊/, 'A completed follow-up links directly to its source episode')
+assert.doesNotMatch(sourceVisitHtml, /查看问诊记录/, 'The archive fallback is not shown when the source episode is known')
 const failed = setup()
 await failed.store.initialize()
 failed.setFail(true)
@@ -955,6 +961,7 @@ assert.doesNotMatch(storeSource, /这次没能核验出/, 'The frontend must not
 const workspaceSource = h5(readFileSync(new URL('components/QWorkspace.vue', src), 'utf8'))
 assert.doesNotMatch(workspaceSource, /并按建议安排了提醒/, 'Reminder creation is no longer buried in the composer footer')
 assert.match(workspaceSource, /@open-plans="navigate\('plans'\)"/, 'The receipt opens plans through the existing navigation guards')
+assert.match(workspaceSource, /@open-episode="openSourceEpisode"/, 'The follow-up source action routes through the guarded conversation opener')
 assert.match(workspaceSource, /问诊完成，已保存至健康档案。/)
 assert.match(storeSource, /markResult\(lastUser\?\.id, value\.episode\.revision\)/, 'A detail that lands mid-stream pins its result to the last user bubble, so a supplement keeps its answer and its reply together')
 assert.match(workspaceSource, /class="message-bubble"[^]*?<QResultCard v-for="revision in marksAfter\[message\.id\]/, 'Result cards are nested in the message list directly under the bubble they answer')
@@ -1009,6 +1016,16 @@ function mountComponent(component, store, props = {}) {
 }
 const mountFlow = (workspace, props = {}) => mountComponent('QConsultationFlow', workspace, props)
 const mountCard = (props) => mountComponent('QResultCard', {}, props)
+let openedSourceEpisode
+const followupSourceFlow = mountFlow({
+  followUpReminder: { title: 'SYNTHETIC FOLLOWUP', status: 'done', source_episode_id: 71, source_excerpt: 'SYNTHETIC SOURCE' },
+  followUpResponse: { advice: { text: 'SYNTHETIC ADVICE' }, supplement: null },
+}, { onOpenEpisode: (episodeId) => { openedSourceEpisode = episodeId } })
+const sourceEpisodeButton = followupSourceFlow.find((item) => item.type === 'button' && followupSourceFlow.text().includes('查看原问诊') && String(item.props.class).includes('source-episode-link'))
+assert.ok(sourceEpisodeButton, 'The completed follow-up renders a source episode button')
+sourceEpisodeButton.props.onClick()
+assert.equal(openedSourceEpisode, 71, 'The source episode button emits the backend-provided episode ID')
+followupSourceFlow.stop()
 const unverifiedResult = { ...clone(detail).result, conditions: [{ name: 'SYNTHETIC 未核验情况', evidence: [] }] }
 const unverifiedFlow = mountCard({ result: unverifiedResult, revision: 1, current: true })
 unverifiedFlow.find((item) => item.props['aria-controls'])?.props.onClick()

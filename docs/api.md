@@ -910,7 +910,8 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
         "title": "门诊就诊提醒",
         "body": "按问诊建议尽快就诊，带上问诊记录与正在服用的药物清单。",
         "snooze_count": 0,
-        "source_excerpt": "流涕三天，夜里加重"
+        "source_excerpt": "流涕三天，夜里加重",
+        "source_episode_id": 71
       }
     ]
   },
@@ -920,7 +921,7 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 
 `title` 与 `body` 由后端模板拼装，前端直接展示，不自行组织文案。
 
-`source_excerpt` 可选：复查与随访提醒带上来源问诊的主诉摘要（口径同档案列表的 `complaint_excerpt`，30 字内、超出截断为「…」），前端以一行小字呈现；用药提醒没有来源，**整个字段省略**而不是给 `null`。同日合并的复查只挂首张问诊，摘要只代表那一问诊，不是多次问诊的聚合。
+`source_excerpt` 与 `source_episode_id` 可选：复查与随访提醒带上来源问诊的主诉摘要及问诊 ID（摘要口径同档案列表的 `complaint_excerpt`，30 字内、超出截断为「…」）；前端可据此直接打开原问诊。用药提醒没有来源，**两个字段都整个省略**而不是给 `null`。同日合并的复查只挂首张问诊，来源只代表那一问诊，不是多次问诊的聚合。
 
 ### 10.2 `POST /api/reminders/{id}/respond`
 

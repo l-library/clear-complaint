@@ -13,6 +13,8 @@ class ReminderItem(BaseModel):
     snooze_count: int
     # 来源问诊主诉摘要；用药提醒没有来源，整个字段省略而不是给 null
     source_excerpt: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    # 来源问诊 ID；前端据此直接打开原问诊。用药提醒同样省略。
+    source_episode_id: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ReminderGroups(BaseModel):

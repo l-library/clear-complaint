@@ -106,6 +106,19 @@ def _episode_reminder_id(run_db: RunDb) -> int:
     return cast(int, run_db(query))
 
 
+def _episode_id_for_reminder(run_db: RunDb, reminder_id: int) -> int:
+    async def query(session: AsyncSession) -> int:
+        row = await session.scalar(
+            select(reminder_models.Reminder.episode_id).where(
+                reminder_models.Reminder.id == reminder_id
+            )
+        )
+        assert isinstance(row, int)
+        return row
+
+    return cast(int, run_db(query))
+
+
 def _medication_reminder_row(user_id: int, due_at: datetime) -> reminder_models.Reminder:
     return reminder_models.Reminder(
         user_id=user_id,
@@ -190,6 +203,7 @@ def test_list_recheck_carries_source_excerpt(
 
     assert record["id"] == reminder_id
     assert record["source_excerpt"] == "流涕三天了"
+    assert record["source_episode_id"] == _episode_id_for_reminder(run_db, reminder_id)
 
 
 def test_recheck_due_uses_shanghai_day_for_late_utc_creation(
@@ -218,6 +232,8 @@ def test_recheck_due_uses_shanghai_day_for_late_utc_creation(
     record = _recheck_listing(db_client, user, "2026-01-05")
     assert record["id"] == reminder_id
     assert record["due_at"] == "2026-01-05 09:00:00"
+    assert "source_excerpt" not in record
+    assert "source_episode_id" not in record
     early = db_client.get("/api/reminders?date=2026-01-04", headers=_auth(user))
     assert _body(early)["data"]["groups"]["recheck"] == []
 
@@ -235,6 +251,30 @@ def test_list_medication_omits_source_excerpt(
 
     assert record["id"] == reminder_id
     assert "source_excerpt" not in record
+    assert "source_episode_id" not in record
+
+
+def test_list_followup_carries_source_episode_id(
+    db_client: TestClient,
+    user: dict[str, Any],
+    run_db: RunDb,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """随访完成前也能拿到原问诊 ID，供前端直接返回原上下文。"""
+    _create_episode(db_client, user, monkeypatch, "clinic")
+    recheck_id = _episode_reminder_id(run_db)
+    episode_id = _episode_id_for_reminder(run_db, recheck_id)
+    due = _today_at(10)
+    reminder_id = _insert(run_db, _followup_reminder(1, episode_id, due_at=due))
+
+    response = db_client.get(
+        f"/api/reminders?date={now_shanghai().date().isoformat()}", headers=_auth(user)
+    )
+    record = _body(response)["data"]["groups"]["followup"][0]
+
+    assert record["id"] == reminder_id
+    assert record["source_excerpt"] == "流涕三天了"
+    assert record["source_episode_id"] == episode_id
 
 
 # ---- 用药与复查响应 ----
