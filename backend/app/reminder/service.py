@@ -517,14 +517,39 @@ async def _respond_followup(
         record.degraded = True
     record.supplement = supplement
     record.narrative = narrative_text
+
+    next_reminder = (
+        _next_reminder(
+            user_id=user_id,
+            episode_id=row.episode_id,
+            level=level,
+            answered_at=now_shanghai(),
+        )
+        if row.episode_id is not None
+        else None
+    )
+    if next_reminder is not None:
+        session.add(next_reminder)
     await session.commit()
 
     data: dict[str, object] = {
         "status": row.status,
         "advice": {"level": level, "text": text, "narrative": narrative_text},
         "supplement": supplement,
+        "reminder": _reminder_brief(next_reminder),
     }
     return data
+
+
+def _reminder_brief(row: m.Reminder | None) -> dict[str, object] | None:
+    if row is None:
+        return None
+    return {
+        "id": row.id,
+        "kind": row.kind,
+        "due_at": format_shanghai(row.due_at),
+        "title": row.title,
+    }
 
 
 async def _generate_supplement(
@@ -573,6 +598,38 @@ def _followup_turn(answers: Mapping[str, str], note: str, followup_id: int) -> d
     if note:
         text += f"补充：{note}"
     return {"answer_id": f"fu{followup_id}", "question_id": None, "action": "answer", "text": text}
+
+
+def _next_reminder(
+    *, user_id: int, episode_id: int, level: str, answered_at: datetime
+) -> m.Reminder | None:
+    """随访结论推出下一条提醒：clinic 复查（+3 天 09:00）、自我观察再复评（+48 小时）。
+
+    急诊与结案不建：结论已经要求就医或已经结束，再堆一条待办只会分散注意力。
+    文案与问诊保存时同一套模板，列表页的来源摘要仍按 episode_id 现算。
+    """
+    if level == "clinic":
+        return m.Reminder(
+            user_id=user_id,
+            episode_id=episode_id,
+            kind=m.KIND_RECHECK,
+            status=m.STATUS_PENDING,
+            due_at=_recheck_due(answered_at, None),
+            title="门诊就诊提醒",
+            body="按随访建议尽快就诊，带上问诊记录与正在服用的药物清单。",
+        )
+    if level == "self_observe":
+        due_at = answered_at + FOLLOWUP_AFTER
+        return m.Reminder(
+            user_id=user_id,
+            episode_id=episode_id,
+            kind=m.KIND_FOLLOWUP,
+            status=m.STATUS_PENDING,
+            due_at=due_at,
+            title="上次不适的复评提醒",
+            body=_followup_body(due_at),
+        )
+    return None
 
 
 def _watch_for_copy(episode: Episode) -> list[str]:

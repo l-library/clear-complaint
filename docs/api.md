@@ -943,6 +943,7 @@ data: {"episode_id":9001,"stage":"normalize","text":"正在理解你的描述","
 - 第二层模型调用超时（>8 秒）或字段校验不通过时，`supplement` 为 `null`，响应仍为成功，随访记录标 `degraded`，不重试。
 - `supplement` 不参与 `advice.level` 的判定，也不允许改写第一层文案。
 - `advice.narrative` 是随访的沟通层：复用问诊的独立叙述子流生成、后端 N3 校验后返回。只在 `advice.level` 为 `clinic`/`self_observe` 时生成；`emergency` 与 `closed` 恒为 `null`（急诊文案绝不交给模型）。叙述调用与第二层并发，超时（>15 秒）或校验不过同样为 `null`；它不参与档位判定、不改写 `advice.level`/`advice.text`，也不产生新的问诊或结论。
+- 随访回答给下一条提醒：`clinic` 建复查提醒（`recheck`，回答日 +3 天 09:00，标题「门诊就诊提醒」）；`self_observe` 建复评提醒（`followup`，+48 小时）；`emergency` 与 `closed` 不建，`reminder` 为 `null`。响应里的 `reminder` 是 `{id, kind, due_at, title}`；列表页的来源摘要仍按 `episode_id` 现算，不是文案里的拷贝。
 
 ## 11. 数据管理
 

@@ -800,6 +800,73 @@ def test_followup_emergency_never_calls_narrative(
     assert data["advice"]["narrative"] is None
 
 
+def test_followup_clinic_creates_recheck_reminder(
+    db_client: TestClient,
+    user: dict[str, Any],
+    run_db: RunDb,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _create_episode(db_client, user, monkeypatch, "self_observe")
+    reminder_id = _insert(run_db, _followup_reminder(1, 1))
+
+    response = db_client.post(
+        f"/api/reminders/{reminder_id}/respond",
+        json={
+            "action": "answer",
+            "answers": {"relieved": "no", "visited": "no", "new_symptom": "no"},
+        },
+        headers=_auth(user),
+    )
+    data = _body(response)["data"]
+
+    reminder = cast("dict[str, Any]", data["reminder"])
+    assert data["advice"]["level"] == "clinic"
+    assert reminder["kind"] == "recheck"
+    assert reminder["title"] == "门诊就诊提醒"
+    expected = datetime.combine(
+        now_shanghai().date() + timedelta(days=service.RECHECK_EARLIEST_DAYS),
+        time(9, 0),
+        tzinfo=SHANGHAI,
+    )
+    assert reminder["due_at"] == expected.strftime("%Y-%m-%d %H:%M:%S")
+
+    async def statuses(session: AsyncSession) -> dict[int, str]:
+        rows = (await session.execute(select(reminder_models.Reminder))).scalars().all()
+        return {int(row.id): row.status for row in rows}
+
+    by_id = cast("dict[int, str]", run_db(statuses))
+    assert by_id[reminder_id] == "done"
+    assert by_id[reminder["id"]] == "pending"
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {"relieved": "yes", "visited": "no", "new_symptom": "no"},
+        {"relieved": "yes", "visited": "yes", "new_symptom": "no"},
+    ],
+)
+def test_followup_closed_creates_no_reminder(
+    db_client: TestClient,
+    user: dict[str, Any],
+    run_db: RunDb,
+    monkeypatch: pytest.MonkeyPatch,
+    answers: dict[str, str],
+) -> None:
+    _create_episode(db_client, user, monkeypatch, "self_observe")
+    reminder_id = _insert(run_db, _followup_reminder(1, 1))
+
+    response = db_client.post(
+        f"/api/reminders/{reminder_id}/respond",
+        json={"action": "answer", "answers": answers},
+        headers=_auth(user),
+    )
+    data = _body(response)["data"]
+
+    assert data["advice"]["level"] == "closed"
+    assert data["reminder"] is None
+
+
 def test_followup_rejects_bad_answers(
     db_client: TestClient,
     user: dict[str, Any],
