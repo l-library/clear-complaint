@@ -2151,6 +2151,63 @@ def test_invalid_draft_on_supplement_keeps_verified_result(
     assert fake.calls[1]["base_revision"] == 1
 
 
+def test_supplement_reply_question_keeps_episode_archived(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """补充轮里平台又发问：已归档的问诊不能被挂回 clarifying。
+
+    挂回去的话档案页会渲染追问输入框，而那条问题属于一次已经收尾的补充，
+    用户也没法再补充新信息。按补充失败处理：保留旧结果、只叠加通知，
+    下一次补充仍能从归档态正常发起。
+    """
+    fake = Platform(
+        [
+            _draft_ready(triage="clinic", department="呼吸内科"),
+            _question_response(purpose="associated_symptoms", text="活动时气够用吗？"),
+            _draft_ready(triage="clinic", department="呼吸内科"),
+        ]
+    )
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user, complaint="合成测试：发热", key=_KEY)
+    before = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert before["episode"]["status"] == "saved"
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={"question_id": None, "action": "answer", "text": "昨晚开始有点咳嗽"},
+        headers=_sse_headers(user, "ccccccc1-cccc-4ddd-8eee-ffffffffffff"),
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+    done = dict(events[-1][1])
+
+    assert events[-1][0] == "done"
+    assert [event[0] for event in events].count("question") == 0
+    assert done["triage"] == "clinic"
+    assert done["gate"]["supplement_failed"] is True
+    assert [dict(event[1]) for event in events if event[0] == "notice"][-1]["kind"] == (
+        "supplement_failed"
+    )
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["episode"]["status"] == "saved"
+    assert detail["episode"]["revision"] == 1
+    assert detail["result"] == before["result"]
+    # 档案页拿不到待答问题，也就不渲染追问输入框
+    assert detail["clarify"] is None
+
+    # 归档态没被顶住：再补充一次照常走修订
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={"question_id": None, "action": "answer", "text": "咳嗽有痰"},
+        headers=_sse_headers(user, "ddddddd1-cccc-4ddd-8eee-ffffffffffff"),
+    ) as stream:
+        body = stream.read().decode()
+    assert dict(_parse_events(body)[-1][1])["revision"] == 2
+
+
 def _invalid_understanding_response() -> dict[str, Any]:
     """4004 INVALID_UNDERSTANDING 实测形态（harsh 评审场景 10）：理解拒收。
 
