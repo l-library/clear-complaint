@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.account.models import Profile, User
+from app.archive.models import CaseRecord
 from app.common.clock import now_shanghai
 from app.daily import mock_watch, platform, service
 from app.daily.models import DailyReport
@@ -21,7 +22,7 @@ from app.episode.models import Episode
 RunDb = Callable[[Callable[[AsyncSession], Awaitable[Any]]], Any]
 
 DAY = date(2026, 11, 23)
-WORKFLOW_VERSION = "2026-11-24.daily-companion.2"
+WORKFLOW_VERSION = "2026-12-08.daily-companion.4.0.context-analysis"
 
 
 def snapshot(row: DailyReport) -> dict[str, Any]:
@@ -108,6 +109,38 @@ def add_episode(
         session.add(episode)
         await session.commit()
         return episode.id
+
+    return int(run_db(op))
+
+
+def add_case(
+    run_db: RunDb,
+    user_id: int,
+    *,
+    visit_date: date | None = date(2026, 11, 20),
+    institution: str | None = "示例医院",
+    department: str | None = "呼吸内科",
+    chief_complaint: str | None = "咳嗽三天",
+    medical_history: str | None = "高血压五年",
+    examinations: str | None = "胸片未见异常",
+    original_diagnosis: str | None = "社区获得性肺炎",
+    original_management: str | None = "口服抗生素",
+) -> int:
+    async def op(session: AsyncSession) -> int:
+        row = CaseRecord(
+            user_id=user_id,
+            visit_date=visit_date,
+            institution=institution,
+            department=department,
+            chief_complaint=chief_complaint,
+            medical_history=medical_history,
+            examinations=examinations,
+            original_diagnosis=original_diagnosis,
+            original_management=original_management,
+        )
+        session.add(row)
+        await session.commit()
+        return row.id
 
     return int(run_db(op))
 

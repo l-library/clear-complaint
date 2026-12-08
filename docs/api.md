@@ -1160,7 +1160,7 @@ request.v2 新增可选顶层字段 `clinical_records`，由后端开关 `AGENTA
   "status": "ready",
   "degraded": false,
   "data_source": "mock",
-  "workflow_version": "2026-11-24.daily-companion.2",
+  "workflow_version": "2026-12-08.daily-companion.4.0.context-analysis",
   "summary": {
     "title": "今天的健康小结",
     "greeting": "今天辛苦了，我们一起回看设备留下的记录。",
@@ -1216,8 +1216,8 @@ request.v2 新增可选顶层字段 `clinical_records`，由后端开关 `AGENTA
 }
 ```
 
-- `data_source` 当前恒为 `mock`（真实设备适配在后续阶段），前端必须展示模拟标记，模拟记录不得混入真实档案或告警。
-- `degraded` 由内部 `status` 折出，前端不比较字符串：`status=degraded` 时正文是模板兜底，加降级标记后照常展示。
+- `data_source` 当前恒为 `mock`（真实设备适配在后续阶段），后端全链路保留该字段；当前产品版本不在页面重复展示模拟标记，字段仍供追溯，模拟记录不得混入真实档案或告警。
+- `degraded` 由内部 `status` 折出，前端不比较字符串：`status=degraded` 表示平台逐段校验后保留了通过校验的正文、关联与 `source_refs`，只丢掉被拒片段；页面加「部分内容未通过校验」标记后照常展示，不整份替换为固定模板。
 - `summary` 的板块文案由工作流模板生成，后端只核对板块、来源与日期，不改写；`used_record_ids` 必须能在当前档案里回查。
 - `summary` 的四个内容板块 `highlights`、`health_connections`、`gentle_reminders`、`tomorrow_actions` 都是**对象数组**，不是字符串数组；某个板块可以合法地为空数组（例如当天所有指标都正常时不产生温和提醒），前端不得因此判定报告异常。每个条目的字段：
 

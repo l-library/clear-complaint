@@ -23,7 +23,18 @@ NINE_KEYS = {
 }
 
 
-def _request(**overrides: object) -> dict[str, Any]:
+def _baseline(watch: dict[str, Any] | None = None) -> dict[str, Any]:
+    watch = watch or watch_data_with(1)
+    device = watch["device"]
+    assert isinstance(device, dict)
+    return {
+        "device_id": device["id"],
+        "days": 7,
+        "metrics": {"steps": {"mean": 4600, "unit": "count"}},
+    }
+
+
+def _request(*, baseline: dict[str, Any] | None = None, **overrides: object) -> dict[str, Any]:
     watch = watch_data_with(1)
     archive: dict[str, object] = {
         "snapshot_id": archive_module.payload_hash({}),
@@ -39,6 +50,7 @@ def _request(**overrides: object) -> dict[str, Any]:
         watch_data=watch,
         health_archive=archive,
         safety=service.safety_context(watch),
+        baseline=baseline,
     )
     request.update(overrides)
     return request
@@ -47,7 +59,7 @@ def _request(**overrides: object) -> dict[str, Any]:
 def test_request_key_set_is_exactly_the_whitelisted_subset() -> None:
     request = _request()
 
-    # baseline 需要同设备 7 天历史，v1 没有来源，按 16.8.5「没有就省略」不发送
+    # 没有可用基线时按 16.8.5「没有就省略」不发送
     assert set(request) == NINE_KEYS - {"baseline"}
     assert set(request) <= NINE_KEYS
     assert request["schema_version"] == "clear-complaint.daily-companion.request.v1"
@@ -58,6 +70,13 @@ def test_request_key_set_is_exactly_the_whitelisted_subset() -> None:
     assert isinstance(watch, dict) and watch["date"] == request["report_date"]
 
 
+def test_request_includes_baseline_when_available() -> None:
+    request = _request(baseline=_baseline())
+
+    assert set(request) == NINE_KEYS
+    assert request["baseline"] == _baseline()
+
+
 def test_request_rejects_extra_top_level_key() -> None:
     request = _request(user_memory={"note": "调试字段"})
 
@@ -66,6 +85,37 @@ def test_request_rejects_extra_top_level_key() -> None:
 
     assert excinfo.value.code is ErrorCode.INVALID_PARAM
     assert "user_memory" in excinfo.value.message
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"device_id": "another-watch"}, "baseline.device_id"),
+        ({"days": 6}, "baseline.days"),
+        ({"metrics": {}}, "baseline.metrics"),
+        (
+            {
+                "metrics": {
+                    "steps": {"mean": 4600, "unit": "count"},
+                    "hrv": {"mean": 40, "unit": "ms"},
+                }
+            },
+            "baseline.metrics.hrv.method",
+        ),
+        ({"metrics": {"steps": {"mean": "4600", "unit": "count"}}}, "baseline.metrics.steps.mean"),
+        ({"metrics": {"steps": {"mean": 4600, "unit": ""}}}, "baseline.metrics.steps.unit"),
+        ({"metrics": {"unknown": {"mean": 1, "unit": "x"}}}, "baseline.metrics 不支持 unknown"),
+    ],
+)
+def test_request_rejects_invalid_baseline(change: dict[str, object], message: str) -> None:
+    baseline = _baseline() | change
+    request = _request(baseline=baseline)
+
+    with pytest.raises(BizException) as excinfo:
+        service.validate_request(request)
+
+    assert excinfo.value.code is ErrorCode.INVALID_PARAM
+    assert message in excinfo.value.message
 
 
 def test_request_rejects_watch_date_mismatch() -> None:
@@ -137,11 +187,54 @@ def test_request_rejects_oversized_json(monkeypatch: pytest.MonkeyPatch) -> None
     assert "500" in excinfo.value.message
 
 
-def test_safety_context_disallows_individual_plans_in_v1() -> None:
+def test_safety_context_disallows_individual_plans_without_confirmed_guidance() -> None:
     context = service.safety_context(watch_data_with(1))
 
     assert context == {
         "review_required": False,
+        "activity_allowed": False,
+        "sleep_advice_allowed": False,
+    }
+
+
+def test_safety_context_allows_only_confirmed_matching_topics() -> None:
+    watch = watch_data_with(1)
+    activity = {"topic": "activity", "confirmed": True, "text": "每天走 3000 步"}
+
+    assert service.safety_context(watch, [activity]) == {
+        "review_required": False,
+        "activity_allowed": True,
+        "sleep_advice_allowed": False,
+    }
+
+    sleep = {"topic": "sleep", "confirmed": True, "text": "23 点前上床"}
+    assert service.safety_context(watch, [activity, sleep]) == {
+        "review_required": False,
+        "activity_allowed": True,
+        "sleep_advice_allowed": True,
+    }
+
+    routine = {"topic": "routine", "confirmed": True, "text": "每天记录血压"}
+    unconfirmed = {"topic": "activity", "confirmed": False, "text": "每天走 3000 步"}
+    blank = {"topic": "sleep", "confirmed": True, "text": "  "}
+    assert service.safety_context(watch, [routine, unconfirmed, blank]) == {
+        "review_required": False,
+        "activity_allowed": False,
+        "sleep_advice_allowed": False,
+    }
+
+
+def test_safety_context_review_blocks_confirmed_guidance() -> None:
+    watch = watch_data_with(
+        1, ecg={"recorded": True, "device_label": "abnormal", "quality": "usable"}
+    )
+    guidance = [
+        {"topic": "activity", "confirmed": True, "text": "每天走 3000 步"},
+        {"topic": "sleep", "confirmed": True, "text": "23 点前上床"},
+    ]
+
+    assert service.safety_context(watch, guidance) == {
+        "review_required": True,
         "activity_allowed": False,
         "sleep_advice_allowed": False,
     }

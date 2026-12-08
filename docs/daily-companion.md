@@ -1,7 +1,10 @@
 # 每日健康关怀（Daily Companion）实施计划
 
 状态：**已实施（D1–D4 落地，D5 推迟）**。D1–D3 已分别随 #37 / #38 / #39 合入，D4 为前端展示页；
-D5（真实设备适配、定时生成、推送、Key 轮换）另行立项。平台契约以交接文档 16.8 为准
+2026-12-08 又按 issue #128 接入 v4.0 的病历摘要、个人基线与建议权限（见第 4 节），
+同日用 `backend/.env` 的真实凭据完成 v4 冒烟（published，2 条合成请求）：平台接受
+`medical_records`、`baseline` 与 `safety_context`，返回 `degraded / MODEL_OUTPUT_REJECTED`，
+保留通过校验的正文与 `source_refs`；本轮未复现 `ready`。D5（真实设备适配、定时生成、推送、Key 轮换）另行立项。平台契约以交接文档 16.8 为准
 （私有目录 `Documents/private/clear-complaint/`，密钥不入库）。
 
 ## 1. 想法与边界
@@ -83,7 +86,7 @@ backend/
 ├── app/agent/client.py         workflow 映射表增加 daily：请求/响应 schema、超时 60s
 ├── app/daily/                  新领域包（router / service / schema / models）
 │   ├── mock_watch.py           合成手表数据生成器，data_source=mock，绝不读真实患者数据
-│   ├── archive.py              档案摘要组装：profile + episode 摘要 → consultations
+│   ├── archive.py              档案摘要组装：profile + episode → consultations，case → medical_records
 │   ├── models.py              daily_report 表
 │   └── ...
 └── alembic/versions/0008_*    daily_report 迁移
@@ -103,22 +106,30 @@ frontend/src/pages/daily/       展示页 QDailyReport（D4 已落地，接口�
 - 不做：user_memory、逐秒采样、ECG 波形、通用健康评分、推送。工作流本版
   就没有这些入口，文档明说不假装支持。
 
-## 4. 档案输入的现状（关键短板，先说清）
+## 4. 档案、基线与建议权限的现状
 
-v1 能组装出的档案是薄的：
+v1 的档案偏薄；v4.0 补上了病历摘要与个人基线，但确认疾病和照护安排仍没有来源：
 
 | 16.8.4 字段 | v1 来源 | 现状 |
 | --- | --- | --- |
 | `profile` | 账户档案 | 可用（preferred_name/age/sex） |
 | `consultations` | episode 列表摘要 | 可用（已有问诊记录） |
-| `confirmed_conditions` | 无来源 | 病历导入尚无后端接口，episode 的「可能相关情况」按契约不得转确诊，恒为 `[]` |
-| `medical_records` | 无来源 | 恒为 `[]`，等病历导入功能 |
-| `care_guidance` | 无来源 | 无「已确认照护安排」实体，恒为 `[]` |
+| `confirmed_conditions` | 无结构化确认来源 | 恒为 `[]`：episode 的「可能相关情况」按契约不得转确诊 |
+| `medical_records` | 用户手工保存的病例记录 | 可用：`archive.service.list_case_summaries` 读取本人、未删除、`visit_date <= report_date` 的记录，取最近 60 条；`id=case{id}`，摘要按固定字段拼接并截断到 800 字符，机构名不发送 |
+| `care_guidance` | 无结构化来源 | 恒为 `[]`：没有「已确认照护安排」实体，不把模型建议自动标成 `confirmed: true` |
 
-无档案用例已实测可用，薄档案只会少生成「与个人照护目标的联系」板块，
-不会出错。**这意味着情绪价值的核心闭环（肯定 + 温和提醒）在 v1 就能走通，
-「联系疾病」板块要等病历导入和照护安排实体落地后才长出来。** 这是排序的
-主要依据，也是要向提出想法的人明说的预期差。
+`medical_records` 已经接入手工病例记录，模型可以结合病历做关联分析；但
+`confirmed_conditions` 与 `care_guidance` 仍为空，所以「联系已确认疾病/已确认
+照护安排」的板块不会凭空出现。个人基线由同一台 mock 手表在报告日前的 7 天
+确定性记录计算，只有 steps、sleep_duration、rhr、hrv 四项；任一天缺失、单位
+或 HRV method 不一致就不比较，四项都不合格时省略 `baseline`，不补造观测值。
+
+建议权限按 16.8.5 的策略：`review_required=true` 时两项一律 false；否则只有
+`care_guidance` 中存在 `confirmed: true`、topic 匹配且 text 非空的安排才放行
+对应项，`routine` 不授权。当前没有照护安排实体，生产请求的
+`activity_allowed` / `sleep_advice_allowed` 都是 false；测试用合成安排覆盖放行
+分支。**情绪价值的核心闭环（肯定 + 温和提醒）可以走通，但「按已确认医嘱调整
+活动/作息」要等照护安排实体落地。**
 
 ## 5. 分阶段计划与验收
 
@@ -128,7 +139,7 @@ v1 能组装出的档案是薄的：
 | D1 | Settings 两条配置 + client 增加 daily 映射 + fake transport 单测 | `uv run pytest` 全绿；不新增任何公开路由 | 已完成（#37） |
 | D2 | `app/daily` 领域包：mock_watch、archive 组装、daily_report 表与迁移、五种 status 分支、快照幂等 | 单测覆盖 status 分支与档案组装；迁移从空库可重放；`invalid_input` 的 `summary=null`、`data_quality={}`、`data_source=unknown` 不触发解析异常 | 已完成（#38） |
 | D3 | 公开 API：`POST /api/daily/generate`、`GET /api/daily`；错误码映射；`docs/api.md` 登记 | HTTP 层测试覆盖五状态、幂等、无报告、失败不落库；另做一次真平台端到端冒烟（生成→查询→清数据→注销）。原写的「Playwright 重放四用例」因平台 25 项填值文件未交付改为上述方式 | 已完成（#39） |
-| D4 | 前端展示页与文案（协作者） | 手册走查：模拟标记可见、degraded 标记可见、不出现诊断措辞 | 已完成 |
+| D4 | 前端展示页与文案（协作者） | 手册走查：degraded 显示「部分内容未通过校验」、不出现诊断措辞；模拟来源由 `data_source` 保留，页面不重复标记 | 已完成 |
 | D5 | 真实设备适配、定时生成、推送、Key 轮换 | 另行立项 | 推迟 |
 
 每阶段一个 PR，按仓库门禁（ruff/mypy/pytest + CI 两 job）走。

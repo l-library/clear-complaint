@@ -64,7 +64,7 @@ const today = reportDate()
 const yesterday = reportDate(-1)
 const EMPTY_HEADING = '每日小结'
 const BLOCKS = [
-  { key: 'highlights', title: '今天值得肯定的事' },
+  { key: 'highlights', title: '今天的主要发现' },
   { key: 'health_connections', title: '和你照护目标的联系' },
   { key: 'gentle_reminders', title: '温和提醒' },
   { key: 'tomorrow_actions', title: '明天可以做的小事' },
@@ -98,10 +98,12 @@ const heading = computed(() => {
 const greeting = computed(() => asText(summary.value?.greeting))
 const closing = computed(() => asText(summary.value?.closing))
 const meta = computed(() => {
+  // 产品决定不在页面重复 mock 标记；接口仍保留 data_source 供追溯。
   const value = report.value
   if (!value) return ''
   return [
     value.report_date,
+    value.degraded ? '部分内容未通过校验' : '',
     value.updated_at ? `更新于 ${value.updated_at}` : '',
   ].filter(Boolean).join(' · ')
 })
