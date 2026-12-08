@@ -66,18 +66,19 @@ function chooseTxt() {
     success: (result) => {
       const chosen = Array.isArray(result.tempFiles) ? result.tempFiles[0] : result.tempFiles
       if (!(chosen instanceof File)) { message.value = '文件读取失败，请改用粘贴'; return }
-      const reader = new FileReader()
-      reader.onload = () => {
-        const text = reader.result
-        if (typeof text !== 'string') { message.value = '文件读取失败，请改用粘贴'; return }
-        recordText.value = text
-        message.value = ''
-      }
-      reader.onerror = () => { message.value = '文件读取失败，请改用粘贴' }
-      reader.readAsText(chosen)
+      void readTxt(chosen)
     },
     fail: () => { message.value = '文件读取失败，请改用粘贴' },
   })
+}
+async function readTxt(file: File) {
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
+    recordText.value = text
+    message.value = ''
+  } catch {
+    message.value = '文件读取失败，请改用粘贴'
+  }
 }
 async function recognize() {
   if (submitting.value || overflow.value) return
