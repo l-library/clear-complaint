@@ -50,6 +50,8 @@ export interface EpisodeTurn {
   question: string | null
   action: AnswerAction
   text: string
+  /** 这条补充推出的结果版本；问诊追问不产生结果，恒为 null */
+  revision: number | null
 }
 
 /** 危机处置载荷：固定文案与求助渠道，无分诊段落（issue #23 第 6 节） */

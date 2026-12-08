@@ -8,10 +8,16 @@
         <button role="button" tabindex="0" @keydown="activateButton" class="live-primary" :disabled="workspace.pending" @click="workspace.submitFollowUp">提交随访</button>
       </template>
       <text v-else class="live-notice">本次随访已处理，记录已保存。</text>
-      <view v-if="workspace.followUpResponse?.advice" class="result-section"><text class="live-label">复评建议</text><text class="live-preserve">{{ workspace.followUpResponse.advice.text }}</text><text v-for="item in workspace.followUpResponse.supplement?.watch_for || []" :key="item" class="prep-item">{{ item }}</text><text class="prep-item">{{ workspace.followUpResponse.supplement?.next_question || '' }}</text></view>
+      <view v-if="workspace.followUpResponse?.advice" class="result-section"><text class="live-label">复评建议</text><text v-if="workspace.followUpResponse.advice.narrative" class="live-preserve">{{ workspace.followUpResponse.advice.narrative }}</text><text class="live-preserve">{{ workspace.followUpResponse.advice.text }}</text><text v-for="item in workspace.followUpResponse.supplement?.watch_for || []" :key="item" class="prep-item">{{ item }}</text><text class="prep-item">{{ workspace.followUpResponse.supplement?.next_question || '' }}</text></view>
       <view v-if="workspace.followUpResponse?.supplement?.prepare_idx.length" class="result-section">
         <text class="live-label">就医准备</text><text class="live-muted">本次随访关联了 {{ workspace.followUpResponse.supplement.prepare_idx.length }} 项原问诊准备事项，请在原问诊清单中查看。</text>
         <button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="$emit('openArchive')">查看问诊记录</button>
+      </view>
+      <view v-if="workspace.followUpResponse?.reminder" class="result-section">
+        <text class="live-label">下次提醒</text>
+        <text class="live-preserve">{{ workspace.followUpResponse.reminder.title }} · {{ workspace.followUpResponse.reminder.due_at }}</text>
+        <text class="live-muted">已加入健康计划，到时会在提醒里出现。</text>
+        <button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="$emit('openPlans')">查看健康计划</button>
       </view>
     </view>
     <view v-if="workspace.safety" class="live-card crisis-card" role="alert" aria-live="assertive">
