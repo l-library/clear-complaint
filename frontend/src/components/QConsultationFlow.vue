@@ -8,10 +8,16 @@
         <button role="button" tabindex="0" @keydown="activateButton" class="live-primary" :disabled="workspace.pending" @click="workspace.submitFollowUp">提交随访</button>
       </template>
       <text v-else class="live-notice">本次随访已处理，记录已保存。</text>
-      <view v-if="workspace.followUpResponse?.advice" class="result-section"><text class="live-label">复评建议</text><text class="live-preserve">{{ workspace.followUpResponse.advice.text }}</text><text v-for="item in workspace.followUpResponse.supplement?.watch_for || []" :key="item" class="prep-item">{{ item }}</text><text class="prep-item">{{ workspace.followUpResponse.supplement?.next_question || '' }}</text></view>
+      <view v-if="workspace.followUpResponse?.advice" class="result-section"><text class="live-label">复评建议</text><text v-if="workspace.followUpResponse.advice.narrative" class="live-preserve">{{ workspace.followUpResponse.advice.narrative }}</text><text class="live-preserve">{{ workspace.followUpResponse.advice.text }}</text><text v-for="item in workspace.followUpResponse.supplement?.watch_for || []" :key="item" class="prep-item">{{ item }}</text><text class="prep-item">{{ workspace.followUpResponse.supplement?.next_question || '' }}</text></view>
       <view v-if="workspace.followUpResponse?.supplement?.prepare_idx.length" class="result-section">
         <text class="live-label">就医准备</text><text class="live-muted">本次随访关联了 {{ workspace.followUpResponse.supplement.prepare_idx.length }} 项原问诊准备事项，请在原问诊清单中查看。</text>
         <button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="$emit('openArchive')">查看问诊记录</button>
+      </view>
+      <view v-if="workspace.followUpResponse?.reminder" class="result-section">
+        <text class="live-label">下次提醒</text>
+        <text class="live-preserve">{{ workspace.followUpResponse.reminder.title }} · {{ workspace.followUpResponse.reminder.due_at }}</text>
+        <text class="live-muted">已加入健康计划，到时会在提醒里出现。</text>
+        <button role="button" tabindex="0" @keydown="activateButton" class="live-link" @click="$emit('openPlans')">查看健康计划</button>
       </view>
     </view>
     <view v-if="workspace.safety" class="live-card crisis-card" role="alert" aria-live="assertive">
@@ -56,6 +62,15 @@
     <view v-if="workspace.notice?.kind === 'result_updated'" class="live-card" role="status" aria-live="polite">
       <text class="live-subtitle">建议已更新</text>
       <text class="live-preserve">{{ workspace.notice.text }}</text>
+    </view>
+    <!-- 旧版结论不删：新版接在下面，旧版连同它自己那次的叙述原样留在这里 -->
+    <view v-for="version in workspace.resultHistory" :key="`version-${version.revision}`" class="live-card version-card">
+      <view v-if="version.result.narrative" class="version-narrative"><text class="reply-heading">清诉当时回复</text><text class="narrative">{{ version.result.narrative }}</text></view>
+      <view class="live-row"><text class="live-subtitle">建议摘要 · 第 {{ version.revision }} 版</text><text class="triage-badge" :class="{ emergency: version.result.triage === 'emergency' }">{{ version.result.triage_label }}</text></view>
+      <text v-if="version.result.urgency_note" class="urgency">{{ version.result.urgency_note }}</text>
+      <view v-if="version.result.triage !== 'self_observe' && version.result.department_primary" class="department-row"><text class="live-label">建议科室</text><text>{{ version.result.department_primary }}<text v-if="version.result.department_secondary"> / {{ version.result.department_secondary }}</text></text></view>
+      <view v-if="version.result.prep.go_now.length" class="result-section safety-section"><text class="live-label">出现这些情况，请及时就医</text><text v-for="(item, index) in version.result.prep.go_now" :key="index" class="prep-item">{{ item }}</text></view>
+      <text class="live-muted version-note">这一版已被后来补充的信息更新</text>
     </view>
     <!-- 叙述原文独立展示，流内先到即可显示；缺席时不以模板补位。 -->
     <view v-if="workspace.narrative" class="live-card narrative-card">
@@ -147,6 +162,10 @@ const prepSections = computed(() => isSelfObserve.value ? [] : ([
 .department-row { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 14px; font-size: 14px; }
 .department-row .live-label { margin: 0; color: #70706a; }
 .consultation-flow .narrative-card { padding: 28px; border-color: #dce6f5; background: #f8faff; }
+.consultation-flow .version-card { margin-top: 12px; border-style: dashed; background: #fcfcfa; }
+.version-card .version-narrative { margin-bottom: 18px; }
+.version-card .narrative { font-size: 16px; }
+.version-note { display: block; margin-top: 14px; }
 .reply-heading { display: block; margin-bottom: 16px; color: #526a8c; font-size: 13px; }
 .narrative { display: block; font-size: 18px; line-height: 2; white-space: pre-wrap; overflow-wrap: anywhere; }
 .result-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; margin-top: 20px; padding: 12px 0 0; border: 0; border-top: 1px solid #e4e4df; border-radius: 0; background: transparent; color: #526078; font-size: 13px; text-align: left; }

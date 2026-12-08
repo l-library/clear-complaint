@@ -879,6 +879,18 @@ assert.ok(narrativeHtml.indexOf(narrativeText) < narrativeHtml.indexOf('建议�
 assert.match(narrativeHtml, /class="live-card narrative-card"/, 'The narrative owns a full card, not an inset inside the fixed result')
 const quietNarrativeHtml = await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => ({ detail: clone(detail), result: clone(detail).result, narrative: null, pending: false, followUpReminder: null }) } })
 assert.doesNotMatch(quietNarrativeHtml, /class="narrative"|沟通说明|SYNTHETIC NARRATIVE|AI 生成|正在整理/, 'No narrative element, label, or placeholder may render when the section is absent')
+// 补充信息后的旧版结论不删：旧版连同它自己那次的叙述接在现行版本之上，按修订号从旧到新
+const historyDetail = { ...clone(detail), episode: { ...clone(detail).episode, revision: 3 }, result_history: [
+  { revision: 1, result: { ...clone(detail).result, narrative: 'SYNTHETIC FIRST NARRATIVE', triage_label: 'SYNTHETIC FIRST LABEL' }, gate: null },
+  { revision: 2, result: { ...clone(detail).result, narrative: 'SYNTHETIC SECOND NARRATIVE', triage_label: 'SYNTHETIC SECOND LABEL' }, gate: null },
+] }
+const historyHtml = await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => ({ detail: historyDetail, result: { ...clone(detail).result, narrative: 'SYNTHETIC CURRENT NARRATIVE' }, narrative: 'SYNTHETIC CURRENT NARRATIVE', resultHistory: historyDetail.result_history, pending: false, followUpReminder: null }) } })
+assert.match(historyHtml, /清诉当时回复/, 'An old version keeps its own narrative under its own heading')
+assert.match(historyHtml, /建议摘要 · 第 1 版/, 'Each superseded version is labelled with its revision number')
+assert.ok(historyHtml.indexOf('SYNTHETIC FIRST NARRATIVE') < historyHtml.indexOf('SYNTHETIC SECOND NARRATIVE'), 'Superseded versions read oldest first')
+assert.ok(historyHtml.indexOf('SYNTHETIC SECOND NARRATIVE') < historyHtml.indexOf('SYNTHETIC CURRENT NARRATIVE'), 'The current version sits below every older one, so a new version always appears underneath')
+assert.ok(historyHtml.indexOf('SYNTHETIC CURRENT NARRATIVE') < historyHtml.indexOf('SYNTHETIC CURRENT NARRATIVE') + historyHtml.slice(historyHtml.indexOf('SYNTHETIC CURRENT NARRATIVE')).indexOf('建议摘要'), 'The current narrative stays above its own summary')
+assert.doesNotMatch(narrativeHtml, /清诉当时回复|第 1 版/, 'No version history renders while the episode has never been revised')
 narrativeApp.store.newConversation()
 assert.equal(narrativeApp.store.narrative, null)
 assert.equal(await narrativeApp.store.openConversation('71'), true)

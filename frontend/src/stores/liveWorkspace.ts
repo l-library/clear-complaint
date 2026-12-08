@@ -192,6 +192,8 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
     const run = ++generation, owner = auth.user?.id
     return () => run === generation && owner === auth.user?.id
   }
+  // 旧版结论不删：每次补充都会留下上一版的叙述与建议，按修订号从旧到新排在现行版本之上
+  const resultHistory = computed(() => [...(detail.value?.result_history ?? [])].sort((left, right) => left.revision - right.revision))
   function replayMessages(value: EpisodeDetail) {
     messages.value = []; addMessage('user', value.episode.complaint_text)
     for (const turn of value.turns ?? []) {
@@ -493,7 +495,7 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   function clearInputNotice() { if (inputNotice && error.value === inputNotice) { error.value = ''; inputNotice = '' } }
   watch(draft, clearInputNotice)
   watch(answerText, clearInputNotice)
-  return { auth, screen, activeTab, draft, messages, pending, error, stage, patientProfile, detail, result, episodeId,
+  return { auth, screen, activeTab, draft, messages, pending, error, stage, patientProfile, detail, result, resultHistory, episodeId,
     pendingQuestion, answerText, safety, narrative, notice, noConclusionText, announcement, streamActive, failed, waitingForDetail, canRetryCreate, recentFailedTurn, editingReplacement, replacementDraft, saved, reminderCreated, profile, activeConversation, recentConversations, history, historyTotal, historyPage,
     accountOpen, initialized, readyToSend, selectedPlanTab, closeAccount,
     followUpReminder, followUpAnswers, followUpNote, followUpResponse, startFollowUp, submitFollowUp,

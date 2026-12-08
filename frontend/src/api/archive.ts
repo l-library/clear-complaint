@@ -59,7 +59,9 @@ export interface ReminderResponse {
 export interface ReminderResponseResult {
   status: 'pending' | 'done'
   due_at?: string
-  advice?: { level: string; text: string }
+  advice?: { level: string; text: string; narrative: string | null }
+  /** 随访结论推出的下一条提醒；急诊与结案不建，字段为 null 或整个缺席。 */
+  reminder?: { id: number; kind: string; due_at: string; title: string } | null
   supplement?: { watch_for: string[]; prepare_idx: number[]; next_question: string } | null
 }
 
