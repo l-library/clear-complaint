@@ -333,11 +333,12 @@ def supersede_result(
 
 
 def pair_answer_with_revision(episode: Episode, revision: int) -> None:
-    """记下这一版结果由哪条补充回答推出，供对话流按版本回看配对。
+    """记下这一版结果由哪条回答推出，供对话流按版本回看配对。
 
     台账不能带后端字段（raw_answers 原样发给平台，四键契约之外会被拒），
-    所以配对存在 clarify_state 里；只有成功的补充会走到 supersede_result，
-    最后一条补充台账就是这一版的触发器。首版结果之前没有补充台账，不写。
+    所以配对存在 clarify_state 里。走到 supersede_result 的都是真正产生
+    结果的轮次，最后一条台账回答就是这一版的触发器：首版由追问回答推出，
+    之后每版由补充回答推出，两类都要配对，否则重开历史时首版会落错气泡。
     """
     ledger = episode.raw_answers
     if not isinstance(ledger, list):
@@ -346,7 +347,7 @@ def pair_answer_with_revision(episode: Episode, revision: int) -> None:
         (
             row
             for row in reversed(ledger)
-            if isinstance(row, dict) and row.get("question_id") is None
+            if isinstance(row, dict) and isinstance(row.get("answer_id"), str)
         ),
         None,
     )
