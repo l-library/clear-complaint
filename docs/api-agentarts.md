@@ -1,6 +1,6 @@
 # 清诉工作流 API 对接
 
-更新日期：2026-11-26。
+更新日期：2026-12-08。
 
 本文件定义后端调用四个AgentArts工作流的接口、请求示例和响应处理。2026-11-24新增每日健康关怀，详见16.8；保留原三条工作流契约。与[清诉业务API文档](api.md)配套：本文引用的第1–15节均指该文档中的公开业务API。注意两份文档都有第16节但内容不同：本文第16节是**后端 → AgentArts 的内部契约**，api.md 第16节是同名功能的**公开业务接口**；跨文件引用时请写明文件名，不要只写“第16节”。
 
@@ -9,6 +9,7 @@
 
 ## 交接变更记录
 
+- **Triage 覆盖不足/轻症随访后端同步（issue #126，2026-12-08）**：平台发布版本 `2026-12-08.mainflow-io.6.issue108.5`（与 `.4` 为同一组三项修复）。后端落地：覆盖不足出口不再把独立核验的 `self_observe` 抬成 `clinic`；覆盖不足的 `narrative` 通过同一 N3 后随 `result` 保存并展示；结果修订为 `self_observe` 时，原 pending 门诊提醒复用原记录改为随访，不新增第二条。公开 API 字段不变，详见 issue #126。
 - **Triage 叙述层已联调（issue #49，2026-11-28 平台交接《Triage narrative 平台交接（仅变动）》）：工作流 `2026-11-28.mainflow-io.6.narrative.5` 在响应顶层新增 `narrative: string | null`，无新增请求字段，见 16.3-v2 响应段的叙述字段说明**。后端 N3 已接入透传、断言后校验四规则与降级语义，并补上 `controlled_hashes` 的后端核对（此前无人读取）。
 - **Triage 已切换到 `Triage-Workflow-IO6-Issue31Fix`（`2026-11-26.mainflow-io.6.issue31.1`，request.v2 / workflow.v2）：原文进、理解出，见 16.3-v2**。后端预提取与追问模板随之退役；Profile 与 Followup 维持 `.2`，Daily 协议保留尚未接入。前身 RouteSafe 运行时（`agent-arts-5f50106a25aa496abf99dfd7c362e5c6`）已于 2026-11-26 通过 HTTP 鉴权并执行 22 景回归（4 败为平台侧 Merge 过拒，见 issue #31），现运行时 `agent-arts-c0c1711a193e454cb169a2091be6d0e9` 复测 14/14 零 4004。
 - Triage 运行时 URL 已于 2026-11-26 随 Issue31Fix 交接更换；2026-11-24 那次交接时仍用原 RouteSafe 运行时 URL，其截图未显示最终 `workflow_version`，该条已由 16.3-v2 验收状态取代。
@@ -19,13 +20,13 @@
 
 ## 16. 后端调用 AgentArts 工作流
 
-更新日期：2026-11-26。本节在配套业务API第1–15节的前后端 HTTP 契约之外，补充**后端 → AgentArts**的内部契约（api.md 新增的第16节是每日关怀的公开业务接口，与本节编号相同、层次不同）。前端仍只调用清诉自己的 `/api`，不接触平台密钥、模型原文、内部证据池或平台执行事件。
+更新日期：2026-12-08。本节在配套业务API第1–15节的前后端 HTTP 契约之外，补充**后端 → AgentArts**的内部契约（api.md 新增的第16节是每日关怀的公开业务接口，与本节编号相同、层次不同）。前端仍只调用清诉自己的 `/api`，不接触平台密钥、模型原文、内部证据池或平台执行事件。
 
 本节保留原三条工作流契约，Daily调用路径、协议与控制台ready状态按本次附件记载。当前附件未包含Daily DSL或完整25项填值文件，不能声称已核对其代码。**Triage 的 HTTP/SSE 联调已于 2026-11-26 实测通过（见 16.3-v2 验收状态）；Daily 的发布 URL 本次未用密钥请求，仍需核对。** 各工作流预期版本如下：
 
 | 工作流 | 请求 schema_version | 响应 schema_version | 本地交付 workflow_version |
 | --- | --- | --- | --- |
-| Triage-Workflow-IO6-Issue31Fix | `clear-complaint.triage.request.v2` | `clear-complaint.triage.workflow.v2` | `2026-11-26.mainflow-io.6.issue31.1` |
+| Triage-Workflow-IO6-Issue31Fix | `clear-complaint.triage.request.v2` | `clear-complaint.triage.workflow.v2` | `2026-12-08.mainflow-io.6.issue108.5` |
 | Profile-Intake-Workflow | `clear-complaint.profile-intake.request.v1` | `clear-complaint.profile-intake.workflow.v1` | `2026-11-24.profile-intake.2` |
 | Followup-Supplement-Workflow | `clear-complaint.followup-supplement.request.v1` | `clear-complaint.followup-supplement.workflow.v1` | `2026-11-24.followup-supplement.2` |
 | Daily-Health-Companion-Workflow | `clear-complaint.daily-companion.request.v1` | `clear-complaint.daily-companion.workflow.v1` | `2026-11-24.daily-companion.2` |
@@ -467,13 +468,13 @@ async def invoke_workflow(
 
 **响应**：单问 `question`（`question_id=null` 由后端赋号，`purpose` ∈ onset/duration/location/character/associated_symptoms/medication/other）；状态 `needs_clarification / not_understood / out_of_coverage / draft_ready / insufficient_evidence / failed`；`normalized` 与 `self_attribution` 变为理解输出；`controlled_versions` + `controlled_hashes` 供后端核对冻结表——哈希口径为 `sha256(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))`，与后端 `data/` 三表逐张匹配（2026-11-26 已验证零漂移）；`retrieval` 诊断新增 `not_called` 取值。
 
-**叙述字段（narrative.5，仅响应变动）**：顶层新增 `narrative: string | null`，仅 `draft_ready` 出口携带；≤600 字符，空白、非字符串、超长整段视为缺失，旧响应缺省该字段后端兼容。叙述由已发布子工作流 `Triage-Narrative-Text-Helper`（锁定发布版本）生成，子流超时或失败返回 `narrative=null`，主流程与结论完全不受影响——叙述是增益不是依赖。后端断言后校验（N3，规则随 N5 修订，docs/narrative-layer.md 第 5 节）：词表折叠只认最终保留候选（长词面归因）、科室受控表、档位措辞带否定窗与条件升级窗（前窗 12 字内出现 如果/一旦/出现/加重等条件措辞即逐次豁免）、绝对化与**正向**用药指令语（否定式安全提醒如「不要自行用药」放行）命中即整段丢弃降级为纯表单，不裁剪拼接。`controlled_hashes` 回显自 N3 起在草稿出口由后端按同一口径（紧凑 JSON `sha256`，非文件字节）逐张核对，不符按平台异常兜底不出本版结论。
+**叙述字段（narrative.5，仅响应变动）**：顶层新增 `narrative: string | null`，`draft_ready` 与 `out_of_coverage` 出口可携带，覆盖不足的叙述同样必须过后端 N3；≤600 字符，空白、非字符串、超长整段视为缺失，旧响应缺省该字段后端兼容。叙述由已发布子工作流 `Triage-Narrative-Text-Helper`（锁定发布版本）生成，子流超时或失败返回 `narrative=null`，主流程与结论完全不受影响——叙述是增益不是依赖。后端断言后校验（N3，规则随 N5 修订，docs/narrative-layer.md 第 5 节）：词表折叠只认最终保留候选（长词面归因）、科室受控表、档位措辞带否定窗与条件升级窗（前窗 12 字内出现 如果/一旦/出现/加重等条件措辞即逐次豁免）、绝对化与**正向**用药指令语（否定式安全提醒如「不要自行用药」放行）命中即整段丢弃降级为纯表单，不裁剪拼接。`controlled_hashes` 回显自 N3 起在草稿出口由后端按同一口径（紧凑 JSON `sha256`，非文件字节）逐张核对，不符按平台异常兜底不出本版结论。
 
 **独立叙述调用（issue56 独立叙述 IAM 交接，2026-11-30）**：叙述子流可脱离主工作流独立调用，端点 `runtimes/agent-arts-cd452f876d304a03a8a9cdd0876e2c4d/invocations`，鉴权与主工作流的 Bearer Key 无关：华为云 IAM AK/SK 签名（算法 `V11-HMAC-SHA256`、区域 `cn-southwest-2`、`X-Sdk-Content-Sha256: UNSIGNED-PAYLOAD`，每次调用重新签名、新会话 ID，临时凭证另带 `X-Security-Token`），官方签名 SDK 2.0.7 已原样 vendored 在 `backend/app/agent/iam_sdk/`（逐文件 SHA-256 对过交接包清单，字节级不改）。请求体 `inputs.query` 是五字段的 JSON 字符串（`complaint_text/answers/draft/history_context/profile_snapshot`，其中 draft 必须是后端终验后的已验证草稿），后端用 sort_keys 紧凑序列化保证字节可复现；响应 SSE 的 `workflow_finished` 输出 `responseContent`（兼容 `response_content`）直接是叙述文本，不再包一层 JSON。后端接入为受控重试（`app/agent/narrative_client.py` + `app/episode/service.py`，客户端预算 10 秒）：主响应带过叙述而 N3 校验丢弃时原样重发同一 query 一次，重抽照过同一套 N3，不过或传输失败则叙述缺席，详见 docs/narrative-layer.md 第 5 节；配置留空即禁用（与主工作流 Bearer 凭证分开），真实联调待 IAM AK/SK 凭证。
 
 **观测数据（issue #96，平台版本 `2026-12-02.mainflow-io.6.issue96.1`）**：请求新增唯一个可选顶层字段 `observations`，不传就省略，`null` 或空对象按缺失处理；核心字段、`answers` 台账与未知顶层字段拒绝规则不变。`observations.vitals` 最多 5 条，后端按「最近 30 天每类最新一条」自选，`measured_at` 为 `Asia/Shanghai` 的 `YYYY-MM-DD HH:mm:ss`；数值字段为 `systolic/diastolic`（mmHg，须成对且收缩压大于舒张压，错配只丢这对数值、可保留 `pulse`）、`pulse`（bpm）、`temperature_c`（℃）、`spo2`（%）、`bmi`（kg/m²，由后端用窗口内最新身高体重算好，不传身高体重）。`observations.device` 为 `{window_days: 7, days: [{date, wear_minutes, metrics}]}`，每天最多 25 项；指标 key 与单位以平台 `metric-contract.json` 为准，本批只发数值型且无歧义的 `steps/distance/calories_burned/exercise_duration/sleep_duration/deep_sleep/light_sleep/rem_sleep/awakenings/hrv/rhr/spo2/respiratory_rate/skin_temperature`，结构化指标（`blood_pressure/ecg/activity_type/activity_intensity/fall_detection/menstrual_cycle`）不发；别名组（`rhr/resting_hr`、`sleep_duration/sleep_total`）只发主键，缺失写 null 或省略、绝不补 0。**平台确认数值规则仍由后端本地执行**：平台未复制任何数值阈值、也不新增规则 id，`gate.vital_alerts` 语义与三张冻结表的 `controlled_hashes` 均不变；叙述子流本阶段不接收观测数据。后端开关 `AGENTARTS_TRIAGE_OBSERVATIONS` 默认 `true`（关闭是应急开关，用于平台字段出现问题时退回），关闭时请求与接入前逐字节相同（不带 `observations` 键）。
 
-**后端职责不变的部分**：红旗与危机规则在原文上确定性执行、永不咨询模型；引用逐字核验；档位枚举与科室受控表；`out_of_coverage` 的单向阀（无依据 `self_observe` 抬 `clinic`、`emergency` 保留、后端独立复核）；修订保留旧版本、`saved_at` 不重置、提醒去重、幂等含原话。
+**后端职责不变的部分**：红旗与危机规则在原文上确定性执行、永不咨询模型；引用逐字核验；档位枚举与科室受控表；覆盖不足出口保留平台独立核验的档位（不再把 `self_observe` 抬 `clinic`），`emergency` 保留，覆盖出口叙述同样过后端 N3；修订保留旧版本、`saved_at` 不重置、提醒去重、幂等含原话。
 
 **验收状态**：新运行时 Key（运行时 ID `agent-arts-5f50106a25aa496abf99dfd7c362e5c6`）已于 2026-11-26 通过 HTTP 鉴权与端到端冒烟验收（零代码改动），旧 Triage 凭证同日失效：
 
@@ -482,6 +483,8 @@ async def invoke_workflow(
 - **档案快照约束延续至 v2**：`profile_snapshot` 中 `allergies` 为 `null` 时会被平台以 `INVALID_REQUEST/2005` 拒绝；后端 `compose.map_profile_snapshot` 始终完整发送全部六个字段（未知编码为 `["unknown"]`），无代码缺口。
 - **回归结果（2026-11-26）**：22 景执行，17 过；4 败（Q04 unknown 台账、Q05 skip 台账、Q08 多症状补充、I02 注入回答）均为平台侧 Merge-Understanding 过拒（4004），后端编码与契约一致，详见 issue #31。
 - **Issue31Fix 复测（2026-11-26）**：平台修复后切到 `Triage-Workflow-IO6-Issue31Fix`（运行时 `agent-arts-c0c1711a193e454cb169a2091be6d0e9`，验收值 `2026-11-26.mainflow-io.6.issue31.1`），真实接缝 14 次调用零 4004，Q04/Q05/Q08/I02 与 B02 双档上限均复测通过，`workflow_version` 回显 14/14，`controlled_hashes` 零漂移。#31 保持 open 待平台澄清两点（Q04/Q05 重问时长、I02 回滚口径）。
+
+**覆盖不足保留与轻症随访（issue #126，2026-12-08）**：平台交接版本 `2026-12-08.mainflow-io.6.issue108.5`。后端落地：覆盖不足出口不再改写 `self_observe`；其 `narrative` 走同一 N3 后随 `result` 保存；结果修订为 `self_observe` 时，pending `recheck` 复用原行改为 `followup`，到期为 `episode.created_at + 48h`。公开 API 字段不变。
 
 ### 16.4 Profile-Intake-Workflow
 

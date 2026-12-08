@@ -90,12 +90,10 @@ def coverage_result(
 ) -> dict[str, Any]:
     """覆盖范围版（issue #23 三出口之二）：理解了、语料不含。
 
-    档位与科室保留、conditions 整节空；单向阀把无依据的 self_observe 抬到
-    clinic，emergency 保留——无引用的判断只许往保守方向行使。
+    档位与科室保留、conditions 整节空。引用缺失不重复改写平台独立核验的
+    档位；确定性红旗与数值短路仍由后端入口执行。
     """
     level = triage if triage in TRIAGE_LEVELS else "clinic"
-    if level == "self_observe":
-        level = "clinic"
     primary = department_primary if department_ok(department_primary) else "全科医学科"
     secondary = (
         department_secondary

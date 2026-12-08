@@ -1,4 +1,4 @@
-"""compose 的 v2 产物：覆盖范围版结果、单向阀与删空不出档的声明文案。
+"""compose 的 v2 产物：覆盖范围版结果、档位保留与删空不出档的声明文案。
 
 v1 的预提取与追问模板已随 request.v2 退役（理解归工作流），
 这里只覆盖新增的出口文案与受控取值。
@@ -13,17 +13,17 @@ from app.common.clock import SHANGHAI
 from app.episode import compose
 
 
-def test_coverage_result_valve_lifts_self_observe() -> None:
-    # 单向阀：无引用的 self_observe 必须抬到 clinic，emergency 保留
-    lifted = compose.coverage_result("self_observe", "皮肤科", None)
-    assert lifted["triage"] == "clinic"
-    assert lifted["triage_label"] == "门诊"
-    assert lifted["out_of_coverage"] is True
-    assert lifted["conditions"] == []
-
-    kept = compose.coverage_result("emergency", "急诊科", None)
-    assert kept["triage"] == "emergency"
+def test_coverage_result_keeps_verified_self_observe() -> None:
+    # 覆盖不足不再改写平台独立核验的档位；emergency 同样保留
+    kept = compose.coverage_result("self_observe", "皮肤科", None)
+    assert kept["triage"] == "self_observe"
+    assert kept["triage_label"] == "自我观察"
     assert kept["out_of_coverage"] is True
+    assert kept["conditions"] == []
+
+    emergency = compose.coverage_result("emergency", "急诊科", None)
+    assert emergency["triage"] == "emergency"
+    assert emergency["out_of_coverage"] is True
 
 
 def test_coverage_result_falls_back_to_safe_defaults() -> None:

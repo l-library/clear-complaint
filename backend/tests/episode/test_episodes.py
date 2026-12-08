@@ -1356,6 +1356,12 @@ async def _episode_reminders(
     return list(rows.scalars())
 
 
+async def _episode_row(session: AsyncSession, episode_id: int) -> episode_models.Episode:
+    row = await session.get(episode_models.Episode, episode_id)
+    assert row is not None
+    return row
+
+
 async def _pending_rechecks(session: AsyncSession, user_id: int) -> list[reminder_models.Reminder]:
     rows = await session.execute(
         select(reminder_models.Reminder).where(
@@ -1627,8 +1633,10 @@ def test_delete_removes_episode(
 # ---- v2 状态机：三出口与修订（issue #23） ----
 
 
-def _coverage_response(triage: str, department: str = "皮肤科") -> dict[str, Any]:
-    return {
+def _coverage_response(
+    triage: str, department: str = "皮肤科", narrative: str | None = None
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
         "status": "out_of_coverage",
         "understanding": {},
         "normalized": {"symptom": "皮疹"},
@@ -1642,22 +1650,132 @@ def _coverage_response(triage: str, department: str = "皮肤科") -> dict[str, 
         },
         "output_list": [],
     }
+    if narrative is not None:
+        payload["narrative"] = narrative
+    return payload
 
 
-def test_out_of_coverage_valve_lifts_self_observe(
-    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+def test_out_of_coverage_keeps_verified_self_observe(
+    db_client: TestClient,
+    user: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    run_db: Callable[[Callable[[AsyncSession], Awaitable[Any]]], Any],
 ) -> None:
     fake = Platform([_coverage_response("self_observe")])
     monkeypatch.setattr(platform, "call_triage", fake)
     _post_episode(db_client, user, complaint="合成测试：皮肤起了红点", key=_KEY)
 
     detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
-    # 单向阀：无引用的 self_observe 抬到 clinic，conditions 整节空
-    assert detail["result"]["triage"] == "clinic"
+    # 覆盖不足不再抬档：独立核验的 self_observe 保留，conditions 仍整节空
+    assert detail["result"]["triage"] == "self_observe"
+    assert detail["result"]["triage_label"] == "自我观察"
     assert detail["result"]["out_of_coverage"] is True
     assert detail["result"]["conditions"] == []
     assert detail["gate"]["out_of_coverage"] is True
     assert detail["episode"]["status"] == "saved"
+    assert detail["reminder_created"] is True
+
+    reminders = run_db(partial(_episode_reminders, episode_id=1))
+    assert len(reminders) == 1
+    assert reminders[0].kind == reminder_models.KIND_FOLLOWUP
+    assert reminders[0].status == reminder_models.STATUS_PENDING
+    episode_row = run_db(partial(_episode_row, episode_id=1))
+    assert reminders[0].due_at == episode_row.created_at + timedelta(hours=48)
+
+
+def test_out_of_coverage_stores_and_streams_narrative(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    narrative = "从你描述的情况看，可以先自我观察；症状加重或出现新情况时，请到皮肤科就诊。"
+    fake = Platform([_coverage_response("self_observe", narrative=narrative)])
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes",
+        json={"complaint": "合成测试：皮肤起了红点"},
+        headers=_sse_headers(user),
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+
+    sections = {
+        event[1]["section"]: event[1]["payload"] for event in events if event[0] == "result_section"
+    }
+    assert sections["narrative"] == narrative
+    section_events = [event for event in events if event[0] == "result_section"]
+    assert section_events[0][1]["section"] == "narrative"
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["result"]["triage"] == "self_observe"
+    assert detail["result"]["narrative"] == narrative
+
+
+def test_out_of_coverage_drops_rejected_narrative(
+    db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = Platform([_coverage_response("self_observe", narrative="建议每天服用某药100毫克。")])
+    monkeypatch.setattr(platform, "call_triage", fake)
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes",
+        json={"complaint": "合成测试：皮肤起了红点"},
+        headers=_sse_headers(user),
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+
+    assert "narrative" not in [
+        event[1]["section"] for event in events if event[0] == "result_section"
+    ]
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["result"]["triage"] == "self_observe"
+    assert "narrative" not in detail["result"]
+
+
+def test_revision_to_self_observe_retargets_pending_recheck(
+    db_client: TestClient,
+    user: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    run_db: Callable[[Callable[[AsyncSession], Awaitable[Any]]], Any],
+) -> None:
+    fake = Platform(
+        [
+            _draft_ready(triage="clinic", department="皮肤科"),
+            _coverage_response("self_observe"),
+        ]
+    )
+    monkeypatch.setattr(platform, "call_triage", fake)
+    _post_episode(db_client, user, complaint="合成测试：皮肤起了红点", key=_KEY)
+
+    initial = run_db(partial(_episode_reminders, episode_id=1))
+    assert len(initial) == 1
+    assert initial[0].kind == reminder_models.KIND_RECHECK
+    reminder_id = initial[0].id
+
+    with db_client.stream(
+        "POST",
+        "/api/episodes/1/clarify",
+        json={"question_id": None, "action": "answer", "text": "补充：只是短时轻微，休息后缓解"},
+        headers=_sse_headers(user, "ddddddd1-eeee-4fff-8aaa-bbbbbbbbbbbb"),
+    ) as stream:
+        body = stream.read().decode()
+    events = _parse_events(body)
+    assert events[-1][0] == "done"
+
+    reminders = run_db(partial(_episode_reminders, episode_id=1))
+    assert len(reminders) == 1
+    assert reminders[0].id == reminder_id
+    assert reminders[0].kind == reminder_models.KIND_FOLLOWUP
+    assert reminders[0].status == reminder_models.STATUS_PENDING
+    episode_row = run_db(partial(_episode_row, episode_id=1))
+    assert reminders[0].due_at == episode_row.created_at + timedelta(hours=48)
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["episode"]["revision"] == 2
+    assert detail["result"]["triage"] == "self_observe"
+    assert detail["result_history"][0]["result"]["triage"] == "clinic"
 
 
 def test_out_of_coverage_keeps_emergency(
