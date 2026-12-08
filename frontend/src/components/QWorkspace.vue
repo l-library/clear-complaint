@@ -552,7 +552,8 @@ watch([messageCount, pending, activeTab, () => activeConversation.value?.id], as
 .messages-scroll { flex: 1; height: 0; min-height: 0; }
 .messages-list { padding: 0 3px 25px; }
 .message { margin-bottom: max(28px, calc(48 * var(--u))); animation: reveal .32s ease both; }
-.message-user { display: flex; justify-content: flex-end; }
+.message-user { display: flex; flex-wrap: wrap; justify-content: flex-end; }
+.message-user > .result-slot { flex: 0 0 100%; margin-left: 0; }
 .message-bubble { color: var(--ink); font-size: clamp(15px, calc(24 * var(--u)), 28px); line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .message-user .message-bubble { max-width: 80%; width: fit-content; padding: max(12px, calc(24 * var(--u))); border-radius: max(18px, calc(24 * var(--u))) 4px max(18px, calc(24 * var(--u))) max(18px, calc(24 * var(--u))); background: var(--surface-tint); }
 .assistant-identity { display: flex; align-items: center; gap: 10px; margin-bottom: 15px; font-size: clamp(14px, calc(20 * var(--u)), 23px); font-weight: 500; }
