@@ -113,6 +113,7 @@
                   <view v-for="message in messages" :id="`message-${message.id}`" :key="message.id" class="message" :class="`message-${message.role}`">
                     <view v-if="message.role === 'assistant'" class="assistant-identity"><image src="/static/brand.svg" /><text>清诉</text></view>
                     <view :id="`bubble-${message.id}`" class="message-bubble" :class="{ 'bubble-in-flight': message.id === flyingMessageId }"><text>{{ message.content }}</text></view>
+                    <QResultCard v-for="revision in marksAfter[message.id] || []" :key="`result-${revision}`" :result="store.resultForRevision(revision)" :revision="revision" :current="revision === store.detail?.episode.revision" />
                   </view>
                   <view v-if="pending" id="message-pending" class="pending-message" role="status" aria-live="polite"><view class="loading-dots"><text /><text /><text /></view><text>{{ store.stage || '正在整理你的描述…' }}</text></view>
                   <QConsultationFlow @open-archive="navigate('archive')" @open-plans="navigate('plans')" />
@@ -183,12 +184,18 @@ import QAccountPanel from '@/components/QAccountPanel.vue'
 import QEpisodeReview from '@/components/QEpisodeReview.vue'
 import QSystemEvaluation from '@/components/QSystemEvaluation.vue'
 import QConsultationFlow from '@/components/QConsultationFlow.vue'
+import QResultCard from '@/components/QResultCard.vue'
 import QMessageTransition from '@/components/QMessageTransition.vue'
 import { useLiveWorkspaceStore, type WorkspaceTab } from '@/stores/liveWorkspace'
 import type { ReminderItem } from '@/api/archive'
 
 const store = useLiveWorkspaceStore()
 const { screen, activeTab, draft, messages, pending, error, saved, activeConversation, recentConversations } = storeToRefs(store)
+// 每版结论落在推出它的那条气泡下面，旧版不删、新版接在后面
+const marksAfter = computed(() => (store.resultMarks || []).reduce<Record<string, number[]>>((group, mark) => {
+  (group[mark.afterId] ||= []).push(mark.revision)
+  return group
+}, {}))
 const menuOpen = ref(false)
 const sidebarExpanded = ref(false)
 const entryComposer = ref<InstanceType<typeof QComposer> | null>(null)

@@ -27,7 +27,7 @@ function loader(overrides = {}, globals = {}) {
     if (name === 'pinia') return pinia
     if (!name.startsWith('@/')) return require(name)
     if (name.endsWith('.json')) return { default: JSON.parse(readFileSync(new URL(name.slice(2), src), 'utf8')) }
-    if (name.endsWith('.vue') && !['QWorkspace', 'QLiveArchive', 'QArchiveCases', 'QCasePrefill', 'QLivePlans', 'QDailyReport', 'QAccountPanel', 'QCityPicker', 'QEpisodeReview', 'QConsultationFlow', 'QSystemEvaluation'].some((component) => name === `@/components/${component}.vue`)) return {}
+    if (name.endsWith('.vue') && !['QWorkspace', 'QLiveArchive', 'QArchiveCases', 'QCasePrefill', 'QLivePlans', 'QDailyReport', 'QAccountPanel', 'QCityPicker', 'QEpisodeReview', 'QConsultationFlow', 'QResultCard', 'QSystemEvaluation'].some((component) => name === `@/components/${component}.vue`)) return {}
     if (cache.has(name)) return cache.get(name)
     let url = new URL(name.slice(2) + (name.endsWith('.vue') ? '' : '.ts'), src)
     if (!existsSync(url)) url = new URL(name.slice(2) + '/index.ts', src)
@@ -872,38 +872,35 @@ narrativeApp.store.sendMessage()
 await settle()
 assert.equal(narrativeApp.store.result.triage, 'clinic')
 assert.equal(narrativeApp.store.narrative, narrativeText, 'The stream narrative section must populate the displayed narrative')
-const narrativeHtml = await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => narrativeApp.store } })
-assert.match(narrativeHtml, /SYNTHETIC NARRATIVE/)
-assert.doesNotMatch(narrativeHtml, /沟通说明/, 'The narrative stands as the lead voice without a layer label')
-assert.ok(narrativeHtml.indexOf(narrativeText) < narrativeHtml.indexOf('建议摘要'), 'The narrative must render as the lead voice above the form sections')
-assert.match(narrativeHtml, /class="live-card narrative-card"/, 'The narrative owns a full card, not an inset inside the fixed result')
-const quietNarrativeHtml = await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => ({ detail: clone(detail), result: clone(detail).result, narrative: null, pending: false, followUpReminder: null }) } })
-assert.doesNotMatch(quietNarrativeHtml, /class="narrative"|沟通说明|SYNTHETIC NARRATIVE|AI 生成|正在整理/, 'No narrative element, label, or placeholder may render when the section is absent')
-// 补充信息后的旧版结论不删：旧版连同它自己那次的叙述接在现行版本之上，按修订号从旧到新
-const historyDetail = { ...clone(detail), episode: { ...clone(detail).episode, revision: 3 }, result_history: [
-  { revision: 1, result: { ...clone(detail).result, narrative: 'SYNTHETIC FIRST NARRATIVE', triage_label: 'SYNTHETIC FIRST LABEL' }, gate: null },
-  { revision: 2, result: { ...clone(detail).result, narrative: 'SYNTHETIC SECOND NARRATIVE', triage_label: 'SYNTHETIC SECOND LABEL' }, gate: null },
-] }
-const historyHtml = await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => ({ detail: historyDetail, result: { ...clone(detail).result, narrative: 'SYNTHETIC CURRENT NARRATIVE' }, narrative: 'SYNTHETIC CURRENT NARRATIVE', resultHistory: historyDetail.result_history, pending: false, followUpReminder: null }) } })
-assert.match(historyHtml, /清诉当时回复/, 'An old version keeps its own narrative under its own heading')
-assert.match(historyHtml, /建议摘要 · 第 1 版/, 'Each superseded version is labelled with its revision number')
-assert.ok(historyHtml.indexOf('SYNTHETIC FIRST NARRATIVE') < historyHtml.indexOf('SYNTHETIC SECOND NARRATIVE'), 'Superseded versions read oldest first')
-assert.ok(historyHtml.indexOf('SYNTHETIC SECOND NARRATIVE') < historyHtml.indexOf('SYNTHETIC CURRENT NARRATIVE'), 'The current version sits below every older one, so a new version always appears underneath')
-assert.ok(historyHtml.indexOf('SYNTHETIC CURRENT NARRATIVE') < historyHtml.indexOf('SYNTHETIC CURRENT NARRATIVE') + historyHtml.slice(historyHtml.indexOf('SYNTHETIC CURRENT NARRATIVE')).indexOf('建议摘要'), 'The current narrative stays above its own summary')
-assert.doesNotMatch(narrativeHtml, /清诉当时回复|第 1 版/, 'No version history renders while the episode has never been revised')
+const narrativeCard = await renderComponent('QResultCard', { result: { ...clone(detail).result, narrative: narrativeText }, revision: 1, current: true })
+assert.match(narrativeCard, /SYNTHETIC NARRATIVE/)
+assert.doesNotMatch(narrativeCard, /沟通说明/, 'The narrative stands as the lead voice without a layer label')
+assert.ok(narrativeCard.indexOf(narrativeText) < narrativeCard.indexOf('建议摘要'), 'The narrative must render as the lead voice above the form sections')
+assert.match(narrativeCard, /class="live-card narrative-card"/, 'The narrative owns a full card, not an inset inside the fixed result')
+assert.doesNotMatch(narrativeCard, /第 1 版/, 'The current version carries no revision label')
+const quietNarrativeCard = await renderComponent('QResultCard', { result: clone(detail).result, revision: 1, current: true })
+assert.doesNotMatch(quietNarrativeCard, /class="narrative"|沟通说明|SYNTHETIC NARRATIVE|AI 生成|正在整理/, 'No narrative element, label, or placeholder may render when the section is absent')
+// 补充信息后的旧版结论不删：每版一张卡，卡片自带那一版的结果与叙述，旧版标注版本号
+const firstVersionCard = await renderComponent('QResultCard', { result: { ...clone(detail).result, narrative: 'SYNTHETIC FIRST NARRATIVE' }, revision: 1, current: false })
+assert.match(firstVersionCard, /SYNTHETIC FIRST NARRATIVE/, 'A superseded version keeps its own narrative')
+assert.match(firstVersionCard, /第 1 版 · 已被后来补充的信息更新/, 'A superseded version is labelled with its revision and marked as superseded')
+assert.ok(firstVersionCard.indexOf('SYNTHETIC FIRST NARRATIVE') < firstVersionCard.indexOf('建议摘要'), 'A superseded version keeps narrative above its own summary')
 narrativeApp.store.newConversation()
 assert.equal(narrativeApp.store.narrative, null)
 assert.equal(await narrativeApp.store.openConversation('71'), true)
 await settle()
 assert.equal(narrativeApp.store.narrative, narrativeText, 'Reopening an episode must restore the narrative from the detail payload')
 assert.deepEqual(Array.from(narrativeApp.store.messages, (message) => `${message.role}:${message.content}`), ['user:腹痛、腹泻半天', 'assistant:SYNTHETIC QUESTION', 'user:我不清楚', 'user:SYNTHETIC SUPPLEMENT'], 'Replay covers both turn kinds: a clarification question with its answer, and a supplement answer with no question')
+assert.deepEqual(Array.from(narrativeApp.store.resultMarks, (mark) => mark.revision), [narrativeApp.store.detail.episode.revision], 'Replay marks the current result exactly once, however many turns the episode has')
+assert.equal(narrativeApp.store.resultMarks[0].afterId, narrativeApp.store.messages.at(-1).id, 'The result card hangs under the last user message instead of the end of the flow')
+assert.equal(narrativeApp.store.resultForRevision(narrativeApp.store.detail.episode.revision).triage, 'clinic', 'A mark resolves its own revision from the current result or the stored history')
 narrativeApp.dropNarrative()
 narrativeApp.store.draft = '补充：夜里又腹泻了两次'
 await narrativeApp.store.sendMessage()
 await settle()
 assert.equal(narrativeApp.answers.at(-1).answer.text, '补充：夜里又腹泻了两次', 'The post-result supplement reuses the same episode')
 assert.equal(narrativeApp.store.narrative, null, 'A revision without narrative must clear the displayed one: the current revision is the truth')
-assert.match(await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => narrativeApp.store } }), /建议摘要/, 'The summary remains available once the narrative drops')
+assert.match(await renderComponent('QResultCard', { result: narrativeApp.store.result, revision: 1, current: true }), /建议摘要/, 'The summary remains available once the narrative drops')
 narrativeApp.stop()
 // 补充失败主声部：通知卡先于仍在的结果卡，历史重开恢复，重开已不再是补充失败态时清除
 const supplementApp = setup('pages/chat/index', { supplementFailed: true })
@@ -918,7 +915,8 @@ assert.ok(supplementApp.store.result, 'A failed supplement must keep the previou
 assert.equal(supplementApp.store.result.triage, 'clinic')
 const supplementHtml = await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => supplementApp.store } })
 assert.match(supplementHtml, /SYNTHETIC SUPPLEMENT FAILED COPY/, 'The supplement-failed notice card renders the backend copy')
-assert.ok(supplementHtml.indexOf('SYNTHETIC SUPPLEMENT FAILED COPY') < supplementHtml.indexOf('建议摘要'), 'The notice sits above the still-present result card')
+assert.doesNotMatch(supplementHtml, /建议摘要/, 'The still-present result lives in its own bubble card, not in the notice flow')
+assert.match(await renderComponent('QResultCard', { result: supplementApp.store.result, revision: 1, current: true }), /建议摘要/, 'A failed supplement keeps the previous verified result card')
 supplementApp.store.newConversation()
 assert.equal(supplementApp.store.notice, null)
 assert.equal(await supplementApp.store.openConversation('71'), true)
@@ -946,7 +944,7 @@ assert.equal(revised.store.notice.text, 'SYNTHETIC RESULT UPDATED COPY')
 const revisedHtml = await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => revised.store } })
 assert.match(revisedHtml, /建议已更新/, 'The revision notice renders its own title')
 assert.match(revisedHtml, /SYNTHETIC RESULT UPDATED COPY/, 'The revision notice renders the backend copy verbatim')
-assert.ok(revisedHtml.indexOf('SYNTHETIC RESULT UPDATED COPY') < revisedHtml.indexOf('建议摘要'), 'The revision notice sits above the updated result card')
+assert.doesNotMatch(revisedHtml, /建议摘要/, 'The updated result lives in its own bubble card, not in the notice flow')
 revised.store.newConversation()
 assert.equal(await revised.store.openConversation('71'), true)
 await settle()
@@ -958,6 +956,9 @@ const workspaceSource = h5(readFileSync(new URL('components/QWorkspace.vue', src
 assert.doesNotMatch(workspaceSource, /并按建议安排了提醒/, 'Reminder creation is no longer buried in the composer footer')
 assert.match(workspaceSource, /@open-plans="navigate\('plans'\)"/, 'The receipt opens plans through the existing navigation guards')
 assert.match(workspaceSource, /问诊完成，已保存至健康档案。/)
+assert.match(storeSource, /markResult\(lastUser\?\.id, value\.episode\.revision\)/, 'A detail that lands mid-stream pins its result to the last user bubble, so a supplement keeps its answer and its reply together')
+assert.match(workspaceSource, /class="message-bubble"[^]*?<QResultCard v-for="revision in marksAfter\[message\.id\]/, 'Result cards are nested in the message list directly under the bubble they answer')
+assert.match(workspaceSource, /:key="`result-\$\{revision\}`"/, 'Each version is its own keyed card, so a new revision appends instead of replacing the old one')
 // composer 左下只剩携带病例的胶囊：图标+「病例数据」，开关语义靠 aria 与高亮，外加一句说明都没有
 const composerSource = h5(readFileSync(new URL('components/QComposer.vue', src), 'utf8'))
 assert.doesNotMatch(composerSource, /name="plus"/, 'The composer may not reuse the new-consultation plus icon')
@@ -978,12 +979,11 @@ assert.match(workspaceSource, /class="mobile-nav"[\s\S]*?aria-label="账户信�
 assert.doesNotMatch(workspaceSource, /medical-note|仅供健康信息整理|健康信息整理，不构成诊断|健康信息整理，不能替代医生诊断/, 'The landing identity disclaimers moved to the dedicated disclaimer page')
 assert.match(workspaceSource, /如有紧急情况，请立即联系当地急救服务。/, 'The emergency line stays, but only on the first screen where no message exists yet')
 assert.doesNotMatch(workspaceSource, /记录症状、管理健康档案|回看今天值得肯定/, 'The landing page restates neither its features nor the daily card title')
-const identityHtml = await renderComponent('QConsultationFlow', {}, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => ({ detail: null, result: clone(detail.result), pending: false, followUpReminder: null }) } })
-assert.doesNotMatch(identityHtml, /不构成诊断/, 'The identity disclaimer moved to the dedicated disclaimer page')
+const identityHtml = await renderComponent('QResultCard', { result: clone(detail.result), revision: 1, current: true })
 assert.doesNotMatch(identityHtml, /可能相关情况与依据|就医携带|向医生描述|result-toggle/, 'Empty result sections and their toggle must not render')
 assert.doesNotMatch(identityHtml, /这次没有核验到可引用的资料依据/, 'Zero conditions render the heading alone, with no verification status line')
 // Minimal Vue host: exercise the real disclosure button and emitted plan action without a DOM or a new test dependency.
-function mountFlow(workspace, props = {}) {
+function mountComponent(component, store, props = {}) {
   const node = (type, text = '') => ({ type, text, props: {}, children: [], parent: null })
   const renderer = vue.createRenderer({
     createElement: (type) => node(type), createText: (text) => node('#text', text), createComment: () => node('#comment'),
@@ -1001,14 +1001,16 @@ function mountFlow(workspace, props = {}) {
     nextSibling: (item) => item.parent?.children[item.parent.children.indexOf(item) + 1] ?? null,
   })
   const root = node('root')
-  const app = renderer.createApp(compileComponent('QConsultationFlow', { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => workspace } }), props)
+  const app = renderer.createApp(compileComponent(component, { '@/stores/liveWorkspace': { useLiveWorkspaceStore: () => store } }), props)
   app.mount(root)
   const nodes = (item) => [item, ...item.children.flatMap(nodes)]
   const text = (item) => item.text + item.children.map(text).join('')
   return { text: () => text(root), find: (predicate) => nodes(root).find(predicate), stop: () => app.unmount() }
 }
+const mountFlow = (workspace, props = {}) => mountComponent('QConsultationFlow', workspace, props)
+const mountCard = (props) => mountComponent('QResultCard', {}, props)
 const unverifiedResult = { ...clone(detail).result, conditions: [{ name: 'SYNTHETIC 未核验情况', evidence: [] }] }
-const unverifiedFlow = mountFlow({ result: unverifiedResult })
+const unverifiedFlow = mountCard({ result: unverifiedResult, revision: 1, current: true })
 unverifiedFlow.find((item) => item.props['aria-controls'])?.props.onClick()
 await vue.nextTick()
 assert.match(unverifiedFlow.text(), /SYNTHETIC 未核验情况/, 'Expanding a condition with zero evidence still renders its name')
@@ -1019,7 +1021,7 @@ unverifiedFlow.stop()
 // 引用只展示文档名与逐字引文，section 无论有没有值都不渲染
 const evidenceResult = (section) => ({ ...clone(detail).result, conditions: [{ name: 'SYNTHETIC 情况', evidence: [{ doc_title: 'SYNTHETIC 规范（2024 年版）', section, quote: 'SYNTHETIC VERIFIED QUOTE' }] }] })
 const renderEvidence = async (section) => {
-  const flow = mountFlow({ result: evidenceResult(section) })
+  const flow = mountCard({ result: evidenceResult(section), revision: 1, current: true })
   flow.find((item) => item.props['aria-controls']).props.onClick()
   await vue.nextTick()
   const text = flow.text()
@@ -1034,48 +1036,50 @@ for (const section of [null, 'SYNTHETIC SECTION']) {
   assert.doesNotMatch(html, /SYNTHETIC 规范（2024 年版）\s*·/, 'The evidence meta line carries no dangling separator')
 }
 // Result presentation: self-observation is not a visit plan; safety stays outside the disclosure.
-const presentationStore = vue.reactive({ episodeId: 71, saved: true, reminderCreated: true, narrative: 'SYNTHETIC REPLY\n第二段原文', result: {
+const selfObserveResult = {
   ...clone(detail).result, triage: 'self_observe', triage_label: '自我观察',
   conditions: evidenceResult(null).conditions,
   prep: { bring: ['SYNTHETIC BRING'], describe: ['SYNTHETIC DESCRIBE'], go_now: ['SYNTHETIC SAFETY'] },
-} })
+}
+const selfObserveCard = mountCard({ result: selfObserveResult, revision: 2, current: true })
+assert.match(selfObserveCard.text(), /建议摘要自我观察/)
+assert.match(selfObserveCard.text(), /SYNTHETIC SAFETY/, 'Escalation advice stays visible even while details are collapsed')
+assert.doesNotMatch(selfObserveCard.text(), /建议科室|就医携带|向医生描述|SYNTHETIC BRING|SYNTHETIC DESCRIBE|SYNTHETIC VERIFIED QUOTE/)
+selfObserveCard.find((item) => item.props['aria-controls']).props.onClick()
+await vue.nextTick()
+assert.match(selfObserveCard.text(), /SYNTHETIC VERIFIED QUOTE/, 'Self-observation still has accessible source evidence')
+assert.doesNotMatch(selfObserveCard.text(), /就医携带|向医生描述|SYNTHETIC BRING|SYNTHETIC DESCRIBE/, 'Expanding evidence never exposes irrelevant visit preparation for self-observation')
+assert.equal(selfObserveCard.find((item) => item.props['aria-controls']).props['aria-expanded'], true)
+selfObserveCard.stop()
+for (const triage of ['clinic', 'emergency']) {
+  // 新版结论是一张新卡（按修订号 key），所以它总是从折叠状态开始
+  const card = mountCard({ result: { ...selfObserveResult, triage, triage_label: triage === 'clinic' ? '门诊' : '急诊' }, revision: 3, current: true })
+  assert.match(card.text(), /建议科室/)
+  assert.match(card.text(), /SYNTHETIC SAFETY/)
+  assert.doesNotMatch(card.text(), /SYNTHETIC BRING|SYNTHETIC DESCRIBE/)
+  card.find((item) => item.props['aria-controls']).props.onClick()
+  await vue.nextTick()
+  assert.match(card.text(), /就医携带SYNTHETIC BRING/)
+  assert.match(card.text(), /向医生描述SYNTHETIC DESCRIBE/)
+  card.stop()
+}
+// 流内只剩叙述与提醒回执；结果卡在对话流里由 QWorkspace 按气泡挂载
+const presentationStore = vue.reactive({ episodeId: 71, saved: true, reminderCreated: true, narrative: 'SYNTHETIC REPLY\n第二段原文', result: null })
 let openedPlans = 0
 const presentation = mountFlow(presentationStore, { onOpenPlans: () => { openedPlans += 1 } })
 assert.match(presentation.text(), /清诉的回复SYNTHETIC REPLY\n第二段原文/, 'The model reply is rendered unchanged in its own card')
-assert.match(presentation.text(), /建议摘要自我观察/)
-assert.match(presentation.text(), /SYNTHETIC SAFETY/, 'Escalation advice stays visible even while details are collapsed')
-assert.doesNotMatch(presentation.text(), /建议科室|就医携带|向医生描述|SYNTHETIC BRING|SYNTHETIC DESCRIBE|SYNTHETIC VERIFIED QUOTE/)
-presentation.find((item) => item.props['aria-controls']).props.onClick()
-await vue.nextTick()
-assert.match(presentation.text(), /SYNTHETIC VERIFIED QUOTE/, 'Self-observation still has accessible source evidence')
-assert.doesNotMatch(presentation.text(), /就医携带|向医生描述|SYNTHETIC BRING|SYNTHETIC DESCRIBE/, 'Expanding evidence never exposes irrelevant visit preparation for self-observation')
-assert.equal(presentation.find((item) => item.props['aria-controls']).props['aria-expanded'], true)
-presentation.find((item) => item.props.onClick && item.props.class === 'live-link').props.onClick()
-assert.equal(openedPlans, 1, 'The reminder receipt emits the action for opening health plans')
-for (const triage of ['clinic', 'emergency']) {
-  presentationStore.result = { ...presentationStore.result, triage, triage_label: triage === 'clinic' ? '门诊' : '急诊' }
-  await vue.nextTick()
-  assert.equal(presentation.find((item) => item.props['aria-controls']).props['aria-expanded'], false, 'New results reset the disclosure')
-  assert.match(presentation.text(), /建议科室/)
-  assert.match(presentation.text(), /SYNTHETIC SAFETY/)
-  assert.doesNotMatch(presentation.text(), /SYNTHETIC BRING|SYNTHETIC DESCRIBE/)
-  presentation.find((item) => item.props['aria-controls']).props.onClick()
-  await vue.nextTick()
-  assert.match(presentation.text(), /就医携带SYNTHETIC BRING/)
-  assert.match(presentation.text(), /向医生描述SYNTHETIC DESCRIBE/)
-}
+assert.doesNotMatch(presentation.text(), /建议摘要/)
 presentationStore.reminderCreated = false
 await vue.nextTick()
 assert.doesNotMatch(presentation.text(), /已创建提醒|查看健康计划/, 'No receipt may claim a reminder without backend confirmation')
-presentationStore.result = null
-await vue.nextTick()
-assert.match(presentation.text(), /SYNTHETIC REPLY/, 'A streamed narrative is visible before the result detail arrives')
-assert.doesNotMatch(presentation.text(), /建议摘要/)
 presentationStore.narrative = null
-presentationStore.reminderCreated = true
 await vue.nextTick()
 assert.doesNotMatch(presentation.text(), /清诉的回复/, 'Missing narrative has no placeholder card')
+presentationStore.reminderCreated = true
+await vue.nextTick()
 assert.match(presentation.text(), /已创建提醒/, 'An archived no-conclusion episode can still truthfully show its reminder receipt')
+presentation.find((item) => item.props.onClick && item.props.class === 'live-link').props.onClick()
+assert.equal(openedPlans, 1, 'The reminder receipt emits the action for opening health plans')
 presentationStore.saved = false
 await vue.nextTick()
 assert.doesNotMatch(presentation.text(), /已创建提醒/, 'An unsaved episode cannot show a completed reminder receipt')

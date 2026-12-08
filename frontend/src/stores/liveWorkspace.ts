@@ -9,7 +9,7 @@ import { CONSULTATION_TEXT_LIMIT, CONSULTATION_TOO_LONG, consultationTextLength,
 import { createIdempotencyKey } from '@/request/idempotency'
 import {
   createEpisodeStream, clarifyEpisodeStream, retryEpisodeStream,
-  getEpisode, listEpisodes, type AnswerAction, type EpisodeDetail, type EpisodeSummary,
+  getEpisode, listEpisodes, type AnswerAction, type EpisodeDetail, type EpisodeResult, type EpisodeSummary,
   type EpisodeStreamEvent, type PendingQuestion, type SafetyPayload,
 } from '@/api/episodes'
 
@@ -74,6 +74,8 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   const followUpAnswers = ref({ relieved: '', visited: '', new_symptom: '' })
   const followUpNote = ref('')
   const followUpResponse = ref<ReminderResponseResult | null>(null)
+  // 结果卡挂在推出它的那条用户气泡之后：旧版不删，新版接在下面
+  const resultMarks = ref<Array<{ afterId: string; revision: number }>>([])
   let generation = 0
   let messageId = 0
   let initialization: Promise<void> | null = null
@@ -134,6 +136,7 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
     streamActive.value = false; needsDetail.value = false; canRetryCreate.value = false
     editingReplacement.value = false; replacementDraft.value = ''; draft.value = ''
     followUpReminder.value = null; followUpResponse.value = null; followUpNote.value = ''
+    resultMarks.value = []
     followUpAnswers.value = { relieved: '', visited: '', new_symptom: '' }
     openWorkspace()
   }
@@ -195,14 +198,29 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   // 旧版结论不删：每次补充都会留下上一版的叙述与建议，按修订号从旧到新排在现行版本之上
   const resultHistory = computed(() => [...(detail.value?.result_history ?? [])].sort((left, right) => left.revision - right.revision))
   function replayMessages(value: EpisodeDetail) {
-    messages.value = []; addMessage('user', value.episode.complaint_text)
+    messages.value = []; resultMarks.value = []
+    let last = addMessage('user', value.episode.complaint_text)
     for (const turn of value.turns ?? []) {
       if (turn.question) addMessage('assistant', turn.question)
       const text = answerCopy(turn.action, turn.text ?? '')
-      if (text) addMessage('user', text)
+      if (text) last = addMessage('user', text)
+      if (turn.revision) markResult(last, turn.revision)
     }
+    // 未经补充的旧问诊没有配对轮次：现行版本照样跟着最后一句落下
+    markResult(last, value.episode.revision ?? 0)
+  }
+  function markResult(afterId: string | undefined, revision: number | undefined) {
+    if (!afterId || !revision || revision <= 0 || resultMarks.value.some((mark) => mark.revision === revision)) return
+    resultMarks.value.push({ afterId, revision })
+  }
+  function resultForRevision(revision: number): EpisodeResult | null {
+    if (revision === detail.value?.episode.revision) return detail.value?.result ?? null
+    return detail.value?.result_history?.find((item) => item.revision === revision)?.result ?? null
   }
   function applyDetail(value: EpisodeDetail) {
+    // 本轮新版结论接在刚发出的那句之后；重开会话时由重放负责落点
+    const lastUser = [...messages.value].reverse().find((item) => item.role === 'user')
+    markResult(lastUser?.id, value.episode.revision)
     detail.value = value; episodeId.value = value.episode.id
     // N4：叙述随当前修订走（docs/narrative-layer.md 第 5 节）——详情是单一事实源，
     // 当前版没有叙述就清空，旧版叙述只在 result_history 里
@@ -495,7 +513,7 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
   function clearInputNotice() { if (inputNotice && error.value === inputNotice) { error.value = ''; inputNotice = '' } }
   watch(draft, clearInputNotice)
   watch(answerText, clearInputNotice)
-  return { auth, screen, activeTab, draft, messages, pending, error, stage, patientProfile, detail, result, resultHistory, episodeId,
+  return { auth, screen, activeTab, draft, messages, pending, error, stage, patientProfile, detail, result, resultHistory, resultForRevision, resultMarks, episodeId,
     pendingQuestion, answerText, safety, narrative, notice, noConclusionText, announcement, streamActive, failed, waitingForDetail, canRetryCreate, recentFailedTurn, editingReplacement, replacementDraft, saved, reminderCreated, profile, activeConversation, recentConversations, history, historyTotal, historyPage,
     accountOpen, initialized, readyToSend, selectedPlanTab, closeAccount,
     followUpReminder, followUpAnswers, followUpNote, followUpResponse, startFollowUp, submitFollowUp,
