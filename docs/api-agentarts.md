@@ -831,6 +831,8 @@ async def invoke_workflow(
 
 内部结果 `schema_version=clear-complaint.followup-supplement.workflow.v1`，当前 `workflow_version=2026-11-21.followup-supplement.1`。已有离线合成输出示例：
 
+2026-12-08 以真实凭据实测（合成数据），线上返回 `workflow_version=2026-11-24.followup-supplement.2`，字段集合与下面样例一致，但**没有 `narrative`**：随访叙述改由后端直接调用独立叙述子流（见 [narrative-layer.md](narrative-layer.md) 第 4 节 N6 与 [followup-narrative-evidence.md](followup-narrative-evidence.md)）。
+
 ```json
 {
   "schema_version": "clear-complaint.followup-supplement.workflow.v1",

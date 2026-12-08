@@ -2,7 +2,9 @@
 
 随访两层（api.md 10.2）：第一层是固定八条优先级规则表给档位与文案，
 安全优先——红旗命中（含 note 文本）恒为急诊；第二层 supplement 只在
-clinic 档生成，超时或校验不过整层为 null，响应仍是成功。
+clinic 档生成，超时或校验不过整层为 null，响应仍是成功。叙述是额外的
+第一层沟通层，由独立叙述子流生成、过 N3 后随响应返回；它缺席时前两层
+一字不改，急诊与结案档根本不生成。
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ from datetime import date, datetime, time, timedelta
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent import redflag
+from app.agent import narrative, narrative_client, redflag
 from app.agent.normalize import COLLOQUIAL_MAP
 from app.common.clock import SHANGHAI, format_shanghai, now_shanghai
 from app.common.codes import ErrorCode
@@ -43,6 +45,8 @@ PLATFORM_REASON: dict[str, str] = {
 SNOOZE_STEP = timedelta(hours=1)
 SNOOZE_LIMIT = 2
 FOLLOWUP_CALL_TIMEOUT = 8.0
+# 叙述子流冷启动实测 10.1 秒，热态约 4 秒；与第二层并发，取两者的上界
+FOLLOWUP_NARRATIVE_TIMEOUT = 15.0
 
 # 随访提醒文案按时态生成（读取时按 due_at 判定，库存 body 只是创建时的快照）：
 # 已到期与未到期是两种口径，创建时无法预知读取时点，所以读取时重算。
@@ -479,25 +483,45 @@ async def _respond_followup(
     )
     session.add(record)
 
-    supplement: dict[str, object] | None = None
-    if level == "clinic" and row.episode_id is not None:
-        episode = await session.get(Episode, row.episode_id)
-        # 16.5.1 适用条件：只有自我观察档的问诊才有随访补充；
-        # clinic 走复查提醒、emergency 不建随访
-        if episode is not None and (episode.result or {}).get("triage") == "self_observe":
-            # 先拿记录主键，第二层请求的 followup_id 才能对上落库行
-            await session.flush()
-            supplement = await _generate_supplement(
-                episode, answers, note, level, reason, text, record.id
+    episode = await session.get(Episode, row.episode_id) if row.episode_id is not None else None
+    # 16.5.1 适用条件：只有自我观察档的问诊才有随访补充；
+    # clinic 走复查提醒、emergency 不建随访
+    observe_followup = (
+        level == "clinic"
+        and episode is not None
+        and (episode.result or {}).get("triage") == "self_observe"
+    )
+    # 叙述是增益：急诊与结案档不生成，模型绝不碰急诊文案
+    wants_narrative = (
+        level in ("clinic", "self_observe")
+        and episode is not None
+        and narrative_client.standalone_configured()
+    )
+    supplement_task: asyncio.Task[dict[str, object] | None] | None = None
+    narrative_task: asyncio.Task[str | None] | None = None
+    if episode is not None and (observe_followup or wants_narrative):
+        # 先拿记录主键：两层请求都要带 followup_id
+        await session.flush()
+        if observe_followup:
+            supplement_task = asyncio.create_task(
+                _generate_supplement(episode, answers, note, level, reason, text, record.id)
             )
+        if wants_narrative:
+            narrative_task = asyncio.create_task(
+                _generate_followup_narrative(episode, answers, note, level, text, record.id)
+            )
+
+    supplement = await supplement_task if supplement_task is not None else None
+    narrative_text = await narrative_task if narrative_task is not None else None
     if level == "clinic" and supplement is None:
         record.degraded = True
     record.supplement = supplement
+    record.narrative = narrative_text
     await session.commit()
 
     data: dict[str, object] = {
         "status": row.status,
-        "advice": {"level": level, "text": text},
+        "advice": {"level": level, "text": text, "narrative": narrative_text},
         "supplement": supplement,
     }
     return data
@@ -531,3 +555,91 @@ async def _generate_supplement(
     if str(result.get("status", "")) != "supplement_ready":
         return None
     return _validate_supplement(result.get("supplement"), catalogs, prep_items)
+
+
+_RELIEVED_COPY = {"yes": "比上次好一些", "no": "没有缓解", "worse": "比上次更严重"}
+_VISITED_COPY = {"yes": "已经就诊", "no": "还没就诊"}
+_NEW_SYMPTOM_COPY = {"yes": "出现了新的不舒服", "no": "没有新的不舒服"}
+
+
+def _followup_turn(answers: Mapping[str, str], note: str, followup_id: int) -> dict[str, object]:
+    """把结构化随访回答还原成一句原文，叙述子流只读原文台账。"""
+    parts = [
+        _RELIEVED_COPY[answers["relieved"]],
+        _VISITED_COPY[answers["visited"]],
+        _NEW_SYMPTOM_COPY[answers["new_symptom"]],
+    ]
+    text = "这次随访：" + "，".join(parts) + "。"
+    if note:
+        text += f"补充：{note}"
+    return {"answer_id": f"fu{followup_id}", "question_id": None, "action": "answer", "text": text}
+
+
+def _watch_for_copy(episode: Episode) -> list[str]:
+    normalized = episode.normalized or {}
+    symptom_raw = normalized.get("symptom")
+    symptom = " ".join(str(item) for item in (symptom_raw if isinstance(symptom_raw, list) else []))
+    watch = _followup_catalogs(symptom)["watch_for"]
+    if not isinstance(watch, list):
+        return []
+    return [str(entry.get("text", "")) for entry in watch if isinstance(entry, dict)]
+
+
+async def _generate_followup_narrative(
+    episode: Episode,
+    answers: Mapping[str, str],
+    note: str,
+    level: str,
+    text: str,
+    followup_id: int,
+) -> str | None:
+    """随访叙述：与问诊同一条独立叙述子流，失败或 N3 不过则缺席。
+
+    draft 里多带的 advice 不是平台契约字段，叙述子流实测照收；它让模型
+    讲的是本轮第一层结论，而不是重新判断。校验口径与问诊一致：条件名限
+    已留存候选、科室限原结果、档位用本轮 level。
+    """
+    result = episode.result or {}
+    raw_conditions = result.get("conditions")
+    conditions = [
+        row
+        for row in (raw_conditions if isinstance(raw_conditions, list) else [])
+        if isinstance(row, dict)
+    ]
+    departments = {
+        str(value)
+        for value in (result.get("department_primary"), result.get("department_secondary"))
+        if value
+    }
+    narrative_input: dict[str, object] = {
+        "complaint_text": episode.complaint_text,
+        "answers": [
+            *list(episode.raw_answers or []),
+            _followup_turn(answers, note, followup_id),
+        ],
+        "draft": {
+            "triage": level,
+            "department_primary": str(result.get("department_primary", "") or ""),
+            "department_secondary": result.get("department_secondary"),
+            "conditions": conditions[:5],
+            "advice": {"level": level, "text": text, "watch_for": _watch_for_copy(episode)},
+        },
+        # 随访叙述只讲这一问诊，不复用历史上下文
+        "history_context": {"consultations": [], "medications": []},
+        "profile_snapshot": dict(episode.profile_snapshot or {}),
+    }
+    try:
+        value = await narrative_client.invoke_standalone_narrative(
+            narrative_input, timeout_seconds=FOLLOWUP_NARRATIVE_TIMEOUT
+        )
+    except BizException as exc:
+        logger.warning(
+            "随访叙述调用失败，叙述缺席 episode_id=%s code=%s", episode.id, int(exc.code)
+        )
+        return None
+    return narrative.validate(
+        value,
+        kept_names={str(row.get("name", "")) for row in conditions},
+        department_names=departments,
+        triage=level,
+    )

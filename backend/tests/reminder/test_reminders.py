@@ -10,6 +10,7 @@ from httpx import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent import narrative_client
 from app.common.clock import SHANGHAI, now_shanghai
 from app.core.config import get_settings
 from app.episode import platform as episode_platform
@@ -547,6 +548,12 @@ def _followup_reminder(
     )
 
 
+@pytest.fixture(autouse=True)
+def no_narrative_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """随访叙述会真调平台：默认关掉，只有叙述用例自己打开。"""
+    monkeypatch.setattr(narrative_client, "standalone_configured", lambda: False)
+
+
 @pytest.mark.parametrize(
     ("answers", "note", "level"),
     [
@@ -666,6 +673,131 @@ def test_followup_supplement_invalid_degrades(
 
     assert data["advice"]["level"] == "clinic"
     assert data["supplement"] is None
+
+
+def test_followup_narrative_lands_with_supplement(
+    db_client: TestClient,
+    user: dict[str, Any],
+    run_db: RunDb,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _create_episode(db_client, user, monkeypatch, "self_observe")
+    reminder_id = _insert(run_db, _followup_reminder(1, 1))
+    copy = "这次随访症状没有缓解，建议近期到门诊复评一次。如果胸痛加重或出现呼吸困难，请立即就医。"
+
+    async def fake_supplement(request: dict[str, Any], session_id: str) -> dict[str, Any]:
+        catalogs = request["catalogs"]
+        assert isinstance(catalogs, dict)
+        watch = catalogs["watch_for"]
+        assert isinstance(watch, list) and watch
+        return {
+            "status": "supplement_ready",
+            "supplement": {
+                "watch_for": [watch[0]["text"]],
+                "prepare_idx": [0],
+                "next_question": "这两天夜里睡得怎么样？",
+            },
+        }
+
+    async def fake_narrative(
+        narrative_input: dict[str, Any], *, timeout_seconds: float | None = None
+    ) -> str:
+        assert narrative_input["draft"]["advice"]["level"] == "clinic"
+        return copy
+
+    monkeypatch.setattr(platform, "call_followup", fake_supplement)
+    monkeypatch.setattr(narrative_client, "standalone_configured", lambda: True)
+    monkeypatch.setattr(narrative_client, "invoke_standalone_narrative", fake_narrative)
+
+    response = db_client.post(
+        f"/api/reminders/{reminder_id}/respond",
+        json={
+            "action": "answer",
+            "answers": {"relieved": "no", "visited": "no", "new_symptom": "no"},
+        },
+        headers=_auth(user),
+    )
+    data = _body(response)["data"]
+
+    assert data["advice"]["level"] == "clinic"
+    assert data["advice"]["narrative"] == copy
+    assert data["supplement"] is not None
+
+    async def stored(session: AsyncSession) -> str | None:
+        row = await session.scalar(select(reminder_models.FollowupRecord))
+        assert row is not None
+        return cast("str | None", row.narrative)
+
+    assert run_db(stored) == copy
+
+
+def test_followup_narrative_rejected_absent(
+    db_client: TestClient,
+    user: dict[str, Any],
+    run_db: RunDb,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _create_episode(db_client, user, monkeypatch, "self_observe")
+    reminder_id = _insert(run_db, _followup_reminder(1, 1))
+
+    async def fake_narrative(
+        narrative_input: dict[str, Any], *, timeout_seconds: float | None = None
+    ) -> str:
+        # 剂量指令违反 N3：叙述缺席，第一层结论不动
+        return "建议服用布洛芬 400mg，每天三次。"
+
+    async def fake_supplement(request: dict[str, Any], session_id: str) -> dict[str, Any]:
+        return {"status": "not_applicable"}
+
+    monkeypatch.setattr(platform, "call_followup", fake_supplement)
+    monkeypatch.setattr(narrative_client, "standalone_configured", lambda: True)
+    monkeypatch.setattr(narrative_client, "invoke_standalone_narrative", fake_narrative)
+
+    response = db_client.post(
+        f"/api/reminders/{reminder_id}/respond",
+        json={
+            "action": "answer",
+            "answers": {"relieved": "no", "visited": "no", "new_symptom": "no"},
+        },
+        headers=_auth(user),
+    )
+    data = _body(response)["data"]
+
+    assert data["advice"]["level"] == "clinic"
+    assert data["advice"]["narrative"] is None
+    assert data["supplement"] is None
+
+
+def test_followup_emergency_never_calls_narrative(
+    db_client: TestClient,
+    user: dict[str, Any],
+    run_db: RunDb,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _create_episode(db_client, user, monkeypatch, "self_observe")
+    reminder_id = _insert(run_db, _followup_reminder(1, 1))
+
+    async def fake_narrative(
+        narrative_input: dict[str, Any], *, timeout_seconds: float | None = None
+    ) -> str:
+        raise AssertionError("急诊档不应调叙述")
+
+    monkeypatch.setattr(narrative_client, "standalone_configured", lambda: True)
+    monkeypatch.setattr(narrative_client, "invoke_standalone_narrative", fake_narrative)
+
+    response = db_client.post(
+        f"/api/reminders/{reminder_id}/respond",
+        json={
+            "action": "answer",
+            "answers": {"relieved": "no", "visited": "yes", "new_symptom": "no"},
+            "note": "胸口疼，没有缓解，出汗",
+        },
+        headers=_auth(user),
+    )
+    data = _body(response)["data"]
+
+    assert data["advice"]["level"] == "emergency"
+    assert data["advice"]["narrative"] is None
 
 
 def test_followup_rejects_bad_answers(

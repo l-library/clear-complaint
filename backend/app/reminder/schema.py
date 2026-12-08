@@ -39,6 +39,8 @@ class ReminderRespond(BaseModel):
 class FollowupAdvice(BaseModel):
     level: str
     text: str
+    # 随访叙述：模型生成、N3 校验后返回；缺席为 null，不改变 level/text
+    narrative: str | None = None
 
 
 class SupplementOut(BaseModel):
