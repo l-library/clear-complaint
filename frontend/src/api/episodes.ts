@@ -104,6 +104,8 @@ export interface EpisodeDetail {
       skipped: Array<{ id: number; reason: string }>
       digest: string
     } | null
+    /** 本次请求带了多少近期体征和设备日；只记录数量，不含具体数值 */
+    observations?: { vitals: number; device_days: number } | null
   } | null
   /** 删空通知文案：后端 compose 下发的单一事实源，仅 gate.no_conclusion 时非空 */
   no_conclusion_notice?: string | null
