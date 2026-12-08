@@ -430,21 +430,25 @@ def test_result_supersede_history_cap_and_revisions() -> None:
     assert episode.gate["supplement_failed"] is False
 
 
-def test_supplement_answer_pairs_with_revision() -> None:
+def test_answer_pairs_with_the_revision_it_produced() -> None:
     episode = _blank_episode()
-    v2.supersede_result(episode, {"triage": "clinic"}, {})
+    # 首版结果由追问回答推出：重开历史时它也要落回那条回答，而不是最后一句
     v2.append_answer(episode, "q1", "answer", "昨天开始")
+    v2.supersede_result(episode, {"triage": "clinic"}, {})
+    state = cast("dict[str, Any]", episode.clarify_state)
+    assert state["answer_revisions"] == {"a1": 1}
+
     v2.append_answer(episode, None, "answer", "补一句：大概38度")
     v2.supersede_result(episode, {"triage": "self_observe"}, {})
     state = cast("dict[str, Any]", episode.clarify_state)
-    assert state["answer_revisions"] == {"a2": 2}
+    assert state["answer_revisions"] == {"a1": 1, "a2": 2}
 
-    # 只认补充台账：追问回答不产生结果，下一版仍由补充回答推出
+    # 追问回答只要真的推出了结果同样配对；没产生结果的回答不落映射
     v2.append_answer(episode, "q2", "unknown", "")
     v2.append_answer(episode, None, "answer", "又补一句")
     v2.supersede_result(episode, {"triage": "clinic"}, {})
     state = cast("dict[str, Any]", episode.clarify_state)
-    assert state["answer_revisions"] == {"a2": 2, "a4": 3}
+    assert state["answer_revisions"] == {"a1": 1, "a2": 2, "a4": 3}
 
 
 def test_stale_revision_rejects_late_results() -> None:

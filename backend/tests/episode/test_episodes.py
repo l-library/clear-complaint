@@ -3816,7 +3816,7 @@ def test_detail_turns_rebuild_conversation(
             "question": "这次不舒服持续多久了？",
             "action": "answer",
             "text": "三天了",
-            "revision": None,
+            "revision": 1,
         },
         {
             "kind": "supplement",
