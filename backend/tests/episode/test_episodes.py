@@ -1775,7 +1775,13 @@ def test_revision_to_self_observe_retargets_pending_recheck(
     detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
     assert detail["episode"]["revision"] == 2
     assert detail["result"]["triage"] == "self_observe"
+    assert detail["result_history"][0]["revision"] == 1
     assert detail["result_history"][0]["result"]["triage"] == "clinic"
+    # 补充气泡与它推出的结果版本对齐，问诊追问不产生结果所以没有版本号
+    supplement = detail["turns"][-1]
+    assert supplement["kind"] == "supplement"
+    assert supplement["revision"] == 2
+    assert all(turn["revision"] is None for turn in detail["turns"] if turn["kind"] == "clarify")
 
 
 def test_out_of_coverage_keeps_emergency(
@@ -3810,12 +3816,14 @@ def test_detail_turns_rebuild_conversation(
             "question": "这次不舒服持续多久了？",
             "action": "answer",
             "text": "三天了",
+            "revision": None,
         },
         {
             "kind": "supplement",
             "question": None,
             "action": "answer",
             "text": "补充：今天开始咳嗽了",
+            "revision": 2,
         },
     ]
 
