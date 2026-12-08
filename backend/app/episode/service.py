@@ -277,6 +277,15 @@ def _vital_alert(hit: vitals.VitalHit) -> dict[str, object]:
     }
 
 
+def _is_supplement_round(episode: Episode) -> bool:
+    """本轮是不是结果后的主动补充：契约里只有补充不带问题号（第 1 节）。"""
+    ledger = episode.raw_answers
+    if not isinstance(ledger, list) or not ledger:
+        return False
+    last = ledger[-1]
+    return isinstance(last, dict) and last.get("question_id") is None
+
+
 def _user_text(episode: Episode) -> str:
     """落库的用户原文：主诉加全部回答。出站前的本地安全检查重查这一份。"""
     return (
@@ -1009,6 +1018,19 @@ async def _dispatch_v2(
     )
 
     if status in ("needs_clarification", "not_understood") and question is not None:
+        if _is_supplement_round(episode) and episode.result is not None:
+            # 补充轮里平台又发问：已归档的问诊不能被挂回 clarifying（档案页会
+            # 渲染追问输入框）。与 _not_understood 的补充失败分支同款处理：
+            # 保留上一版结论，只叠加补充失败通知。
+            logger.warning("平台在补充轮发问，保留已归档结论 episode_id=%s", episode.id)
+            gate = dict(episode.gate or {})
+            gate["supplement_failed"] = True
+            episode.gate = gate
+            await _archive_with_reminder(session, episode)
+            await session.commit()
+            async for event in _broadcast_tail(episode):
+                yield event
+            return
         if at_stop:
             # 停止补问后仍发问：按结构不合规兜底（io.5 同款语义）
             logger.warning("平台在停止补问后仍发问 episode_id=%s", episode.id)
