@@ -1018,19 +1018,6 @@ async def _dispatch_v2(
     )
 
     if status in ("needs_clarification", "not_understood") and question is not None:
-        if _is_supplement_round(episode) and episode.result is not None:
-            # 补充轮里平台又发问：已归档的问诊不能被挂回 clarifying（档案页会
-            # 渲染追问输入框）。与 _not_understood 的补充失败分支同款处理：
-            # 保留上一版结论，只叠加补充失败通知。
-            logger.warning("平台在补充轮发问，保留已归档结论 episode_id=%s", episode.id)
-            gate = dict(episode.gate or {})
-            gate["supplement_failed"] = True
-            episode.gate = gate
-            await _archive_with_reminder(session, episode)
-            await session.commit()
-            async for event in _broadcast_tail(episode):
-                yield event
-            return
         if at_stop:
             # 停止补问后仍发问：按结构不合规兜底（io.5 同款语义）
             logger.warning("平台在停止补问后仍发问 episode_id=%s", episode.id)
@@ -1048,6 +1035,12 @@ async def _dispatch_v2(
             async for event in _finalize_fallback(session, episode):
                 yield event
             return
+        # 结果后的追问也按普通问诊处理：旧结论保留，问诊回到 clarifying；
+        # 新一轮问题生效时清掉上一次补充失败的痕迹，避免失败卡与问题卡并存。
+        gate = dict(episode.gate or {})
+        if gate.get("supplement_failed"):
+            gate["supplement_failed"] = False
+            episode.gate = gate
         question_id = v2.new_question_id(episode)
         v2.register_question(episode, question_id, purpose, text, can_skip)
         state = dict(episode.clarify_state or {})
@@ -1146,9 +1139,9 @@ async def _not_understood(
 
     两条入口共用：平台判 not_understood 不发问，与 4004 INVALID_DRAFT
     内容拒收（非医疗输入）。已有旧结果（非兜底产物）时旧结果不丢：不置
-    not_understood、不再追问——被拒收的补充不是「需要更多信息」，追问
-    会把已归档的问诊挂回 clarifying；参照 PR#73 补充失败保留分支，保留
-    旧结果只叠加 supplement_failed 通知。
+    not_understood、不再追问——这里没有平台给出的可回答问题，合成兜底
+    问题会把已归档的问诊拉回 clarifying；参照 PR#73 补充失败保留分支，
+    保留旧结果只叠加 supplement_failed 通知。
     """
     gate = dict(episode.gate or {})
     if episode.result is not None and not bool(gate.get("fallback")):
