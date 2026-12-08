@@ -344,7 +344,7 @@ SSE `question` 事件（详情 `clarify.pending` 同构）：
 - 初始生成周期上限 10 问，每个结果修订周期 5 问；到上限不硬停，工作流按现有信息收尾
 - `POST /api/episodes/{id}/skip-clarify` 表示整体停止补问，与单题 `action=skip` 不同
 
-**修订**：结果生成后继续补充（`question_id=null`）沿用同一 `episode_id`，结果按修订版本演进——`episode.revision` 首版为 1，每接受一版 +1；被取代的旧结果保留在 `result_history`（最近十版）供回看。`saved_at` 不随修订重置，提醒按 episode 与 pending 状态去重，且门诊提醒按上海时区同日合并、复评提醒每问诊一张；修订为 `self_observe` 时，原 pending 门诊提醒复用原记录改为随访，不新增提醒。幂等指纹包含本次原话，迟到旧结果按 `base_revision` 拒收。补充轮里平台若再次发问，不下发 `question`、也不把已归档的问诊挂回 `clarifying`（否则档案页会渲染追问输入框）：与内容拒收同款处理，旧结果保留、`gate.supplement_failed=true` 并下发失败通知，用户可以直接再补充一次。
+**修订**：结果生成后继续补充（`question_id=null`）沿用同一 `episode_id`，结果按修订版本演进——`episode.revision` 首版为 1，每接受一版 +1；被取代的旧结果保留在 `result_history`（最近十版）供回看。`saved_at` 不随修订重置，提醒按 episode 与 pending 状态去重，且门诊提醒按上海时区同日合并、复评提醒每问诊一张；修订为 `self_observe` 时，原 pending 门诊提醒复用原记录改为随访，不新增提醒。幂等指纹包含本次原话，迟到旧结果按 `base_revision` 拒收。补充轮里平台若再次发问，按普通追问处理：不再以「已归档」为由吞掉问题，同样下发 `question`、把问诊置回 `clarifying` 并要求回答；旧结果与 `revision` 保留（详情同时返回 `result` 与 `clarify.pending`），`saved_at` 不重置，回答后仍以当前 `base_revision` 发起，接受新草稿再 `revision+1`。只有平台没有给出可回答问题（如内容拒收或无问题的 `not_understood`）时，才按补充失败保留旧结果并下发通知。
 
 **状态与出口**（工作流 status → 用户可见）：
 

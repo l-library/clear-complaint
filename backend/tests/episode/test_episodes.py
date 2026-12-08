@@ -2151,14 +2151,13 @@ def test_invalid_draft_on_supplement_keeps_verified_result(
     assert fake.calls[1]["base_revision"] == 1
 
 
-def test_supplement_reply_question_keeps_episode_archived(
+def test_supplement_reply_question_reopens_clarification(
     db_client: TestClient, user: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """补充轮里平台又发问：已归档的问诊不能被挂回 clarifying。
+    """补充轮里平台又发问：按普通问诊处理，保留旧结果并回到 clarifying。
 
-    挂回去的话档案页会渲染追问输入框，而那条问题属于一次已经收尾的补充，
-    用户也没法再补充新信息。按补充失败处理：保留旧结果、只叠加通知，
-    下一次补充仍能从归档态正常发起。
+    旧结论不能被丢掉，但问题也不该被吞掉：下发 question、要求回答；回答后
+    仍以当前修订为基线，接受新草稿再推进 revision。
     """
     fake = Platform(
         [
@@ -2171,6 +2170,7 @@ def test_supplement_reply_question_keeps_episode_archived(
     _post_episode(db_client, user, complaint="合成测试：发热", key=_KEY)
     before = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
     assert before["episode"]["status"] == "saved"
+    assert before["episode"]["revision"] == 1
 
     with db_client.stream(
         "POST",
@@ -2180,32 +2180,42 @@ def test_supplement_reply_question_keeps_episode_archived(
     ) as stream:
         body = stream.read().decode()
     events = _parse_events(body)
+    questions = [dict(event[1]) for event in events if event[0] == "question"]
+
+    assert len(questions) == 1
+    assert questions[0]["purpose"] == "associated_symptoms"
+    assert questions[0]["text"] == "活动时气够用吗？"
+    assert questions[0]["not_understood"] is False
+    assert "done" not in _names(events)
+
+    detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
+    assert detail["episode"]["status"] == "clarifying"
+    assert detail["episode"]["revision"] == 1
+    assert detail["episode"]["saved_at"] is not None
+    assert detail["result"] == before["result"]
+    assert detail["gate"]["supplement_failed"] is False
+    assert detail["supplement_failed_notice"] is None
+    assert detail["clarify"]["pending"]["question_id"] == questions[0]["question_id"]
+
+    events = _answer_clarify(
+        db_client,
+        user,
+        1,
+        questions[0]["question_id"],
+        "活动时不喘，就是有点闷",
+        "ddddddd1-cccc-4ddd-8eee-ffffffffffff",
+    )
     done = dict(events[-1][1])
 
     assert events[-1][0] == "done"
-    assert [event[0] for event in events].count("question") == 0
+    assert done["revision"] == 2
     assert done["triage"] == "clinic"
-    assert done["gate"]["supplement_failed"] is True
-    assert [dict(event[1]) for event in events if event[0] == "notice"][-1]["kind"] == (
-        "supplement_failed"
-    )
+    assert fake.calls[2]["base_revision"] == 1
 
     detail = _body(db_client.get("/api/episodes/1", headers=_auth(user)))["data"]
     assert detail["episode"]["status"] == "saved"
-    assert detail["episode"]["revision"] == 1
-    assert detail["result"] == before["result"]
-    # 档案页拿不到待答问题，也就不渲染追问输入框
+    assert detail["episode"]["revision"] == 2
     assert detail["clarify"] is None
-
-    # 归档态没被顶住：再补充一次照常走修订
-    with db_client.stream(
-        "POST",
-        "/api/episodes/1/clarify",
-        json={"question_id": None, "action": "answer", "text": "咳嗽有痰"},
-        headers=_sse_headers(user, "ddddddd1-cccc-4ddd-8eee-ffffffffffff"),
-    ) as stream:
-        body = stream.read().decode()
-    assert dict(_parse_events(body)[-1][1])["revision"] == 2
 
 
 def _invalid_understanding_response() -> dict[str, Any]:
