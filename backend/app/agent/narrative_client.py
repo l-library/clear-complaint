@@ -157,6 +157,7 @@ async def invoke_standalone_narrative(
     narrative_input: Mapping[str, object],
     *,
     transport: httpx.AsyncBaseTransport | None = None,
+    timeout_seconds: float | None = None,
 ) -> str:
     """调用一次独立叙述子流，返回叙述正文；失败抛 BizException（4001–4003）。
 
@@ -164,7 +165,11 @@ async def invoke_standalone_narrative(
     不跟随重定向（签名的 Authorization 与安全令牌绝不能流向跳转目标，
     httpx 默认即不跟随，这里显式依赖该默认）。返回的文本未经过任何业务
     校验，调用方必须自行过 N3。
+
+    timeout_seconds 缺省沿用 TIMEOUT_SECONDS；随访叙述冷启动实测 10.1 秒，
+    调用方要更大的预算时显式传入。
     """
+    budget = TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
     settings = get_settings()
     if not standalone_configured():
         raise _unavailable("叙述子流未配置")
@@ -193,9 +198,9 @@ async def invoke_standalone_narrative(
     signed_body: bytes | str = request.body
 
     try:
-        async with asyncio.timeout(TIMEOUT_SECONDS):
+        async with asyncio.timeout(budget):
             async with httpx.AsyncClient(
-                transport=transport, timeout=httpx.Timeout(TIMEOUT_SECONDS)
+                transport=transport, timeout=httpx.Timeout(budget)
             ) as client:
                 response = await client.post(
                     f"{request.scheme}://{request.host}{request.uri}",

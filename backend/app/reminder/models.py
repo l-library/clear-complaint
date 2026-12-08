@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Identity, String, func
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Identity, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -60,6 +60,8 @@ class FollowupRecord(Base):
     note: Mapped[str | None] = mapped_column(String(200), default=None)
     advice_level: Mapped[str] = mapped_column(String(16))
     advice_text: Mapped[str] = mapped_column(String(100))
+    # 随访叙述：独立叙述子流生成并经 N3 校验；缺席为 NULL，与降级互不影响
+    narrative: Mapped[str | None] = mapped_column(Text, default=None)
     supplement: Mapped[dict[str, object] | None] = mapped_column(JSONB, default=None)
     degraded: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
