@@ -59,13 +59,16 @@ class EpisodeOut(BaseModel):
 class EpisodeTurn(BaseModel):
     """对话流一条（审计问题 7）：追问回答或结果后补充。
 
-    `question` 是当时的追问原文，结果后补充为 `null`。
+    `question` 是当时的追问原文，结果后补充为 `null`；`revision` 是这条
+    补充推出的结果版本（问诊追问不产生结果，恒为 `null`），对话流据此把
+    气泡和对应的结果版本对齐。
     """
 
     kind: Literal["clarify", "supplement"]
     question: str | None
     action: Literal["answer", "unknown", "skip"]
     text: str
+    revision: int | None = None
 
 
 class EpisodeDetail(BaseModel):
@@ -79,7 +82,7 @@ class EpisodeDetail(BaseModel):
     # 对话流（审计问题 7）：回答台账还原的追问/补充记录，按时间正序
     turns: list[EpisodeTurn] = []
     profile_snapshot: dict[str, object]
-    # 结果修订历史（issue #23）：保留最近三版供回看
+    # 结果修订历史（issue #23）：保留最近十版供回看
     result_history: list[dict[str, object]] = []
     disclaimer: str
     # 删空通知文案（N1b）：仅 gate.no_conclusion 时非空，前端不再镜像后端文案

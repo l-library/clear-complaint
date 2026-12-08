@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from json import loads
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from fastapi.testclient import TestClient
@@ -413,13 +413,14 @@ def test_result_supersede_history_cap_and_revisions() -> None:
         }
     ]
 
-    for mark in range(2, 7):
+    for mark in range(2, 20):
         v2.supersede_result(episode, {"triage": "clinic", "mark": mark}, {"degraded": False})
-    # 只保留最近三版，最旧的被挤掉
+    # 只保留最近十版，最旧的被挤掉
+    assert v2.RESULT_HISTORY_CAP == 10
     assert len(episode.result_history) == v2.RESULT_HISTORY_CAP
-    assert [item["revision"] for item in episode.result_history] == [4, 5, 6]
-    assert episode.revision == 7
-    assert episode.result == {"triage": "clinic", "mark": 6}
+    assert [item["revision"] for item in episode.result_history] == list(range(10, 20))
+    assert episode.revision == 20
+    assert episode.result == {"triage": "clinic", "mark": 19}
 
     # 补充失败痕迹随新版本接受而清除：失败通知只描述被保留的旧结果
     flagged = dict(episode.gate or {})
@@ -427,6 +428,23 @@ def test_result_supersede_history_cap_and_revisions() -> None:
     episode.gate = flagged
     v2.supersede_result(episode, {"triage": "clinic"}, flagged)
     assert episode.gate["supplement_failed"] is False
+
+
+def test_supplement_answer_pairs_with_revision() -> None:
+    episode = _blank_episode()
+    v2.supersede_result(episode, {"triage": "clinic"}, {})
+    v2.append_answer(episode, "q1", "answer", "昨天开始")
+    v2.append_answer(episode, None, "answer", "补一句：大概38度")
+    v2.supersede_result(episode, {"triage": "self_observe"}, {})
+    state = cast("dict[str, Any]", episode.clarify_state)
+    assert state["answer_revisions"] == {"a2": 2}
+
+    # 只认补充台账：追问回答不产生结果，下一版仍由补充回答推出
+    v2.append_answer(episode, "q2", "unknown", "")
+    v2.append_answer(episode, None, "answer", "又补一句")
+    v2.supersede_result(episode, {"triage": "clinic"}, {})
+    state = cast("dict[str, Any]", episode.clarify_state)
+    assert state["answer_revisions"] == {"a2": 2, "a4": 3}
 
 
 def test_stale_revision_rejects_late_results() -> None:

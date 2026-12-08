@@ -1989,6 +1989,8 @@ def _turns(episode: Episode) -> list[dict[str, object]]:
     state = episode.clarify_state or {}
     stored = state.get("questions")
     questions = stored if isinstance(stored, dict) else {}
+    raw_revisions = state.get("answer_revisions")
+    revisions = raw_revisions if isinstance(raw_revisions, dict) else {}
     ledger = episode.raw_answers
     turns: list[dict[str, object]] = []
     for row in ledger if isinstance(ledger, list) else []:
@@ -2004,12 +2006,15 @@ def _turns(episode: Episode) -> list[dict[str, object]]:
             if isinstance(entry, dict) and isinstance(entry.get("text"), str):
                 question = str(entry["text"])
         text = row.get("text")
+        answer_id = row.get("answer_id")
+        revision = revisions.get(answer_id) if isinstance(answer_id, str) else None
         turns.append(
             {
                 "kind": "supplement" if question_id is None else "clarify",
                 "question": question,
                 "action": action,
                 "text": text if isinstance(text, str) else "",
+                "revision": revision if isinstance(revision, int) else None,
             }
         )
     return turns

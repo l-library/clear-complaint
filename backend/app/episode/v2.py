@@ -224,8 +224,8 @@ PLATFORM_TO_PUBLIC = {
 
 
 # ---- 结果修订与提问台账（issue #23 契约第 1、3、5 节） ----
-# 旧结果只保留最近三版：修订是低频对象，回看用，不建独立表
-RESULT_HISTORY_CAP = 3
+# 旧结果只保留最近十版：修订是低频对象，回看用，不建独立表
+RESULT_HISTORY_CAP = 10
 
 
 def append_answer(
@@ -323,12 +323,42 @@ def supersede_result(
         )
         episode.result_history = history[-RESULT_HISTORY_CAP:]
     episode.revision = int(episode.revision or 0) + 1
+    pair_answer_with_revision(episode, int(episode.revision))
     # 接受一版新结果即撤销「补充失败」痕迹：失败通知只描述被保留的旧结果
     new_gate = dict(new_gate)
     new_gate["supplement_failed"] = False
     episode.result = new_result
     episode.gate = new_gate
     return int(episode.revision or 0)
+
+
+def pair_answer_with_revision(episode: Episode, revision: int) -> None:
+    """记下这一版结果由哪条补充回答推出，供对话流按版本回看配对。
+
+    台账不能带后端字段（raw_answers 原样发给平台，四键契约之外会被拒），
+    所以配对存在 clarify_state 里；只有成功的补充会走到 supersede_result，
+    最后一条补充台账就是这一版的触发器。首版结果之前没有补充台账，不写。
+    """
+    ledger = episode.raw_answers
+    if not isinstance(ledger, list):
+        return
+    trigger = next(
+        (
+            row
+            for row in reversed(ledger)
+            if isinstance(row, dict) and row.get("question_id") is None
+        ),
+        None,
+    )
+    answer_id = trigger.get("answer_id") if isinstance(trigger, dict) else None
+    if not isinstance(answer_id, str):
+        return
+    state: dict[str, Any] = dict(episode.clarify_state or {})
+    raw = state.get("answer_revisions")
+    mapping: dict[str, Any] = dict(raw) if isinstance(raw, dict) else {}
+    mapping[answer_id] = revision
+    state["answer_revisions"] = mapping
+    episode.clarify_state = state
 
 
 def is_stale_revision(episode: Episode, base_revision: int) -> bool:

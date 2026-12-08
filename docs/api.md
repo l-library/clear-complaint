@@ -286,7 +286,8 @@
       "kind": "clarify",
       "question": "这次不舒服持续多久了？",
       "action": "answer",
-      "text": "三天了"
+      "text": "三天了",
+      "revision": null
     }
   ],
   "profile_snapshot": {},
@@ -299,11 +300,11 @@
 ```
 
 - `clarify` 在 `status=clarifying` 时为待答单问对象（结构见 2.12），否则为 `null`。
-- `result` 在 `saved` 时存在；`result_history` 是被修订取代的旧版本（最近三版），`episode.revision` 为当前修订号（首版结果即 1）。
+- `result` 在 `saved` 时存在；`result_history` 是被修订取代的旧版本（最近十版，每项 `{revision, result, gate, saved_at}`，按修订号升序），`episode.revision` 为当前修订号（首版结果即 1）。
 - `normalized` 与 `self_attribution` 是工作流理解输出的回填：`symptom` 为列表，其余为文本或 `null`；不再有后端预提取。
 - `profile_snapshot` 是生成时的事实快照，之后修改档案不影响它。
 - `env` 在取不到环境信息时为 `null`。
-- `turns` 是对话流：按时间正序的追问回答与结果后补充，`kind` 为 `clarify`/`supplement`（`question_id=null` 的补充即 `supplement`），`question` 为当时的追问原文（结果后补充取不到原文时为 `null`），`action` 为 `answer`/`unknown`/`skip`，`text` 为回答原文，只用于历史重开回显。
+- `turns` 是对话流：按时间正序的追问回答与结果后补充，`kind` 为 `clarify`/`supplement`（`question_id=null` 的补充即 `supplement`），`question` 为当时的追问原文（结果后补充取不到原文时为 `null`），`action` 为 `answer`/`unknown`/`skip`，`text` 为回答原文，`revision` 是这条补充推出的结果版本（问诊追问不产生结果，恒为 `null`），只用于历史重开回显与气泡对齐。
 - `no_conclusion_notice` 只在 `gate.no_conclusion=true` 时为删空通知文案（与流式 `notice` 事件同文），否则为 `null`；前端据此渲染，不再镜像后端文案。
 - `reminder_created` 表示归档时是否已建提醒（见 5.7），急诊档与无提醒出口为 `false`。
 - `audit` 是平台回显的 `request_id` 与 `workflow_version`，仅供排查与复核（按 `platform_request_id` 定位平台侧运行记录、核对当时的工作流版本），前端不渲染；没有调过平台的问诊与加该字段之前的老数据为 `null`。
@@ -343,7 +344,7 @@ SSE `question` 事件（详情 `clarify.pending` 同构）：
 - 初始生成周期上限 10 问，每个结果修订周期 5 问；到上限不硬停，工作流按现有信息收尾
 - `POST /api/episodes/{id}/skip-clarify` 表示整体停止补问，与单题 `action=skip` 不同
 
-**修订**：结果生成后继续补充（`question_id=null`）沿用同一 `episode_id`，结果按修订版本演进——`episode.revision` 首版为 1，每接受一版 +1；被取代的旧结果保留在 `result_history`（最近三版）供回看。`saved_at` 不随修订重置，提醒按 episode 与 pending 状态去重，且门诊提醒按上海时区同日合并、复评提醒每问诊一张；修订为 `self_observe` 时，原 pending 门诊提醒复用原记录改为随访，不新增提醒。幂等指纹包含本次原话，迟到旧结果按 `base_revision` 拒收。
+**修订**：结果生成后继续补充（`question_id=null`）沿用同一 `episode_id`，结果按修订版本演进——`episode.revision` 首版为 1，每接受一版 +1；被取代的旧结果保留在 `result_history`（最近十版）供回看。`saved_at` 不随修订重置，提醒按 episode 与 pending 状态去重，且门诊提醒按上海时区同日合并、复评提醒每问诊一张；修订为 `self_observe` 时，原 pending 门诊提醒复用原记录改为随访，不新增提醒。幂等指纹包含本次原话，迟到旧结果按 `base_revision` 拒收。
 
 **状态与出口**（工作流 status → 用户可见）：
 
