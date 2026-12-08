@@ -9,7 +9,7 @@
 
 import hashlib
 import random
-from datetime import date
+from datetime import date, timedelta
 
 DATA_SOURCE = "mock"
 DEVICE_ID_PREFIX = "MOCK-WATCH"
@@ -136,3 +136,11 @@ def build_watch_data(user_id: int, report_date: date) -> dict[str, object]:
         },
         "metrics": metrics,
     }
+
+
+def build_watch_history(
+    user_id: int, report_date: date, *, days: int = 7
+) -> list[dict[str, object]]:
+    """报告日前 days 天的合成手表数据，按日期升序；不含报告日当天。"""
+    start = report_date - timedelta(days=days)
+    return [build_watch_data(user_id, start + timedelta(days=offset)) for offset in range(days)]

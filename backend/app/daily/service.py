@@ -20,6 +20,7 @@ from app.common.codes import ErrorCode
 from app.common.errors import BizException
 from app.daily import archive as archive_module
 from app.daily import mock_watch, platform
+from app.daily.baseline import BASELINE_METRIC_KEYS, build_baseline
 from app.daily.models import DailyReport
 
 logger = logging.getLogger(__name__)
@@ -100,12 +101,30 @@ def review_reasons(watch_data: Mapping[str, object]) -> list[str]:
     return reasons
 
 
-def safety_context(watch_data: Mapping[str, object]) -> dict[str, object]:
-    """v1 恒不放行个体化活动/作息任务：没有「已确认照护安排」实体可以引用。"""
+def _confirmed_guidance(care_guidance: object, topic: str) -> bool:
+    """只有已确认、原文非空的照护安排才能放行对应任务；routine 不授予任何一项。"""
+    if not isinstance(care_guidance, list):
+        return False
+    for row in care_guidance:
+        if not isinstance(row, Mapping):
+            continue
+        if row.get("confirmed") is not True or row.get("topic") != topic:
+            continue
+        text = row.get("text")
+        if isinstance(text, str) and text.strip():
+            return True
+    return False
+
+
+def safety_context(
+    watch_data: Mapping[str, object], care_guidance: object = ()
+) -> dict[str, object]:
+    """按 16.8.5 放行个体化活动/作息任务：只引用当前档案里的已确认安排。"""
+    review_required = bool(review_reasons(watch_data))
     return {
-        "review_required": bool(review_reasons(watch_data)),
-        "activity_allowed": False,
-        "sleep_advice_allowed": False,
+        "review_required": review_required,
+        "activity_allowed": not review_required and _confirmed_guidance(care_guidance, "activity"),
+        "sleep_advice_allowed": not review_required and _confirmed_guidance(care_guidance, "sleep"),
     }
 
 
@@ -116,9 +135,10 @@ def build_request(
     watch_data: Mapping[str, object],
     health_archive: Mapping[str, object],
     safety: Mapping[str, object],
+    baseline: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    """组装 16.8.2 的九键白名单里的八项（baseline 无来源故省略）。"""
-    return {
+    """组装 16.8.2 的九键白名单；没有可用历史时省略 baseline。"""
+    request: dict[str, object] = {
         "schema_version": SCHEMA_VERSION,
         "request_id": request_id,
         "report_date": report_date.isoformat(),
@@ -128,6 +148,9 @@ def build_request(
         "health_archive": dict(health_archive),
         "safety_context": dict(safety),
     }
+    if baseline is not None:
+        request["baseline"] = dict(baseline)
+    return request
 
 
 def _rows(value: object) -> list[dict[str, Any]]:
@@ -173,9 +196,48 @@ def validate_request(request: Mapping[str, object]) -> None:
                     ErrorCode.INVALID_PARAM,
                     f"{field}.summary 超过 {archive_module.SUMMARY_CHARS} 字上限",
                 )
+    _validate_baseline(request)
     size = len(json.dumps(request, ensure_ascii=False))
     if size > REQUEST_CHAR_LIMIT:
         raise BizException(ErrorCode.INVALID_PARAM, f"请求 JSON 超过 {REQUEST_CHAR_LIMIT} 字符上限")
+
+
+def _validate_baseline(request: Mapping[str, object]) -> None:
+    """baseline 的形状与同设备约束；不满足就报错，不静默丢弃后假装已比较。"""
+    baseline = request.get("baseline")
+    if baseline is None:
+        return
+    if not isinstance(baseline, Mapping):
+        raise BizException(ErrorCode.INVALID_PARAM, "baseline 必须是对象")
+    device_id = baseline.get("device_id")
+    watch_device = _mapping(_mapping(request.get("watch_data")).get("device")).get("id")
+    if not isinstance(device_id, str) or not device_id or device_id != watch_device:
+        raise BizException(ErrorCode.INVALID_PARAM, "baseline.device_id 必须与 watch_data 设备一致")
+    days = baseline.get("days")
+    if isinstance(days, bool) or not isinstance(days, int) or days < 7:
+        raise BizException(ErrorCode.INVALID_PARAM, "baseline.days 必须是不小于 7 的整数")
+    metrics = baseline.get("metrics")
+    if not isinstance(metrics, Mapping) or not metrics:
+        raise BizException(ErrorCode.INVALID_PARAM, "baseline.metrics 必须是非空对象")
+    for key, row in metrics.items():
+        if key not in BASELINE_METRIC_KEYS:
+            raise BizException(ErrorCode.INVALID_PARAM, f"baseline.metrics 不支持 {key}")
+        if not isinstance(row, Mapping):
+            raise BizException(ErrorCode.INVALID_PARAM, f"baseline.metrics.{key} 必须是对象")
+        mean = row.get("mean")
+        if isinstance(mean, bool) or not isinstance(mean, (int, float)):
+            raise BizException(ErrorCode.INVALID_PARAM, f"baseline.metrics.{key}.mean 必须是数字")
+        unit = row.get("unit")
+        if not isinstance(unit, str) or not unit:
+            raise BizException(
+                ErrorCode.INVALID_PARAM, f"baseline.metrics.{key}.unit 必须是非空字符串"
+            )
+        if key == "hrv":
+            method = row.get("method")
+            if not isinstance(method, str) or not method:
+                raise BizException(
+                    ErrorCode.INVALID_PARAM, "baseline.metrics.hrv.method 必须是非空字符串"
+                )
 
 
 def _verify_echoes(
@@ -320,11 +382,18 @@ async def generate_daily_report(
     started_at = now_shanghai()
     health_archive = await archive_module.build_health_archive(session, user_id, day)
     watch_data = mock_watch.build_watch_data(user_id, day)
+    history = mock_watch.build_watch_history(user_id, day)
+    baseline = build_baseline(history, watch_data)
     reasons = review_reasons(watch_data)
-    safety = safety_context(watch_data)
-    input_snapshot_hash = archive_module.payload_hash(
-        {"watch_data": watch_data, "health_archive": health_archive, "safety_context": safety}
-    )
+    safety = safety_context(watch_data, health_archive.get("care_guidance"))
+    hashed: dict[str, object] = {
+        "watch_data": watch_data,
+        "health_archive": health_archive,
+        "safety_context": safety,
+    }
+    if baseline is not None:
+        hashed["baseline"] = baseline
+    input_snapshot_hash = archive_module.payload_hash(hashed)
 
     if reasons:
         # 平台在同一条件下同样跳过模型，本地先把这一天标成待核实：调用只会白等
@@ -352,6 +421,7 @@ async def generate_daily_report(
         watch_data=watch_data,
         health_archive=health_archive,
         safety=safety,
+        baseline=baseline,
     )
     validate_request(request)
 

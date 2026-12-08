@@ -758,6 +758,64 @@ def _case_out(row: CaseRecord) -> CaseOut:
     )
 
 
+# 日报档案的病例摘要：字段顺序固定，机构名不进入模型上下文
+_CASE_SUMMARY_FIELDS = (
+    ("department", "科室"),
+    ("chief_complaint", "主诉"),
+    ("medical_history", "病史"),
+    ("examinations", "检查"),
+    ("original_diagnosis", "原诊断"),
+    ("original_management", "原处理"),
+)
+
+
+async def list_case_summaries(
+    session: AsyncSession,
+    user_id: int,
+    *,
+    before: date,
+    limit: int,
+    max_chars: int,
+) -> list[dict[str, object]]:
+    """日报可引用的病例摘要：只取就诊日已发生的本人记录，按就诊日倒序。
+
+    原诊断只作为病例原文摘要，不进入 confirmed_conditions；机构名不发给模型。
+    就诊日为空的记录无法定位时间，直接跳过，不用 created_at 冒充。
+    """
+    query = (
+        select(CaseRecord)
+        .where(
+            CaseRecord.user_id == user_id,
+            CaseRecord.visit_date.is_not(None),
+            CaseRecord.visit_date <= before,
+        )
+        .order_by(CaseRecord.visit_date.desc(), CaseRecord.id.desc())
+        .limit(limit)
+    )
+    rows = (await session.scalars(query)).all()
+    summaries: list[dict[str, object]] = []
+    for row in rows:
+        visit_date = row.visit_date
+        if visit_date is None:  # 选材谓词已过滤，这里只做类型收窄
+            continue
+        parts = []
+        for field, label in _CASE_SUMMARY_FIELDS:
+            text = _text_or_none(getattr(row, field))
+            if text:
+                parts.append(f"{label}：{text}")
+        summary = "；".join(parts)[:max_chars]
+        if not summary:
+            continue
+        summaries.append(
+            {
+                "id": f"case{row.id}",
+                "occurred_on": visit_date.isoformat(),
+                "summary": summary,
+            }
+        )
+    return summaries
+
+
 async def list_cases(session: AsyncSession, user_id: int, page: int, size: int) -> CasePage:
     owned = select(CaseRecord).where(CaseRecord.user_id == user_id)
     total = await session.scalar(select(func.count()).select_from(owned.subquery())) or 0

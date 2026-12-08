@@ -29,7 +29,7 @@
 | Triage-Workflow-IO6-Issue31Fix | `clear-complaint.triage.request.v2` | `clear-complaint.triage.workflow.v2` | `2026-12-08.mainflow-io.6.issue108.5` |
 | Profile-Intake-Workflow | `clear-complaint.profile-intake.request.v1` | `clear-complaint.profile-intake.workflow.v1` | `2026-11-24.profile-intake.2` |
 | Followup-Supplement-Workflow | `clear-complaint.followup-supplement.request.v1` | `clear-complaint.followup-supplement.workflow.v1` | `2026-11-24.followup-supplement.2` |
-| Daily-Health-Companion-Workflow | `clear-complaint.daily-companion.request.v1` | `clear-complaint.daily-companion.workflow.v1` | `2026-11-24.daily-companion.2` |
+| Daily-Health-Companion-Workflow | `clear-complaint.daily-companion.request.v1` | `clear-complaint.daily-companion.workflow.v1` | `2026-12-08.daily-companion.4.0.context-analysis` |
 
 本地后端已有原三条工作流的客户端和相关业务接入；本文新增Daily尚需扩展配置/客户端映射和日报业务层。本次只修改交接文件，不新增后端路由或持久化实现。示例全部为合成数据。
 
@@ -1021,7 +1021,7 @@ DSL 模型节点配置 6 秒、重试 0 次，用于留出其他步骤时间，�
 
 #### 16.8.1 接入状态、地址与边界
 
-更新日期：2026-11-27（交接稿里「发布URL未验证」一项已完成，实测结论见16.8.9；2026-11-24 为协议初稿日期）。新增的第四条工作流，汇总当天手表记录并结合后端提供的健康档案，生成侧重理解、鼓励和温和提醒的每日小结。
+更新日期：2026-12-08（v4.0 接入病历摘要、个人基线与建议权限；2026-11-27 发布 URL 实测结论见16.8.9；2026-11-24 为协议初稿日期）。新增的第四条工作流，汇总当天手表记录并结合后端提供的健康档案，生成侧重理解、鼓励和温和提醒的每日小结。
 
 | 项目 | 当前约定 |
 | --- | --- |
@@ -1029,12 +1029,12 @@ DSL 模型节点配置 6 秒、重试 0 次，用于留出其他步骤时间，�
 | 运行时 | `agent-arts-fe15b614a68241f0b850005b9b325630` |
 | 请求 schema_version | `clear-complaint.daily-companion.request.v1` |
 | 响应 schema_version | `clear-complaint.daily-companion.workflow.v1` |
-| workflow_version | `2026-11-24.daily-companion.2`（2026-11-27 实测；交接稿记 `.1`） |
+| workflow_version | `2026-12-08.daily-companion.4.0.context-analysis`（2026-12-08 发布；历史实测值 `.2`） |
 | 开始节点业务输入 | `request_json`，String |
 | 原生 query | 不参与处理，可省略或留空 |
 | 附件记录的控制台验证 | 控制台合成样例返回 `status=ready`、`model_selection_applied=true` |
 | 发布URL验收 | 2026-11-27 已用真实 HTTP/SSE 调用 12 次，四种状态复现，版本、白名单与引用规则核对通过（见16.8.9）；交接时未做 |
-| 后端接入状态 | 本地 `backend/app/agent/client.py` 仍只有 profile/followup/triage 映射，daily 尚需登记 |
+| 后端接入状态 | 已接入：`app/daily` 负责档案、基线、权限和持久化，`app/agent/client.py` 已有 daily 映射；2026-12-08 用 `backend/.env` 真实凭据完成 v4.0 冒烟（2 条合成请求，published），平台接受新字段并返回 `degraded / MODEL_OUTPUT_REJECTED`，保留正文与来源；本轮未复现 `ready` |
 | 独立记忆库输入 | 当前无 `user_memory` 接口，额外字段不会自动传给模型 |
 
 调用URL：
@@ -1049,7 +1049,7 @@ https://defaultgw-mqytamjqmn.cn-southwest-2.huaweicloud-agentarts.com/runtimes/a
 AGENTARTS_DAILY_COMPANION_URL=https://defaultgw-mqytamjqmn.cn-southwest-2.huaweicloud-agentarts.com/runtimes/agent-arts-fe15b614a68241f0b850005b9b325630/invocations
 ```
 
-这是**后端调用平台的内部接口**。没有在本次文档工作中新增清诉 `/api` 路由、数据库表、定时任务或推送服务。前端的业务入口、ApiResponse包装和保存策略由后端落地后另行约定；前端不持有平台密钥。
+这是**后端调用平台的内部接口**。清诉侧已落地 `POST /api/daily/generate`、`GET /api/daily` 和前端展示页（见 docs/api.md 第 16 节）；定时生成与推送仍推迟，前端不持有平台密钥。
 
 #### 16.8.2 业务请求字段
 
@@ -1063,7 +1063,7 @@ AGENTARTS_DAILY_COMPANION_URL=https://defaultgw-mqytamjqmn.cn-southwest-2.huawei
 | `request_id` | 是 | 后端生成，非空字符串，最多100字符；关联一次逻辑生成，不能代替幂等控制 |
 | `report_date` | 是 | 小结对应日，`YYYY-MM-DD`；不一定是调用当天 |
 | `timezone` | 否 | 本版只接受 `Asia/Shanghai`，缺省也取该值 |
-| `data_source` | 是 | `mock` 或 `device`；mock正文显式带模拟标记 |
+| `data_source` | 是 | `mock` 或 `device`；后端全链路保留。mock 的 `rendered_text` 仍带平台模拟标记；清诉页面按当前产品决定不重复展示该标记 |
 | `watch_data` | 是 | 见16.8.3，由后端mock程序或设备适配器提供 |
 | `health_archive` | 否 | 见16.8.4，后端检索并整理的授权档案摘要；无档案可传 `{}` |
 | `baseline` | 否 | 见16.8.5，同设备、同口径的个人历史统计；没有就省略 |
@@ -1136,10 +1136,12 @@ AGENTARTS_DAILY_COMPANION_URL=https://defaultgw-mqytamjqmn.cn-southwest-2.huawei
 | `profile` | 支持 `preferred_name`、`age`、`sex`；只传已获授权且需要的画像字段 |
 | `confirmed_conditions` | `id/name/status/source_record_id`，只认 `status=confirmed` 且来源能在本次档案找到的疾病 |
 | `consultations` | 问诊摘要数组；每条为 `id/occurred_on/summary` |
-| `medical_records` | 病历摘要数组；每条为 `id/occurred_on/summary` |
+| `medical_records` | 病历摘要数组；每条为 `id/occurred_on/summary`。后端从当前用户已保存、未删除且 `visit_date` 不晚于 `report_date` 的病例记录取最多 60 条，按就诊日倒序；`id` 为 `case{id}`，`summary` 由科室、主诉、病史、检查、原诊断、原处理拼接并截断到 800 字符，机构名不发送 |
 | `care_guidance` | 当前有效、已确认的个体化照护安排；详见下表 |
 
 所有问诊/病历的 `id` 必须唯一。`occurred_on` 用有效的 `YYYY-MM-DD`。档案摘要被当作数据读取，不执行其中的指令。未确认的问诊候选疾病不能转成确诊。
+
+当前 `medical_records` 来自用户手工保存的病例记录，属于用户已确认的资料；删除记录后下一次生成的快照不再包含它。`confirmed_conditions` 与 `care_guidance` 仍为空：仓库没有结构化的「已确认疾病」和「已确认照护安排」实体，不能把问诊候选疾病或模型建议自动升级成确诊或医嘱。
 
 `care_guidance`：
 
@@ -1159,7 +1161,7 @@ AGENTARTS_DAILY_COMPANION_URL=https://defaultgw-mqytamjqmn.cn-southwest-2.huawei
 
 #### 16.8.5 个人基线和后端安全标记
 
-`baseline` 的完整25项样例未随本次附件提供，待 Daily DSL／原样例交付后核对；不将推测数据当成已验证样例。结构需要：
+后端当前从 `mock_watch.build_watch_history` 生成同一设备、报告日前 7 天的确定性合成记录，再计算 `baseline`；来源固定为 mock 生成器，顶层 `data_source=mock`，不补造观测值。只有 steps、sleep_duration、rhr、hrv 四项进入基线；任一天缺失/不可用、设备或单位不一致、HRV method 不一致就不生成该项比较，四项都不合格时整个 `baseline` 省略。平台契约结构：
 
 - `device_id` 与本次设备一致；`days` 至少7天。
 - `metrics` 支持steps、sleep_duration、rhr、hrv；每项为 `mean/unit`，HRV另带同口径的method。
@@ -1174,6 +1176,9 @@ AGENTARTS_DAILY_COMPANION_URL=https://defaultgw-mqytamjqmn.cn-southwest-2.huawei
 
 - `activity_allowed=true`：后端确认可以引用已有活动安排，不是工作流新开运动处方。
 - `sleep_advice_allowed=true`：后端允许引用本次档案的既有作息安排。
+
+清诉当前策略：`review_required=true` 时两项一律 `false`；否则只有 `health_archive.care_guidance` 中存在 `confirmed: true`、`topic` 匹配且 `text` 非空的安排，才放行对应项，`routine` 不授权任何一项。由于当前没有已确认照护安排实体，生产请求两项均为 `false`；测试用合成 `care_guidance` 覆盖放行分支。已有医嘱不会被新的活动/作息建议覆盖。
+
 - 未提供或null不会视为允许；仍可生成事实回顾和一般关怀。
 - 后端 `review_required=true`，或可用指标中 `fall_detection.detected=true`、ECG标签为abnormal/inconclusive时，返回 `review_required`，跳过模型并暂停活动任务。
 - 工作流不内置临床生命体征告警阈值，不修改现有分诊档位；后端红旗、紧急情况和实时告警独立处理，不能等待日报触发。
@@ -1300,7 +1305,7 @@ payload = {
 下面复用16.2.4的**独立联调函数**，认证请求头由可信后端模块提供，示例正文不含鉴权值：
 
 ```python
-DAILY_WORKFLOW_VERSION = "2026-11-24.daily-companion.2"
+DAILY_WORKFLOW_VERSION = "2026-12-08.daily-companion.4.0.context-analysis"
 REPORT_STATUSES = {"ready", "degraded", "review_required", "data_insufficient"}
 
 
@@ -1324,7 +1329,7 @@ async def call_daily(client, daily_request, runtime_headers, platform_session_id
     return result
 ```
 
-平台每次发布新 DSL 都会 bump `workflow_version`：交接稿是 `.1`，2026-11-27 实测已是 `.2`。上面那个常量只用来核对本次交付的版本，不是长期契约；更稳的做法是按16.8.8 第 6 条把 `workflow_version` 随每份报告落库，历史报告按行上的版本解读。回显校验只在报告状态下做，因为校验失败的响应会把 `data_source` 回成 `unknown`、`report_date` 回成空串（见16.8.7 末），照字面比会抛 `ValueError` 而把 `invalid_input` 盖掉。
+平台每次发布新 DSL 都会 bump `workflow_version`：交接稿是 `.1`，2026-11-27 实测是 `.2`，2026-12-08 已发布 `.4.0.context-analysis`。上面那个常量只用来核对本次交付的版本，不是长期契约；更稳的做法是按16.8.8 第 6 条把 `workflow_version` 随每份报告落库，历史报告按行上的版本解读。回显校验只在报告状态下做，因为校验失败的响应会把 `data_source` 回成 `unknown`、`report_date` 回成空串（见16.8.7 末），照字面比会抛 `ValueError` 而把 `invalid_input` 盖掉。
 
 项目现有 `backend/app/agent/client.py` 的 `invoke_workflow` 采用工作流名称映射，签名与上面独立联调函数不同，不应直接覆盖它。落地时在Settings、URL/Key映射、请求/响应schema映射和超时表中增加 `daily`，再由业务层调用现有客户端。建议工程总预算60秒；不是临床或既有业务SLA承诺。
 
@@ -1345,7 +1350,7 @@ HTTP 200只表示HTTP层成功。模型节点的raw_output不是最终小结，�
 ```json
 {
   "schema_version": "clear-complaint.daily-companion.workflow.v1",
-  "workflow_version": "2026-11-24.daily-companion.2",
+  "workflow_version": "2026-12-08.daily-companion.4.0.context-analysis",
   "request_id": "SYNTHETIC-DAILY-TEST-001",
   "report_date": "2026-11-23",
   "data_source": "mock",
@@ -1544,11 +1549,13 @@ HTTP 200只表示HTTP层成功。模型节点的raw_output不是最终小结，�
 5. 管理每日生成时机、时区日界线、幂等、超时和重试。平台会话ID不存储完整日报业务状态；每次发送完整快照。
 6. 推荐按“当前用户＋report_date＋workflow_version”维护一份当前报告，修改输入后更新报告版本并保留来源。可额外保存输入快照摘要/哈希；迟到旧结果不能覆盖更新的报告。
 7. 保存与消息推送由后端决定；工作流不自动建表、不自动发通知、不改变问诊/随访/药物计划。
-8. 前端只调用清诉业务接口，展示日期、模拟标记、结构化栏目和必要质量提示。`ready`不代表医生确认病情，`review_required`不替代既有急诊处理。
+8. 前端只调用清诉业务接口，展示日期、结构化栏目和必要质量提示；模拟来源由 `data_source` 保留，当前产品决定不在页面重复标记。`ready`不代表医生确认病情，`review_required`不替代既有急诊处理。
 
 #### 16.8.9 新增联调验收
 
 - 当前用户已跑通控制台简版：5类指标、病历个人目标关联、模型选择应用、最终ready小结。
+- 2026-12-08 平台发布 `2026-12-08.daily-companion.4.0.context-analysis`。平台侧单例为 `degraded / MODEL_OUTPUT_REJECTED / model_selection_applied=true`，保留 2 段正文和 1 段问诊+病历关联，行动为空，耗时 23.261 秒；证据见 issue #128。
+- 2026-12-08 后端用 `backend/.env` 真实凭据复验（published，合成数据，2 次）：一次带 `case990001` 与已确认活动安排，平台接受含 `medical_records`/`baseline`/`safety_context` 的九键请求，返回 `degraded / MODEL_OUTPUT_REJECTED / model_selection_applied=true`，`used_record_ids=["case990001"]`，保留 1 条 `tomorrow_actions`，其 `source_refs` 同时指向 `watch_data.metrics.rhr`、`baseline.metrics.rhr`、`health_archive.records.case990001`；另一次走数据库档案，请求带 `case12` 与 `rhr/sleep_duration/steps` 基线，返回同状态同版本，`used_record_ids` 为空。两次均回显快照一致，`rendered_text` 仍带平台自己的模拟标记，但前端只展示结构化正文。本轮未观察到 `ready`。
 - 2026-11-27 发布URL实测（12 次调用，均 HTTP 200 + SSE `succeeded`）：复现 `ready`、`review_required`、`invalid_input`、`data_insufficient` 四种状态；`workflow_version` 均为 `2026-11-24.daily-companion.2`，响应 `schema_version` 为 `clear-complaint.daily-companion.workflow.v1`；顶层九字段白名单（额外 `user_memory` 返 `invalid_input / INVALID_REQUEST`）与「只引用 `confirmed: true` 照护安排」（未确认的照护建议及其原文在输出中出现 0 次）由平台侧执行；`review_required` 跳过模型（`model_selection_applied: false`）；`baseline` 同设备同口径时输出 7 天观察差值。
 - 发布URL与私有凭据已登记；简版HTTP Body 于 2026-11-27 返回与16.8.1 一致的schema与版本。
 - 仍需补测：完整25项（原附件未提供填值文件）、低质量指标、模型空正文 `degraded`、认证失败和SSE断流。

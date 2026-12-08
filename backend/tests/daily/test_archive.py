@@ -1,13 +1,15 @@
 """档案摘要组装（16.8.4）：薄档案不编造字段、问诊候选疾病不转确诊、快照稳定、条数上限。"""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.archive import service as archive_service
+from app.archive.schema import CaseRequest
 from app.daily import archive as archive_module
 from app.episode.models import Episode
-from daily.support import RunDb, add_episode, add_profile
+from daily.support import RunDb, add_case, add_episode, add_profile
 
 DAY = date(2026, 11, 23)
 
@@ -104,10 +106,114 @@ def test_consultation_summary_is_capped(run_db: RunDb) -> None:
     assert len(summary) == archive_module.SUMMARY_CHARS
 
 
+def test_case_record_is_assembled_as_a_summary(run_db: RunDb, user_id: int) -> None:
+    case_id = add_case(run_db, user_id, visit_date=date(2026, 11, 20))
+
+    archive = _build(run_db, user_id)
+
+    records = archive["medical_records"]
+    assert isinstance(records, list) and len(records) == 1
+    entry = records[0]
+    assert entry["id"] == f"case{case_id}"
+    assert entry["occurred_on"] == "2026-11-20"
+    assert entry["summary"].startswith("科室：呼吸内科；主诉：咳嗽三天")
+    assert "原诊断：社区获得性肺炎" in entry["summary"]
+    assert "原处理：口服抗生素" in entry["summary"]
+    # 机构名不进入交给模型的摘要；原诊断也不能被提升为已确认疾病
+    assert "示例医院" not in entry["summary"]
+    assert archive["confirmed_conditions"] == []
+
+
+def test_case_records_are_ordered_and_capped(run_db: RunDb, user_id: int) -> None:
+    case_ids = [add_case(run_db, user_id, visit_date=DAY) for _ in range(61)]
+
+    archive = _build(run_db, user_id)
+
+    records = archive["medical_records"]
+    assert isinstance(records, list)
+    assert len(records) == archive_module.CONSULTATION_LIMIT
+    assert [entry["id"] for entry in records] == [
+        f"case{case_id}" for case_id in sorted(case_ids, reverse=True)[:60]
+    ]
+
+
+def test_case_without_visit_date_or_in_the_future_is_not_sent(run_db: RunDb, user_id: int) -> None:
+    add_case(run_db, user_id, visit_date=None)
+    add_case(run_db, user_id, visit_date=DAY + timedelta(days=1))
+    past_id = add_case(run_db, user_id, visit_date=DAY)
+
+    archive = _build(run_db, user_id)
+
+    records = archive["medical_records"]
+    assert isinstance(records, list)
+    assert [entry["id"] for entry in records] == [f"case{past_id}"]
+
+
+def test_case_without_any_text_is_not_sent(run_db: RunDb, user_id: int) -> None:
+    add_case(
+        run_db,
+        user_id,
+        department=None,
+        chief_complaint=None,
+        medical_history=None,
+        examinations=None,
+        original_diagnosis=None,
+        original_management=None,
+    )
+
+    archive = _build(run_db, user_id)
+
+    assert archive["medical_records"] == []
+
+
+def test_case_summary_is_capped(run_db: RunDb, user_id: int) -> None:
+    add_case(
+        run_db,
+        user_id,
+        chief_complaint="咳" * 2000,
+        department=None,
+        medical_history=None,
+        examinations=None,
+        original_diagnosis=None,
+        original_management=None,
+    )
+
+    archive = _build(run_db, user_id)
+
+    records = archive["medical_records"]
+    assert isinstance(records, list)
+    assert len(records[0]["summary"]) == archive_module.SUMMARY_CHARS
+
+
+def test_snapshot_tracks_case_update_and_delete(run_db: RunDb, user_id: int) -> None:
+    before = _build(run_db, user_id)
+    case_id = add_case(run_db, user_id)
+    after_add = _build(run_db, user_id)
+    assert after_add["snapshot_id"] != before["snapshot_id"]
+
+    async def update(session: AsyncSession) -> None:
+        await archive_service.update_case(
+            session, user_id, case_id, CaseRequest(chief_complaint="咳嗽加重")
+        )
+
+    run_db(update)
+    after_update = _build(run_db, user_id)
+    assert after_update["snapshot_id"] != after_add["snapshot_id"]
+
+    async def remove(session: AsyncSession) -> None:
+        await archive_service.delete_case(session, user_id, case_id)
+
+    run_db(remove)
+    after_delete = _build(run_db, user_id)
+    assert after_delete["snapshot_id"] == before["snapshot_id"]
+    assert after_delete["medical_records"] == []
+
+
 def test_record_ids_cover_only_ids_present_in_the_archive(run_db: RunDb, user_id: int) -> None:
     episode_id = add_episode(run_db, user_id)
+    case_id = add_case(run_db, user_id)
     archive = _build(run_db, user_id)
 
     ids = archive_module.record_ids(archive)
 
-    assert ids == {f"ep{episode_id}"}
+    assert ids == {f"ep{episode_id}", f"case{case_id}"}

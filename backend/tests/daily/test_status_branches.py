@@ -55,19 +55,39 @@ def test_ready_status_is_persisted_with_version_echo(
     assert len(row["input_snapshot_hash"]) == 64
 
 
-def test_degraded_status_keeps_template_copy(
+def test_degraded_status_keeps_returned_sections(
     run_db: RunDb, user_id: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    partial = SUMMARY | {
+        "tomorrow_actions": [
+            {
+                "id": "action:1",
+                "label": "明日小行动",
+                "text": "留意今天的心悸是否再次出现。",
+                "source_refs": [
+                    "watch_data.metrics.rhr",
+                    "baseline.metrics.rhr",
+                    "health_archive.records.case12",
+                ],
+                "record_id": "case12",
+            }
+        ]
+    }
     stub_platform(
         monkeypatch,
-        lambda request: platform_result(request, status="degraded", summary=SUMMARY),
+        lambda request: platform_result(request, status="degraded", summary=partial),
     )
 
     row = generate(run_db, user_id)
 
-    # degraded 允许降级展示，前端靠内部 status 打标记，正文仍是可追溯的模板兜底
+    # v4.0 局部降级：后端原样保存平台保留的板块与来源，前端只加标记，不换固定模板
     assert row["status"] == "degraded"
-    assert row["summary"] == SUMMARY
+    assert row["summary"] == partial
+    assert row["summary"]["tomorrow_actions"][0]["source_refs"] == [
+        "watch_data.metrics.rhr",
+        "baseline.metrics.rhr",
+        "health_archive.records.case12",
+    ]
     assert row["workflow_version"] == WORKFLOW_VERSION
 
 
@@ -260,3 +280,23 @@ def test_generate_uses_today_when_date_is_omitted(
 
     assert result["report_date"] == now_shanghai().date()
     assert isinstance(result["report_date"], date)
+
+
+def test_generate_sends_same_device_baseline(
+    run_db: RunDb, user_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = stub_platform(monkeypatch, lambda request: platform_result(request))
+
+    generate(run_db, user_id)
+
+    baseline = calls[0]["baseline"]
+    assert isinstance(baseline, dict)
+    watch = calls[0]["watch_data"]
+    assert isinstance(watch, dict)
+    device = watch["device"]
+    assert isinstance(device, dict)
+    assert baseline["device_id"] == device["id"]
+    assert baseline["days"] == 7
+    metrics = baseline["metrics"]
+    assert isinstance(metrics, dict)
+    assert {"steps", "sleep_duration", "rhr"} <= set(metrics)

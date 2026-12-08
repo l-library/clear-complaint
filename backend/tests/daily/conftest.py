@@ -21,7 +21,7 @@ def clean_tables(run_db: RunDb) -> None:
     async def truncate(session: AsyncSession) -> None:
         await session.execute(
             text(
-                'TRUNCATE "user", profile, episode, episode_answer, daily_report'
+                'TRUNCATE "user", profile, episode, episode_answer, daily_report, case_record'
                 " RESTART IDENTITY CASCADE"
             )
         )

@@ -1,9 +1,8 @@
 """健康档案摘要组装（docs/api-agentarts.md 16.8.4，docs/daily-companion.md 第 4 节）。
 
-v1 只有两项有来源：账户档案（profile）与已保存的问诊摘要（consultations）。
-`confirmed_conditions` / `medical_records` / `care_guidance` 恒为空数组——病历导入
-与「已确认照护安排」实体都还没有，这里不编造：问诊结果里的候选疾病按 16.8.4
-不得转成确诊，未审核的建议也不能自动标 `confirmed: true`。
+有来源的三项：账户档案（profile）、已保存的问诊摘要（consultations）与用户录入的
+病例记录（medical_records）。`confirmed_conditions` / `care_guidance` 仍恒为空——
+问诊候选疾病按 16.8.4 不得转成确诊，未审核的建议也不能自动标 `confirmed: true`。
 """
 
 import hashlib
@@ -15,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.account.models import Profile
+from app.archive.service import list_case_summaries
 from app.common.clock import format_shanghai
 from app.episode.compose import TRIAGE_LABELS
 from app.episode.models import STATUS_SAVED, Episode
@@ -86,6 +86,13 @@ async def build_health_archive(
         await session.execute(select(Profile).where(Profile.user_id == user_id))
     ).scalar_one_or_none()
     episodes = await _saved_episodes(session, user_id)
+    cases = await list_case_summaries(
+        session,
+        user_id,
+        before=report_date,
+        limit=CONSULTATION_LIMIT,
+        max_chars=SUMMARY_CHARS,
+    )
     archive: dict[str, object] = {
         "profile": _profile_block(profile, report_date),
         "confirmed_conditions": [],
@@ -97,7 +104,7 @@ async def build_health_archive(
             }
             for row in episodes
         ],
-        "medical_records": [],
+        "medical_records": cases,
         "care_guidance": [],
     }
     archive["snapshot_id"] = payload_hash(archive)
