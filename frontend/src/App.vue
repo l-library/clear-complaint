@@ -33,6 +33,12 @@ uni-button { -webkit-tap-highlight-color: transparent; }
 input:focus-visible, textarea:focus-visible { outline: 2px solid #2463eb; outline-offset: 2px; }
 /* #endif */
 @media (prefers-reduced-motion: reduce) {
+  /* 小程序 wxss 不接受通配选择器（unexpected token "*"），只能逐个列出根节点 */
+  /* #ifdef H5 */
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  /* #endif */
+  /* #ifndef H5 */
+  page, view, text, image, button, input, textarea, scroll-view { animation: none !important; transition: none !important; }
+  /* #endif */
 }
 </style>

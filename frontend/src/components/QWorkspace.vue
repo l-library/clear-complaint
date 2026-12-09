@@ -1,5 +1,5 @@
 <template>
-  <view class="app-shell" :class="{ 'workspace-shell': screen === 'workspace', 'is-transitioning': transferring }">
+  <view class="app-shell" :class="{ 'workspace-shell': screen === 'workspace', 'is-transitioning': transferring }" :style="{ '--mp-top': `${nav.top}px`, '--mp-right': `${nav.right}px` }">
     <!-- 常驻播报区：不能放进 v-if，否则节点插入时读屏不会开口；正文不逐字播报 -->
     <view class="sr-only" aria-live="polite" aria-atomic="true">{{ store.announcement }}</view>
     <template v-if="screen === 'landing'">
@@ -188,6 +188,7 @@ import QResultCard from '@/components/QResultCard.vue'
 import QMessageTransition from '@/components/QMessageTransition.vue'
 import { useLiveWorkspaceStore, type WorkspaceTab } from '@/stores/liveWorkspace'
 import type { ReminderItem } from '@/api/archive'
+import nav from '@/utils/mpNav'
 
 const store = useLiveWorkspaceStore()
 const { screen, activeTab, draft, messages, pending, error, saved, activeConversation, recentConversations } = storeToRefs(store)
@@ -451,6 +452,8 @@ watch([messageCount, pending, activeTab, () => activeConversation.value?.id], as
   position: relative;
   min-height: 100vh;
   min-height: 100dvh;
+  padding-top: var(--mp-top, 0px);
+  box-sizing: border-box;
   color: var(--ink);
   font-family: var(--font-ui);
   background: #fdfdf7;
@@ -464,7 +467,7 @@ watch([messageCount, pending, activeTab, () => activeConversation.value?.id], as
 .icon-button { display: flex; align-items: center; justify-content: center; width: max(38px, calc(58 * var(--u))); height: max(38px, calc(58 * var(--u))); margin: 0; padding: 0; border-radius: 12px; background: transparent; }
 .icon-button .q-icon { width: max(20px, calc(26 * var(--u))); height: max(20px, calc(26 * var(--u))); }
 .icon-button:hover { background: var(--surface-hover); }
-.header-menu { position: absolute; right: 5.8vw; top: max(70px, calc(84 * var(--u))); z-index: 20; min-width: 170px; padding: 7px; border: 1px solid var(--line); border-radius: 14px; background: #fff; box-shadow: 0 12px 36px #1b1b1810; animation: reveal .2s ease both; }
+.header-menu { position: absolute; right: 5.8vw; top: calc(max(70px, calc(84 * var(--u))) + var(--mp-top, 0px)); z-index: 20; min-width: 170px; padding: 7px; border: 1px solid var(--line); border-radius: 14px; background: #fff; box-shadow: 0 12px 36px #1b1b1810; animation: reveal .2s ease both; }
 .header-menu button { margin: 0; min-height: 44px; padding: 12px; border-radius: 8px; text-align: left; font-size: 14px; line-height: 1.5; background: transparent; color: var(--ink); }
 .header-menu button:hover { background: var(--surface-soft); }
 .landing-main { padding-top: max(35px, calc(19.95vh - max(76px, calc(102 * var(--u))))); padding-bottom: 110px; }
@@ -532,7 +535,7 @@ watch([messageCount, pending, activeTab, () => activeConversation.value?.id], as
 .workspace-actions { display: flex; align-items: center; gap: 14px; }
 .mobile-history-button, .mobile-nav, .chat-mobile-toolbar { display: none; }
 .workspace-pane { animation: reveal .28s ease both; }
-.history-menu { position: absolute; right: 20px; top: 65px; z-index: 20; width: 270px; max-height: 55vh; overflow: auto; padding: 13px; border: 1px solid var(--line); border-radius: 16px; background: #fff; box-shadow: 0 12px 32px #1b1b1810; }
+.history-menu { position: absolute; right: 20px; top: calc(65px + var(--mp-top, 0px)); z-index: 20; width: 270px; max-height: 55vh; overflow: auto; padding: 13px; border: 1px solid var(--line); border-radius: 16px; background: #fff; box-shadow: 0 12px 32px #1b1b1810; }
 .history-new { padding: 10px; font-size: 13px; color: var(--accent); background: var(--surface-tint); }
 .empty-chat { box-sizing: border-box; min-height: 100vh; min-height: 100dvh; padding: 19.95vh 24px 80px; text-align: center; }
 .chat-welcome { display: flex; flex-direction: column; align-items: center; }
@@ -673,8 +676,10 @@ button:active { transform: scale(.97); }
   .mobile-home image { width: 28px; height: 24px; }
   .workspace-main { width: 100%; margin-left: 0; padding-bottom: calc(67px + env(safe-area-inset-bottom)); }
   .workspace-header { height: 68px; padding: 0 20px; }
+  /* 右上角按钮组让开胶囊 */
+  .header-actions, .workspace-actions, .chat-mobile-toolbar > view { padding-right: var(--mp-right, 0px); }
   .mobile-history-button { display: flex; }
-  .empty-chat { min-height: calc(100dvh - 127px); padding: 8vh 20px 55px; }
+  .empty-chat { min-height: calc(100dvh - 127px - var(--mp-top, 0px)); padding: 8vh 20px 55px; }
   .welcome-title { margin-top: 20px; max-width: 100%; font-size: clamp(24px, 7.1vw, 32px); line-height: 1.3; letter-spacing: .01em; }
   .hero-mark, .welcome-mark { width: 78px; height: 65px; }
   .chat-entry-composer { width: 100%; margin-top: 32px; --composer-height: 172px; }
@@ -685,7 +690,7 @@ button:active { transform: scale(.97); }
   .mobile-nav button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; min-height: 45px; padding: 5px 7px; margin: 0; background: transparent; border-radius: 12px; font-size: 10px; line-height: 1.3; color: var(--muted); }
   .mobile-nav .q-icon { width: 21px; height: 21px; opacity: .65; }
   .mobile-nav .mobile-tab-active { color: var(--accent); background: var(--surface-tint); }
-  .conversation-layout { height: calc(100dvh - 127px - env(safe-area-inset-bottom)); padding: 22px 20px 24px; }
+  .conversation-layout { height: calc(100dvh - 127px - var(--mp-top, 0px) - env(safe-area-inset-bottom)); padding: 22px 20px 24px; }
   .conversation-column { height: 100%; min-height: 0; overflow: hidden; }
   .emergency-note { padding-top: 2px; padding-bottom: 24px; font-size: 12px; }
   .message-bubble { font-size: 15px; }
