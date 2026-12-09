@@ -549,6 +549,7 @@ async def _archive_with_reminder(session: AsyncSession, episode: Episode) -> Non
             created_at=episode.created_at,
             triage=triage,
             recheck_date=None,
+            complaint=episode.complaint_text,
         )
         if replacement is not None:
             existing.kind = replacement.kind
@@ -563,6 +564,7 @@ async def _archive_with_reminder(session: AsyncSession, episode: Episode) -> Non
             created_at=episode.created_at,
             triage=triage,
             recheck_date=None,
+            complaint=episode.complaint_text,
         )
         # 查重两道：同 episode 已有待处理提醒跳过（幂等重放不翻倍）；否则
         # 同用户同日已有待处理门诊提醒（上海时区日界）也跳过——再去一次
