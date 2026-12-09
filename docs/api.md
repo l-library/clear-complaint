@@ -1160,7 +1160,7 @@ request.v2 新增可选顶层字段 `clinical_records`，由后端开关 `AGENTA
   "status": "ready",
   "degraded": false,
   "data_source": "mock",
-  "workflow_version": "2026-12-08.daily-companion.4.0.context-analysis",
+  "workflow_version": "2026-12-09.daily-companion.4.4.issue138",
   "summary": {
     "title": "今天的健康小结",
     "greeting": "今天辛苦了，我们一起回看设备留下的记录。",

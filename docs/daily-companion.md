@@ -4,7 +4,10 @@
 2026-12-08 又按 issue #128 接入 v4.0 的病历摘要、个人基线与建议权限（见第 4 节），
 同日用 `backend/.env` 的真实凭据完成 v4 冒烟（published，2 条合成请求）：平台接受
 `medical_records`、`baseline` 与 `safety_context`，返回 `degraded / MODEL_OUTPUT_REJECTED`，
-保留通过校验的正文与 `source_refs`；本轮未复现 `ready`。D5（真实设备适配、定时生成、推送、Key 轮换）另行立项。平台契约以交接文档 16.8 为准
+保留通过校验的正文与 `source_refs`；当时未复现 `ready`。2026-12-09 平台发布
+`2026-12-09.daily-companion.4.4.issue138`，沿真实 FastAPI → 平台 → Postgres 链路复验，
+合成输入返回 `ready`，`used_record_ids=["case13"]`、`health_connections` 1 条，
+POST/GET 一致，issue #138 关闭。D5（真实设备适配、定时生成、推送、Key 轮换）另行立项。平台契约以交接文档 16.8 为准
 （私有目录 `Documents/private/clear-complaint/`，密钥不入库）。
 
 ## 1. 想法与边界

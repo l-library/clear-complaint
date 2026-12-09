@@ -29,7 +29,7 @@
 | Triage-Workflow-IO6-Issue31Fix | `clear-complaint.triage.request.v2` | `clear-complaint.triage.workflow.v2` | `2026-12-08.mainflow-io.6.issue108.5` |
 | Profile-Intake-Workflow | `clear-complaint.profile-intake.request.v1` | `clear-complaint.profile-intake.workflow.v1` | `2026-11-24.profile-intake.2` |
 | Followup-Supplement-Workflow | `clear-complaint.followup-supplement.request.v1` | `clear-complaint.followup-supplement.workflow.v1` | `2026-11-24.followup-supplement.2` |
-| Daily-Health-Companion-Workflow | `clear-complaint.daily-companion.request.v1` | `clear-complaint.daily-companion.workflow.v1` | `2026-12-08.daily-companion.4.0.context-analysis` |
+| Daily-Health-Companion-Workflow | `clear-complaint.daily-companion.request.v1` | `clear-complaint.daily-companion.workflow.v1` | `2026-12-09.daily-companion.4.4.issue138` |
 
 本地后端已有原三条工作流的客户端和相关业务接入；本文新增Daily尚需扩展配置/客户端映射和日报业务层。本次只修改交接文件，不新增后端路由或持久化实现。示例全部为合成数据。
 
@@ -1021,7 +1021,7 @@ DSL 模型节点配置 6 秒、重试 0 次，用于留出其他步骤时间，�
 
 #### 16.8.1 接入状态、地址与边界
 
-更新日期：2026-12-08（v4.0 接入病历摘要、个人基线与建议权限；2026-11-27 发布 URL 实测结论见16.8.9；2026-11-24 为协议初稿日期）。新增的第四条工作流，汇总当天手表记录并结合后端提供的健康档案，生成侧重理解、鼓励和温和提醒的每日小结。
+更新日期：2026-12-09（v4.4 真实后端复验；v4.0 于 2026-12-08 接入病历摘要、个人基线与建议权限；2026-11-27 发布 URL 实测结论见16.8.9；2026-11-24 为协议初稿日期）。新增的第四条工作流，汇总当天手表记录并结合后端提供的健康档案，生成侧重理解、鼓励和温和提醒的每日小结。
 
 | 项目 | 当前约定 |
 | --- | --- |
@@ -1029,12 +1029,12 @@ DSL 模型节点配置 6 秒、重试 0 次，用于留出其他步骤时间，�
 | 运行时 | `agent-arts-fe15b614a68241f0b850005b9b325630` |
 | 请求 schema_version | `clear-complaint.daily-companion.request.v1` |
 | 响应 schema_version | `clear-complaint.daily-companion.workflow.v1` |
-| workflow_version | `2026-12-08.daily-companion.4.0.context-analysis`（2026-12-08 发布；历史实测值 `.2`） |
+| workflow_version | `2026-12-09.daily-companion.4.4.issue138`（2026-12-09 发布；历史实测值 `.2`、`.4.0.context-analysis`、`.4.1.issue138`） |
 | 开始节点业务输入 | `request_json`，String |
 | 原生 query | 不参与处理，可省略或留空 |
 | 附件记录的控制台验证 | 控制台合成样例返回 `status=ready`、`model_selection_applied=true` |
 | 发布URL验收 | 2026-11-27 已用真实 HTTP/SSE 调用 12 次，四种状态复现，版本、白名单与引用规则核对通过（见16.8.9）；交接时未做 |
-| 后端接入状态 | 已接入：`app/daily` 负责档案、基线、权限和持久化，`app/agent/client.py` 已有 daily 映射；2026-12-08 用 `backend/.env` 真实凭据完成 v4.0 冒烟（2 条合成请求，published），平台接受新字段并返回 `degraded / MODEL_OUTPUT_REJECTED`，保留正文与来源；本轮未复现 `ready` |
+| 后端接入状态 | 已接入：`app/daily` 负责档案、基线、权限和持久化，`app/agent/client.py` 已有 daily 映射；2026-12-08 用 `backend/.env` 真实凭据完成 v4.0 冒烟（2 条合成请求，published），平台接受新字段并返回 `degraded / MODEL_OUTPUT_REJECTED`，保留正文与来源；2026-12-09 沿真实 FastAPI → 平台 → Postgres 链路复验 v4.4，合成输入返回 `ready`、`used_record_ids=["case13"]`、`health_connections` 1 条，`baseline` 比较 +11 bpm/+2 min/+893，POST/GET 一致，`daily_report.id=23` 落库 |
 | 独立记忆库输入 | 当前无 `user_memory` 接口，额外字段不会自动传给模型 |
 
 调用URL：
@@ -1305,7 +1305,7 @@ payload = {
 下面复用16.2.4的**独立联调函数**，认证请求头由可信后端模块提供，示例正文不含鉴权值：
 
 ```python
-DAILY_WORKFLOW_VERSION = "2026-12-08.daily-companion.4.0.context-analysis"
+DAILY_WORKFLOW_VERSION = "2026-12-09.daily-companion.4.4.issue138"
 REPORT_STATUSES = {"ready", "degraded", "review_required", "data_insufficient"}
 
 
@@ -1329,7 +1329,7 @@ async def call_daily(client, daily_request, runtime_headers, platform_session_id
     return result
 ```
 
-平台每次发布新 DSL 都会 bump `workflow_version`：交接稿是 `.1`，2026-11-27 实测是 `.2`，2026-12-08 已发布 `.4.0.context-analysis`。上面那个常量只用来核对本次交付的版本，不是长期契约；更稳的做法是按16.8.8 第 6 条把 `workflow_version` 随每份报告落库，历史报告按行上的版本解读。回显校验只在报告状态下做，因为校验失败的响应会把 `data_source` 回成 `unknown`、`report_date` 回成空串（见16.8.7 末），照字面比会抛 `ValueError` 而把 `invalid_input` 盖掉。
+平台每次发布新 DSL 都会 bump `workflow_version`：交接稿是 `.1`，2026-11-27 实测是 `.2`，2026-12-08 已发布 `.4.0.context-analysis`，2026-12-09 已发布 `.4.4.issue138`。上面那个常量只用来核对本次交付的版本，不是长期契约；更稳的做法是按16.8.8 第 6 条把 `workflow_version` 随每份报告落库，历史报告按行上的版本解读。回显校验只在报告状态下做，因为校验失败的响应会把 `data_source` 回成 `unknown`、`report_date` 回成空串（见16.8.7 末），照字面比会抛 `ValueError` 而把 `invalid_input` 盖掉。
 
 项目现有 `backend/app/agent/client.py` 的 `invoke_workflow` 采用工作流名称映射，签名与上面独立联调函数不同，不应直接覆盖它。落地时在Settings、URL/Key映射、请求/响应schema映射和超时表中增加 `daily`，再由业务层调用现有客户端。建议工程总预算60秒；不是临床或既有业务SLA承诺。
 
@@ -1350,7 +1350,7 @@ HTTP 200只表示HTTP层成功。模型节点的raw_output不是最终小结，�
 ```json
 {
   "schema_version": "clear-complaint.daily-companion.workflow.v1",
-  "workflow_version": "2026-12-08.daily-companion.4.0.context-analysis",
+  "workflow_version": "2026-12-09.daily-companion.4.4.issue138",
   "request_id": "SYNTHETIC-DAILY-TEST-001",
   "report_date": "2026-11-23",
   "data_source": "mock",
@@ -1555,6 +1555,7 @@ HTTP 200只表示HTTP层成功。模型节点的raw_output不是最终小结，�
 
 - 当前用户已跑通控制台简版：5类指标、病历个人目标关联、模型选择应用、最终ready小结。
 - 2026-12-08 平台发布 `2026-12-08.daily-companion.4.0.context-analysis`。平台侧单例为 `degraded / MODEL_OUTPUT_REJECTED / model_selection_applied=true`，保留 2 段正文和 1 段问诊+病历关联，行动为空，耗时 23.261 秒；证据见 issue #128。
+- 2026-12-09 平台发布 `2026-12-09.daily-companion.4.4.issue138`。v4.1 的 `degraded / MODEL_OUTPUT_REJECTED` 已回查为 `Validate-and-Render` 拒绝 `health_connections.0`（`Comparisons must use the metric-bound code token`）；v4.4 真实后端链路复验 2 次均为 `ready`，`used_record_ids=["case13"]`，保留 1 条病历联系，`baseline` 比较为 rhr +11 bpm、sleep +2 min、steps +893，POST/GET 一致，`daily_report.id=23` 落库；捕获请求 `daily-117-2026-12-08-02d69734e7db`。仍偶发“门诊检查中检查”式文字前缀重复，不影响本次正常路径验收。
 - 2026-12-08 后端用 `backend/.env` 真实凭据复验（published，合成数据，2 次）：一次带 `case990001` 与已确认活动安排，平台接受含 `medical_records`/`baseline`/`safety_context` 的九键请求，返回 `degraded / MODEL_OUTPUT_REJECTED / model_selection_applied=true`，`used_record_ids=["case990001"]`，保留 1 条 `tomorrow_actions`，其 `source_refs` 同时指向 `watch_data.metrics.rhr`、`baseline.metrics.rhr`、`health_archive.records.case990001`；另一次走数据库档案，请求带 `case12` 与 `rhr/sleep_duration/steps` 基线，返回同状态同版本，`used_record_ids` 为空。两次均回显快照一致，`rendered_text` 仍带平台自己的模拟标记，但前端只展示结构化正文。本轮未观察到 `ready`。
 - 2026-11-27 发布URL实测（12 次调用，均 HTTP 200 + SSE `succeeded`）：复现 `ready`、`review_required`、`invalid_input`、`data_insufficient` 四种状态；`workflow_version` 均为 `2026-11-24.daily-companion.2`，响应 `schema_version` 为 `clear-complaint.daily-companion.workflow.v1`；顶层九字段白名单（额外 `user_memory` 返 `invalid_input / INVALID_REQUEST`）与「只引用 `confirmed: true` 照护安排」（未确认的照护建议及其原文在输出中出现 0 次）由平台侧执行；`review_required` 跳过模型（`model_selection_applied: false`）；`baseline` 同设备同口径时输出 7 天观察差值。
 - 发布URL与私有凭据已登记；简版HTTP Body 于 2026-11-27 返回与16.8.1 一致的schema与版本。
