@@ -45,8 +45,6 @@ const narrative = computed(() => props.result?.narrative || null)
 
 <style scoped>
 .result-slot { margin: 18px 0 0 max(0px, calc(46 * var(--u))); }
-.assistant-identity { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; color: #70706a; font-size: 12px; }
-.assistant-identity image { width: 16px; height: 16px; }
 .live-card { padding: 22px; border-radius: 18px; border: 1px solid #e4e4df; background: #fff; box-shadow: 0 4px 20px #1b1b1803; }
 .narrative-card { padding: 28px; border-color: #dce6f5; background: #f8faff; }
 .reply-heading { display: block; margin-bottom: 16px; color: #526a8c; font-size: 13px; }
