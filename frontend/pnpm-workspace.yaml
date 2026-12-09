@@ -1,9 +1,15 @@
 # pnpm 12 的设置从本文件读，不再读 .npmrc。
-# allowBuilds 放行 uni-app 工具链需要跑 postinstall 的三个包；删掉会报 ERR_PNPM_IGNORED_BUILDS。
+# allowBuilds 放行需要跑 postinstall 的包；删掉会报 ERR_PNPM_IGNORED_BUILDS。
+# @parcel/watcher、@swc/core 由 miniprogram-ci 引入，需要原生绑定。
+# less 的 postinstall 只装 Playwright 浏览器，protobufjs 只建 cli 目录，二者都不需要。
 allowBuilds:
+  '@parcel/watcher': true
+  '@swc/core': true
   core-js: true
   core-js-pure: true
   esbuild: true
+  less: false
+  protobufjs: false
 
 # uni-app 的 rollup 解析不跟随符号链接，pnpm 默认的 isolated 布局会让 pinia 的
 # 传递依赖（@vue/devtools-api）解析失败，所以用扁平布局。

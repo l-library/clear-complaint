@@ -51,3 +51,11 @@ H5 默认使用 hash 路由，例如 `/#/pages/health-plans/index`。页面共�
 `pnpm check:interactions` 检查请求鉴权、令牌刷新、SSE 解析、发送消息过渡、重试和退出登录隔离，使用合成数据，不新增测试框架。
 
 本机服务启动后可运行 `pnpm check:live`，使用独立合成账户联调真实接口并清理账户；报告位于被 Git 忽略的 `output/`。启动方式见根目录 README 和 `start-local.ps1`。
+
+## 小程序预览与上传（无开发者工具）
+
+`pnpm mp:preview` / `pnpm mp:upload` 先构建，再用官方 `miniprogram-ci` 生成预览二维码或上传开发版，不需要安装微信开发者工具。
+
+前置：`src/manifest.json` 的 `mp-weixin.appid` 填正式 appid；小程序后台「开发管理 → 开发设置 → 小程序代码上传」生成 `private.<appid>.key`，默认放 `~/Downloads/`，或用 `MP_PRIVATE_KEY` 指定；同一页把本机出口 IP 加入白名单（或关闭）。构建时从 `.env.production.local` 读取 `VITE_API_BASE`，真机必须指向可访问的 HTTPS `/api`。
+
+`pnpm mp:preview` 把二维码写到 `dist/preview.png`；`pnpm mp:upload` 上传开发版，之后在网页后台设为体验版并添加体验成员。上传密钥拥有预览和上传权限，不要提交到仓库。

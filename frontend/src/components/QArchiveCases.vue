@@ -103,7 +103,9 @@ const characterCount = computed(() => textFields.reduce((sum, [key]) => sum + Ar
 // 空白与 Cf 不算实质内容，所以只含这类字符的字段视为空字段、可被预填覆盖：保存校验是同一口径，
 // 用户看不见的字符不算他手填的内容。
 // Match Python str.isspace() (including U+001C–U+001F) and Unicode category Cf.
-const caseContent = /[^\p{White_Space}\p{Cf}\u001c-\u001f]/u
+// 不用 \p{...}：部分小程序 JS 引擎不支持 Unicode 属性转义，整条正则解析失败。
+// 这里列出 Python isspace() 与 Cf 的实际范围（BMP）；\s 覆盖 White_Space 与 FEFF，但不含 U+0085。
+const caseContent = /[^\s\u001c-\u001f\u0085\u00ad\u0600-\u0605\u061c\u06dd\u070f\u0890-\u0891\u08e2\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufff9-\ufffb]/
 // 只看有值项：只填主诉的病例不该铺出六行空白。判空沿用上面保存校验的同一口径。
 function detailFields(item: CaseRecord) {
   const rows: Array<readonly [string, string]> = []

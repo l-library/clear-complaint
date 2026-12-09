@@ -11,6 +11,7 @@ Thumbs.db
 .env
 .env.local
 *.local
+private.*.key
 
 # ---- 阶段二路线 2：版权正文不入仓库 ----
 experiment/corpus/kb-route2/
