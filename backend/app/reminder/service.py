@@ -54,6 +54,16 @@ FOLLOWUP_BODY_DUE = "到时间了，请复评这次不适；症状加重或出�
 FOLLOWUP_BODY_UPCOMING = (
     "将于 {due_date} 到期，到时请复评这次不适；症状加重或出现新情况，立即前往急诊。"
 )
+FOLLOWUP_TITLE_PREFIX = "复评提醒："
+FOLLOWUP_TITLE_FALLBACK = "复评提醒"
+
+
+def _followup_title(complaint: str | None) -> str:
+    """随访标题与档案列表同一口径：主诉摘要，超长按 compose.excerpt 截断。"""
+    if not complaint:
+        return FOLLOWUP_TITLE_FALLBACK
+    return f"{FOLLOWUP_TITLE_PREFIX}{compose.excerpt(complaint)}"
+
 
 # 随访第一层：固定八条优先级规则，自上而下首条命中即用。
 # 安全优先：红旗恒急诊；闭合类规则放最后。
@@ -128,6 +138,7 @@ def create_episode_reminder(
     created_at: datetime,
     triage: str,
     recheck_date: str | None,
+    complaint: str | None = None,
 ) -> m.Reminder | None:
     """按档位创建提醒，只构造不落库（调用方统一提交，保证原子性）。
 
@@ -142,7 +153,7 @@ def create_episode_reminder(
             kind=m.KIND_FOLLOWUP,
             status=m.STATUS_PENDING,
             due_at=created_at + FOLLOWUP_AFTER,
-            title="上次不适的复评提醒",
+            title=_followup_title(complaint),
             # 创建时的快照；读取时按 due_at 重算时态文案，见 _followup_body
             body=FOLLOWUP_BODY_DUE,
         )
@@ -190,15 +201,19 @@ def _followup_body(due_at: datetime) -> str:
 
 def _reminder_out(row: m.Reminder, source_excerpt: str | None = None) -> dict[str, object]:
     body: str | None = row.body
+    title = row.title
     if row.kind == m.KIND_FOLLOWUP:
         body = _followup_body(row.due_at)
+        # 历史行存的是旧固定标题；有来源主诉时按同一口径现算，旧提醒也能辨识。
+        if source_excerpt:
+            title = _followup_title(source_excerpt)
     source_episode_id = row.episode_id if row.kind in {m.KIND_FOLLOWUP, m.KIND_RECHECK} else None
     return {
         "id": row.id,
         "kind": row.kind,
         "due_at": format_shanghai(row.due_at),
         "status": row.status,
-        "title": row.title,
+        "title": title,
         "body": body,
         "snooze_count": row.snooze_count,
         "source_excerpt": source_excerpt,
@@ -526,6 +541,7 @@ async def _respond_followup(
             episode_id=row.episode_id,
             level=level,
             answered_at=now_shanghai(),
+            complaint=episode.complaint_text if episode is not None else None,
         )
         if row.episode_id is not None
         else None
@@ -603,7 +619,12 @@ def _followup_turn(answers: Mapping[str, str], note: str, followup_id: int) -> d
 
 
 def _next_reminder(
-    *, user_id: int, episode_id: int, level: str, answered_at: datetime
+    *,
+    user_id: int,
+    episode_id: int,
+    level: str,
+    answered_at: datetime,
+    complaint: str | None,
 ) -> m.Reminder | None:
     """随访结论推出下一条提醒：clinic 复查（+3 天 09:00）、自我观察再复评（+48 小时）。
 
@@ -628,7 +649,7 @@ def _next_reminder(
             kind=m.KIND_FOLLOWUP,
             status=m.STATUS_PENDING,
             due_at=due_at,
-            title="上次不适的复评提醒",
+            title=_followup_title(complaint),
             body=_followup_body(due_at),
         )
     return None

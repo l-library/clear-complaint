@@ -573,6 +573,31 @@ def test_followup_body_boundary_due_at_equals_now(monkeypatch: pytest.MonkeyPatc
     )
 
 
+def test_followup_title_uses_complaint_excerpt() -> None:
+    """随访标题与档案同口径：复评提醒：<主诉摘要>。"""
+    reminder = service.create_episode_reminder(
+        user_id=1,
+        episode_id=1,
+        created_at=datetime.now(tz=SHANGHAI),
+        triage="self_observe",
+        recheck_date=None,
+        complaint="早上起来喉咙痒",
+    )
+
+    assert reminder is not None
+    assert reminder.title == "复评提醒：早上起来喉咙痒"
+
+
+def test_followup_list_title_reflects_source_complaint() -> None:
+    """历史行存旧固定标题时，列表读取按来源主诉现算，旧提醒也能辨识。"""
+    row = _followup_reminder(1, 7)
+    row.title = "上次不适的复评提醒"
+
+    record = service._reminder_out(row, "早上起来喉咙痒")
+
+    assert record["title"] == "复评提醒：早上起来喉咙痒"
+
+
 def _followup_reminder(
     user_id: int, episode_id: int | None, due_at: datetime | None = None
 ) -> reminder_models.Reminder:

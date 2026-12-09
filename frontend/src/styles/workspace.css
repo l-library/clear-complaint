@@ -43,4 +43,7 @@
 .live-ui .icon-button { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; margin: 0; padding: 0; border-radius: 12px; background: transparent; }
 .live-ui .icon-button .q-icon { width: 20px; height: 20px; }
 .live-ui .icon-button:hover { background: #f5f5f0; }
+/* 对话与结论卡片共用同一身份标识：Logo 随字号缩放并保持品牌 6:5 比例 */
+.assistant-identity { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; color: #70706a; font-size: 14px; font-weight: 500; line-height: 1.4; }
+.assistant-identity image { width: 1.32em; height: 1.1em; flex-shrink: 0; }
 @media (max-width: 760px) { .live-page { padding: 26px 20px; } .live-heading { flex-wrap: wrap; } .live-title { font-size: 26px; } .live-grid { grid-template-columns: minmax(0, 1fr); } .live-card { padding: 20px 16px; } .live-ui button { min-height: 44px; } }

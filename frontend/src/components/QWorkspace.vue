@@ -562,8 +562,6 @@ watch([messageCount, pending, activeTab, () => activeConversation.value?.id], as
 .message-user > .result-slot { flex: 0 0 100%; margin-left: 0; }
 .message-bubble { color: var(--ink); font-size: clamp(15px, calc(24 * var(--u)), 28px); line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .message-user .message-bubble { max-width: 80%; width: fit-content; padding: max(12px, calc(24 * var(--u))); border-radius: max(18px, calc(24 * var(--u))) 4px max(18px, calc(24 * var(--u))) max(18px, calc(24 * var(--u))); background: var(--surface-tint); }
-.assistant-identity { display: flex; align-items: center; gap: 10px; margin-bottom: 15px; font-size: clamp(14px, calc(20 * var(--u)), 23px); font-weight: 500; }
-.assistant-identity image { width: max(24px, calc(36 * var(--u))); height: max(21px, calc(30 * var(--u))); }
 .message-assistant .message-bubble { padding-left: max(34px, calc(46 * var(--u))); }
 .bubble-in-flight { visibility: hidden; }
 .pending-message { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: clamp(13px, calc(20 * var(--u)), 22px); padding: 8px 0; }
@@ -638,8 +636,8 @@ button:active { transform: scale(.97); }
   .conversation-column { height: 100%; min-height: 0; overflow: hidden; }
   .messages-scroll { min-height: 0; }
   .context-column { margin-top: 24px; max-height: 480px; border-radius: 20px; }
-  .landing-composer { min-width: 0; width: 64vw; --composer-height: 170px; }
-  .chat-entry-composer { min-width: 0; width: 70vw; --composer-height: 160px; }
+  .landing-composer { min-width: 0; width: 64vw; --composer-height: 160px; }
+  .chat-entry-composer { min-width: 0; width: 70vw; --composer-height: 148px; }
   .landing-title { font-size: 42px; }
   .landing-main { padding-top: 10vh; }
   .intro-copy { width: 62vw; min-width: 0; }
@@ -647,7 +645,7 @@ button:active { transform: scale(.97); }
   .hero-mark, .welcome-mark { width: 84px; height: 70px; }
   .chat-entry-composer { margin-top: 30px; }
   .record-connector { height: 61px; margin-bottom: -20px; }
-  .conversation-composer { --composer-height: 160px; }
+  .conversation-composer { --composer-height: 136px; }
 }
 @media (max-width: 600px) {
   .landing-header { height: 80px; padding: 0 22px; }
@@ -662,7 +660,7 @@ button:active { transform: scale(.97); }
   .hero-mark { margin-bottom: 20px; }
   .landing-title { padding: 0 20px; font-size: clamp(30px, 8.6vw, 38px); line-height: 1.3; letter-spacing: .01em; }
   .intro-copy { width: calc(100% - 64px); font-size: 14px; }
-  .landing-composer { width: calc(100% - 40px); margin-top: 40px; --composer-height: 185px; }
+  .landing-composer { width: calc(100% - 40px); margin-top: 40px; --composer-height: 148px; }
   .composer-footnote { font-size: 10px; }
   .landing-daily-card { gap: 12px; padding: 14px 16px; }
   .landing-daily-action { gap: 3px; }
@@ -682,7 +680,7 @@ button:active { transform: scale(.97); }
   .empty-chat { min-height: calc(100dvh - 127px - var(--mp-top, 0px)); padding: 8vh 20px 55px; }
   .welcome-title { margin-top: 20px; max-width: 100%; font-size: clamp(24px, 7.1vw, 32px); line-height: 1.3; letter-spacing: .01em; }
   .hero-mark, .welcome-mark { width: 78px; height: 65px; }
-  .chat-entry-composer { width: 100%; margin-top: 32px; --composer-height: 172px; }
+  .chat-entry-composer { width: 100%; margin-top: 32px; --composer-height: 136px; }
   .record-connector { font-size: 13px; }
   .prompt-list { gap: 7px; }
   .prompt-chip { font-size: 12px; padding: 11px 13px; }
