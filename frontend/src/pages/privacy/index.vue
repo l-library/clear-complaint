@@ -1,5 +1,5 @@
 <template>
-  <view class="privacy-page live-ui">
+  <view class="privacy-page live-ui" :style="{ '--mp-top': `${nav.top}px` }">
     <view class="page-header">
       <button role="button" tabindex="0" @keydown="activateButton" class="icon-button" aria-label="返回" @click="back"><QIcon name="arrow-left" /></button>
     </view>
@@ -32,6 +32,7 @@ import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { activateButton } from '@/components/buttonKeyboard'
 import QIcon from '@/components/QIcon.vue'
+import nav from '@/utils/mpNav'
 
 type PolicySection = 'privacy' | 'sensitive' | 'disclaimer'
 const section = ref<PolicySection>('privacy')
