@@ -480,7 +480,7 @@ for (const blank of ['\u200b', '\ufeff', ' \u3000\u001c\u0085\u200d\u2060']) {
   caseTab.editor.value.values.chief_complaint = blank
   await caseTab.submitCase()
   assert.equal(caseWrites.length, 0, 'Whitespace and format characters alone are not clinical content')
-  assert.equal(caseTab.actionError.value, '请至少填写一项病例内容')
+  assert.equal(caseTab.actionError.value, '请至少填写一项病历内容')
   assert.equal(caseTab.editor.value.values.chief_complaint, blank)
 }
 caseTab.editor.value.values.institution = ''
@@ -971,12 +971,12 @@ const composerSource = h5(readFileSync(new URL('components/QComposer.vue', src),
 assert.doesNotMatch(composerSource, /name="plus"/, 'The composer may not reuse the new-consultation plus icon')
 assert.match(composerSource, /role="switch"/, 'The carry pill is a switch for assistive technology')
 assert.match(composerSource, /:aria-checked="carryCases \? 'true' : 'false'"/, 'The pill reports whether cases are carried')
-assert.match(composerSource, /aria-label="携带我的病例数据"/, 'The pill is named for the screen reader; its visible copy stays short')
-assert.match(composerSource, /<text>病例数据<\/text>/, 'The pill carries the short visible label')
+assert.match(composerSource, /aria-label="携带我的病历数据"/, 'The pill is named for the screen reader; its visible copy stays short')
+assert.match(composerSource, /<text>病历数据<\/text>/, 'The pill carries the short visible label')
 assert.doesNotMatch(composerSource, /privacy-button|showPrivacy|anonymous/, 'The ghost privacy button is gone: privacy lives on the account panel and policy pages')
 const compactComposer = await renderComponent('QComposer', { modelValue: '', compact: true, carryCases: true, carryCasesAvailable: true })
 assert.match(compactComposer, /aria-checked="true"/, 'A carrying composer renders the pill in its checked state')
-assert.match(compactComposer, /病例数据/, 'The compact composer shows the pill label')
+assert.match(compactComposer, /病历数据/, 'The compact composer shows the pill label')
 assert.doesNotMatch(compactComposer, /最近 12 个月|最多 5 份/, 'The pill carries no explanatory copy')
 assert.doesNotMatch(compactComposer, /隐私/, 'The compact composer must not carry a mute privacy button')
 assert.doesNotMatch(compactComposer, /aria-label="添加健康资料"/, 'The old upload-residue label must be gone')
@@ -1981,16 +1981,16 @@ assert.match(workspaceSource, /:carry-cases-available="carryPillVisible"/, 'The 
 assert.doesNotMatch(workspaceSource, /:carry-cases-available="store\.carryCasesAvailable"/, 'No workspace composer renders the pill off the raw availability flag')
 const consultationFlowSource = h5(readFileSync(new URL('components/QConsultationFlow.vue', src), 'utf8'))
 assert.match(consultationFlowSource, /:carry-cases="workspace\.carryCases"[^>]*:carry-cases-available="workspace\.carryCasesAvailable"[^>]*@toggle-carry-cases="workspace\.toggleCarryCases"/, 'The replacement composer always offers the pill')
-assert.doesNotMatch(workspaceChat, /携带我的健康档案|携带我的病例数据/, 'The composed chat page keeps no old carry copy of its own')
+assert.doesNotMatch(workspaceChat, /携带我的健康档案|携带我的病历数据/, 'The composed chat page keeps no old carry copy of its own')
 // 后端没开启携带能力：胶囊根本不渲染，不摆一个开着却什么都不带的控件
 const casePillHidden = await renderComponent('QComposer', { modelValue: '', carryCasesAvailable: false, carryCases: true })
-assert.doesNotMatch(casePillHidden, /病例数据/, 'An unavailable deployment renders no carry pill at all')
+assert.doesNotMatch(casePillHidden, /病历数据/, 'An unavailable deployment renders no carry pill at all')
 assert.doesNotMatch(casePillHidden, /role="switch"/, 'No carry control is left behind without the capability')
 // 可用且开着：读屏听到 checked，视觉靠高亮类名
 const casePillOn = await renderComponent('QComposer', { modelValue: '', carryCasesAvailable: true, carryCases: true })
 assert.match(casePillOn, /role="switch"[^>]*aria-checked="true"/, 'A carrying pill is announced as checked')
 assert.match(casePillOn, /case-pill-on/, 'Carrying is visually highlighted')
-assert.match(casePillOn, /aria-label="携带我的病例数据"/, 'The pill keeps the full switch name for assistive technology')
+assert.match(casePillOn, /aria-label="携带我的病历数据"/, 'The pill keeps the full switch name for assistive technology')
 // 可用但关着：仅剩下白底静默态
 const casePillOff = await renderComponent('QComposer', { modelValue: '', carryCasesAvailable: true, carryCases: false })
 assert.match(casePillOff, /role="switch"[^>]*aria-checked="false"/, 'Turning carry off is announced as unchecked')
@@ -2076,13 +2076,13 @@ caseReceipt.store.sendMessage()
 await settle()
 const withReceipt = (receipt) => { caseReceipt.store.detail = { ...caseReceipt.store.detail, gate: { ...caseReceipt.store.detail.gate, clinical_records: receipt } } }
 withReceipt({ count: 3, case_ids: [73, 74, 75], skipped: [], digest: 'SYNTHETIC' })
-assert.equal(caseReceipt.store.caseReceipt.join('|'), '已带上 3 份病例', 'The receipt states how many records actually went out')
+assert.equal(caseReceipt.store.caseReceipt.join('|'), '已带上 3 份病历', 'The receipt states how many records actually went out')
 for (const [reason, copy] of Object.entries({ no_visit_date: '没有就诊日期，未带上', out_of_window: '超过 12 个月，未带上', budget: '内容过长，未带上', not_found: '已被删除，未带上' })) {
   withReceipt({ count: 0, case_ids: [], skipped: [{ id: 73, reason }], digest: 'SYNTHETIC' })
-  assert.equal(caseReceipt.store.caseReceipt.join('|'), `1 份病例${copy}`, `The ${reason} skip is explained in plain words`)
+  assert.equal(caseReceipt.store.caseReceipt.join('|'), `1 份病历${copy}`, `The ${reason} skip is explained in plain words`)
 }
 withReceipt({ count: 0, case_ids: [], skipped: [{ id: 73, reason: 'budget' }, { id: 74, reason: 'budget' }], digest: 'SYNTHETIC' })
-assert.equal(caseReceipt.store.caseReceipt.join('|'), '2 份病例内容过长，未带上', 'Repeated skip reasons are counted once instead of repeated')
+assert.equal(caseReceipt.store.caseReceipt.join('|'), '2 份病历内容过长，未带上', 'Repeated skip reasons are counted once instead of repeated')
 withReceipt({ count: 0, case_ids: [], skipped: [], digest: 'SYNTHETIC' })
 assert.equal(caseReceipt.store.caseReceipt.length, 0, 'A switched-on request that carried nothing claims nothing')
 withReceipt(null)
@@ -2130,8 +2130,8 @@ assert.equal(caseMissing.store.draft, 'SYNTHETIC COMPLAINT WITH MISSING RESOURCE
 assert.equal(caseMissing.store.episodeId, null, 'A 404 never starts a consultation')
 caseMissing.stop()
 
-assert.match(privacySource, /问诊时可以开启“携带我的病例数据”/, 'The sensitive-data section discloses the carry switch')
-assert.match(privacySource, /智能处理（包含开启“携带我的病例数据”时带上的病例）可能使用第三方工作流服务/, 'The third-party note covers the carried cases')
-assert.match(privacySource, /问诊智能处理（包含开启“携带我的病例数据”时带上的病例）使用第三方工作流服务/, 'The overview carries the same scope')
+assert.match(privacySource, /问诊时可以开启“携带我的病历数据”/, 'The sensitive-data section discloses the carry switch')
+assert.match(privacySource, /智能处理（包含开启“携带我的病历数据”时带上的病历）可能使用第三方工作流服务/, 'The third-party note covers the carried cases')
+assert.match(privacySource, /问诊智能处理（包含开启“携带我的病历数据”时带上的病历）使用第三方工作流服务/, 'The overview carries the same scope')
 
 console.log('Live interaction checks passed: authentication, SSE, message flight, retries, the no-conclusion, supplement-failed and revision-updated cards, history turn replay, honest composer copy, code-point limits, failed-episode recovery, unrecorded answers, slow-stream late events, cleared-account rebuild, evidence sections and disclaimer page, draft-keeping login, archive filters and pagination, case forms and account isolation, case prefill merge and late-response isolation, reminder requests, medication status, review data and duration dedupe, daily report states and logout isolation, narrative lead voice and honest degrade, system evaluation toggle, landmarks, heading levels, the logged-out save hint, masked phone, keyboard-openable city, birthday and sex pickers, the type words on the trend rows, the one-time export notice and the mini-program copy path, the 90-day and archived-visit labels, the empty overview placeholder, the carry-case pill in the composer and its receipt words, the disclosed carry-case availability, the generic create-404 notice, and the always-on announcement region with its aria-busy transcript.')
