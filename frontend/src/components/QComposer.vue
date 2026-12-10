@@ -18,7 +18,7 @@
       />
       <view class="composer-bottom">
         <view class="composer-controls">
-          <button v-if="carryCasesAvailable" role="switch" tabindex="0" class="case-pill" :class="{ 'case-pill-on': carryCases }" :aria-checked="carryCases ? 'true' : 'false'" aria-label="携带我的病例数据" @keydown="activateButton" @click="$emit('toggleCarryCases')"><QIcon name="file" /><text>病例数据</text></button>
+          <button v-if="carryCasesAvailable" role="switch" tabindex="0" class="case-pill" :class="{ 'case-pill-on': carryCases }" :aria-checked="carryCases ? 'true' : 'false'" aria-label="携带我的病历数据" @keydown="activateButton" @click="$emit('toggleCarryCases')"><QIcon name="file" /><text>病历数据</text></button>
         </view>
         <text v-if="consultation" class="input-count" :class="{ 'input-error': tooLong }" :aria-label="`已输入 ${length} 字，上限 ${CONSULTATION_TEXT_LIMIT} 字`">{{ length }} / {{ CONSULTATION_TEXT_LIMIT }}</text>
         <button role="button" tabindex="0" @keydown="activateButton" class="send-button" :class="{ 'send-round': compact }" :disabled="sendDisabled" :aria-label="pending ? '正在整理' : sendLabel || '发送消息'" @click="send">

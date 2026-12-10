@@ -116,10 +116,10 @@ export const useLiveWorkspaceStore = defineStore('live-workspace', () => {
     const receipt = detail.value?.gate?.clinical_records
     if (!receipt) return []
     const lines: string[] = []
-    if (receipt.count > 0) lines.push(`已带上 ${receipt.count} 份病例`)
+    if (receipt.count > 0) lines.push(`已带上 ${receipt.count} 份病历`)
     const reasons = new Map<string, number>()
     for (const skipped of receipt.skipped ?? []) reasons.set(skipped.reason, (reasons.get(skipped.reason) ?? 0) + 1)
-    for (const [reason, count] of reasons) lines.push(`${count} 份病例${CASE_SKIP_REASON[reason] ?? '未带上'}`)
+    for (const [reason, count] of reasons) lines.push(`${count} 份病历${CASE_SKIP_REASON[reason] ?? '未带上'}`)
     return lines
   })
   function openWorkspace(tab: WorkspaceTab = 'chat') {

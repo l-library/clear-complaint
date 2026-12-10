@@ -54,7 +54,7 @@ import { listVitals, saveVital, deleteVital, deleteMedication, type VitalInput }
 import { deleteEpisode, listEpisodes, type EpisodeSummary } from '@/api/episodes'
 defineEmits<{ (e: 'open-conversation', id: string): void }>()
 const workspace = useLiveWorkspaceStore(), auth = workspace.auth
-const tabs = [{ id: 'episodes', title: '问诊记录' }, { id: 'cases', title: '病例' }, { id: 'vitals', title: '体征' }, { id: 'medications', title: '用药记录' }, { id: 'trend', title: '趋势' }]
+const tabs = [{ id: 'episodes', title: '问诊记录' }, { id: 'cases', title: '病历' }, { id: 'vitals', title: '体征' }, { id: 'medications', title: '用药记录' }, { id: 'trend', title: '趋势' }]
 const active = ref('episodes'), loading = ref(false), busy = ref(false), error = ref('')
 const caseArchive = ref<InstanceType<typeof QArchiveCases> | null>(null)
 // 体征编辑器初值快照，只用于判 dirty：与当前输入不同就算有未保存改动

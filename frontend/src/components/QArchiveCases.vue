@@ -1,14 +1,14 @@
 <template>
   <view class="case-archive">
     <view class="live-row">
-      <text class="live-subtitle">病例</text>
+      <text class="live-subtitle">病历</text>
       <view class="live-actions">
         <button role="button" tabindex="0" class="live-secondary" :disabled="loading || busy" @keydown="activateButton" @click="loadCases()">刷新记录</button>
-        <button role="button" tabindex="0" class="live-primary" :disabled="Boolean(editor) || busy" @keydown="activateButton" @click="editCase()">手填病例</button>
+        <button role="button" tabindex="0" class="live-primary" :disabled="Boolean(editor) || busy" @keydown="activateButton" @click="editCase()">手填病历</button>
       </view>
     </view>
     <view v-if="editor" class="live-card">
-      <text class="live-subtitle">{{ editor.id === undefined ? '手填病例' : '编辑病例' }}</text>
+      <text class="live-subtitle">{{ editor.id === undefined ? '手填病历' : '编辑病历' }}</text>
       <!-- #ifdef H5 -->
       <QCasePrefill @filled="applyPrefill" />
       <!-- #endif -->
@@ -35,15 +35,15 @@
       <text class="live-muted" :class="{ 'live-error': characterCount > 5000 }">{{ characterCount }} / 5000 字</text>
       <text v-if="actionError" class="live-error" role="alert" aria-live="assertive">{{ actionError }}</text>
       <view class="live-actions">
-        <button role="button" tabindex="0" class="live-primary" :disabled="busy" @keydown="activateButton" @click="submitCase">保存病例</button>
+        <button role="button" tabindex="0" class="live-primary" :disabled="busy" @keydown="activateButton" @click="submitCase">保存病历</button>
         <button role="button" tabindex="0" class="live-secondary" @keydown="activateButton" @click="confirmLeave">取消</button>
       </view>
     </view>
     <view v-else class="live-card">
       <text v-if="actionError" class="live-error" role="alert" aria-live="assertive">{{ actionError }}</text>
       <text v-if="listError" class="live-error" role="alert" aria-live="assertive">{{ listError }}</text>
-      <text v-if="loading" class="live-muted" role="status" aria-live="polite">正在读取病例…</text>
-      <text v-else-if="!records.length && !listError" class="live-muted">暂无病例。</text>
+      <text v-if="loading" class="live-muted" role="status" aria-live="polite">正在读取病历…</text>
+      <text v-else-if="!records.length && !listError" class="live-muted">暂无病历。</text>
       <view v-for="item in records" :key="item.id" class="live-list-row">
         <view class="live-row">
           <view>
@@ -51,7 +51,7 @@
             <text class="live-muted">建档时间：{{ item.created_at }}</text>
           </view>
           <view class="live-actions">
-            <button role="button" tabindex="0" class="live-link" :aria-expanded="detailId === item.id" @keydown="activateButton" @click="detailId = detailId === item.id ? undefined : item.id">{{ detailId === item.id ? '收起' : '查看病例' }}</button>
+            <button role="button" tabindex="0" class="live-link" :aria-expanded="detailId === item.id" @keydown="activateButton" @click="detailId = detailId === item.id ? undefined : item.id">{{ detailId === item.id ? '收起' : '查看病历' }}</button>
             <button role="button" tabindex="0" class="live-link" :disabled="busy" @keydown="activateButton" @click="editCase(item)">编辑</button>
             <button role="button" tabindex="0" class="live-link" :disabled="busy" @keydown="activateButton" @click="removeCase(item.id)">删除</button>
           </view>
@@ -184,7 +184,7 @@ function confirm(title: string, confirmText: string) {
 async function confirmLeave() {
   if (!editor.value) return true
   const version = ownerVersion
-  if (hasUnsaved() && !await confirm('放弃未保存的病例修改？', '放弃')) return false
+  if (hasUnsaved() && !await confirm('放弃未保存的病历修改？', '放弃')) return false
   if (version !== ownerVersion) return false
   resetEditor()
   return true
@@ -213,8 +213,8 @@ async function loadCases(requestedPage = page.value) {
 async function submitCase() {
   const form = editor.value
   if (!form || busy.value) return
-  if (characterCount.value > 5000) { actionError.value = '病例文本合计不能超过 5000 字。'; return }
-  if (!textFields.slice(2).some(([key]) => caseContent.test(form.values[key]))) { actionError.value = '请至少填写一项病例内容'; return }
+  if (characterCount.value > 5000) { actionError.value = '病历文本合计不能超过 5000 字。'; return }
+  if (!textFields.slice(2).some(([key]) => caseContent.test(form.values[key]))) { actionError.value = '请至少填写一项病历内容'; return }
   const payload: CaseInput = { ...form.values, visit_date: form.values.visit_date || null }
   const version = ownerVersion
   actionError.value = ''
@@ -237,7 +237,7 @@ async function removeCase(id: number) {
   actionError.value = ''
   busy.value = true
   try {
-    if (!await confirm('永久删除这条病例？', '删除') || version !== ownerVersion) return
+    if (!await confirm('永久删除这条病历？', '删除') || version !== ownerVersion) return
     await deleteCase(id)
     if (version !== ownerVersion) return
     records.value = records.value.filter((item) => item.id !== id)
