@@ -19,7 +19,7 @@ from analysis import metrics
 from harness.arms import arm
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_RUN = ROOT / "experiment" / "runs" / "families-5010ee30.jsonl"
+DEFAULT_RUN = ROOT / "experiment" / "runs" / "families-66c0beb4.jsonl"
 DEFAULT_OUTPUT = ROOT / "frontend" / "src" / "data" / "system-evaluation.json"
 ARM = "A-narr"
 
